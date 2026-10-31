@@ -23,6 +23,7 @@ const jetbrainsMono = localFont({
   ],
   variable: "--font-mono-atx",
   display: "swap",
+  preload: false,
 });
 
 // Cookieless, so it needs no consent; rendered only when a real token is set.
