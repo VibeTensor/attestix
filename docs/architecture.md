@@ -164,7 +164,7 @@ Attestix uses environment variables for configuration. No config files needed. S
 
 ## Testing
 
-358 tests across unit, end-to-end, and conformance benchmark suites (1 skipped on Windows):
+680+ tests across unit, end-to-end, and conformance benchmark suites (a few skip on Windows):
 
 ```bash
 # Run all tests

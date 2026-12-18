@@ -199,7 +199,7 @@ def main():
         source_protocol="openai_agents_sdk",
         capabilities=["financial_analysis", "compliance_checking", "report_generation"],
         description="Autonomous compliance analyst for EU AI Act regulated financial services",
-        issuer_name="VibeTensor Inc.",
+        issuer_name="VIBETENSOR PRIVATE LIMITED",
         expiry_days=365,
     )
     assert "error" not in result.output, f"Identity creation failed: {result.output}"
@@ -236,7 +236,7 @@ def main():
         "create_compliance_profile",
         agent_id=agent.agent_id,
         risk_category="limited",
-        provider_name="VibeTensor Inc.",
+        provider_name="VIBETENSOR PRIVATE LIMITED",
         intended_purpose="Automated financial compliance analysis for EU-regulated institutions",
         transparency_obligations="System discloses AI involvement in all outputs. Provides decision explanations.",
         human_oversight_measures="Senior compliance officer reviews flagged items before final submission.",
@@ -396,7 +396,7 @@ def main():
         "issue_credential",
         agent_id=agent.agent_id,
         credential_type="EUAIActComplianceCredential",
-        issuer_name="VibeTensor Inc.",
+        issuer_name="VIBETENSOR PRIVATE LIMITED",
         claims={
             "riskCategory": "limited",
             "complianceStatus": "fully_compliant",

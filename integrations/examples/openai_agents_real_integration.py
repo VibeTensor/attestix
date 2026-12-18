@@ -172,7 +172,7 @@ async def run_dry(server: MCPServerStdio) -> int:
         source_protocol="openai_agents_sdk",
         capabilities=["financial_analysis", "compliance_checking"],
         description="Dry-run identity for OpenAI Agents SDK integration test",
-        issuer_name="VibeTensor Inc.",
+        issuer_name="VIBETENSOR PRIVATE LIMITED",
     )
     agent_id = identity["agent_id"]
     print(f"  Local agent identity: {agent_id}")
@@ -186,7 +186,7 @@ async def run_dry(server: MCPServerStdio) -> int:
     compliance_svc.create_compliance_profile(
         agent_id=agent_id,
         risk_category="limited",
-        provider_name="VibeTensor Inc.",
+        provider_name="VIBETENSOR PRIVATE LIMITED",
         intended_purpose="Automated financial compliance analysis",
         transparency_obligations="Discloses AI involvement in all outputs",
         human_oversight_measures="Senior officer reviews all flagged items",
