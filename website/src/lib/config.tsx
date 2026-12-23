@@ -26,6 +26,7 @@ export const siteConfig = {
     twitter: "https://x.com/vibetensor",
     github: "https://github.com/VibeTensor/attestix",
     pypi: "https://pypi.org/project/attestix/",
+    bookCall: "https://vibetensor.zohobookings.in/507834000000030006",
     docs: "/docs",
     mcpRegistry:
       "https://registry.modelcontextprotocol.io",
@@ -37,46 +38,29 @@ export const siteConfig = {
     cta: "pip install attestix",
     ctaDescription: "Review the current source, tests and verifier boundaries. Registry releases and hosted deployment are separate from main-branch changes.",
   },
-  // (OSS free, self-host / Cloud Free / Cloud Pro / Cloud Enterprise).
-  // CTA destinations are honest: checkout is NOT wired (no payment keys, no M4
-  // billing backend). Pro/Free route to the waitlist, OSS to GitHub/PyPI,
-  // Enterprise to sales. See src/lib/billing.ts for the documented seam.
+  // OSS is free; the design-partner pilot and hosted plans are agreed on a
+  // call. No checkout or public hosted price exists.
   pricing: [
     {
       name: "OSS", tagline: "Self-host the open-source toolkit",
-      price: { monthly: "$0", yearly: "$0" },
-      frequency: { monthly: "Apache 2.0", yearly: "Apache 2.0" },
+      price: "USD 0", frequency: "Apache 2.0",
       description: "Python identity, credentials, delegation and provenance tools. Review the documented verification profile and deployment boundaries.",
       features: ["Python library, CLI, MCP and REST", "Signed credentials and presentations", "Local JSON storage", "Operator-recorded governance evidence", "Public verifier repositories"],
-      cta: "Get started", ctaHref: "https://github.com/VibeTensor/attestix",
-      ctaKind: "external" as const, highlight: false,
+      cta: "Get started", ctaHref: "https://github.com/VibeTensor/attestix", dataCta: "github", highlight: false,
     },
     {
-      name: "Cloud Free", tagline: "Planned hosted evaluation",
-      price: { monthly: "Planned", yearly: "Planned" },
-      frequency: { monthly: "availability subject to review", yearly: "availability subject to review" },
-      description: "A proposed hosted evaluation path. Availability, included features, operating terms and data location require confirmation.",
-      features: ["Join the availability list", "Evaluation scope agreed separately"],
-      cta: "Join the waitlist", ctaHref: "/demo-call?plan=free",
-      ctaKind: "waitlist" as const, highlight: false,
+      name: "Design partner", tagline: "Free 3-week pilot for a signed LOI",
+      price: "Free", frequency: "3-week pilot",
+      description: "Design partner: free 3-week pilot for a signed LOI. One agent workflow, in exchange for a signed non-binding letter of intent that names the workflow, start date, success measure and a paid next step.",
+      features: ["Setup help", "Offline-checkable evidence of what the agent did and who allowed it", "A readiness report"],
+      cta: "Book a call", ctaHref: "https://vibetensor.zohobookings.in/507834000000030006", dataCta: "design_partner", highlight: true,
     },
     {
-      name: "Cloud Pro", tagline: "Planned hosted service",
-      price: { monthly: "Planned", yearly: "Planned" },
-      frequency: { monthly: "terms to be confirmed", yearly: "terms to be confirmed" },
-      description: "Discuss your hosted-service requirements. This page is not a commitment that a paid service, production deployment or enterprise control is available.",
-      features: ["Availability and scope reviewed separately", "Operational acceptance required before production"],
-      cta: "Notify me", ctaHref: "/demo-call?plan=pro",
-      ctaKind: "waitlist" as const, highlight: false,
-    },
-    {
-      name: "Cloud Enterprise", tagline: "Requirements discussion",
-      price: { monthly: "Discuss", yearly: "Discuss" },
-      frequency: { monthly: "scope agreed separately", yearly: "scope agreed separately" },
-      description: "Discuss identity, custody, residency, recovery and support requirements. Contract terms and controls must be reviewed and accepted before service use.",
-      features: ["Requirements and operating scope review", "No automatic conformity or certification assurance"],
-      cta: "Contact sales", ctaHref: "/demo-call?plan=enterprise",
-      ctaKind: "sales" as const, highlight: false,
+      name: "Hosted plans", tagline: "Talk to us",
+      price: "Talk to us", frequency: "no public price",
+      description: "Hosted plans: talk to us. Tell us what you need hosted, where data must live and what support you need, and we will tell you what we can offer.",
+      features: ["Custody, residency, recovery and support agreed with you", "No certification or conformity assurance"],
+      cta: "Book a call", ctaHref: "https://vibetensor.zohobookings.in/507834000000030006", dataCta: "book_call", highlight: false,
     },
   ],
   footer: {

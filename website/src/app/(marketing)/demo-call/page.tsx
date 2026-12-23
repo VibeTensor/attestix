@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { AtxEyebrow } from "@/components/atx/atx-eyebrow";
+import { siteConfig } from "@/lib/config";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
   title: "Book a demo",
   description:
-    "Book a live walkthrough of Attestix with the VibeTensor team. 30 minutes. Bring your compliance team.",
+    "Book a live walkthrough of Attestix with the VibeTensor team. 15 minutes. Bring your compliance team.",
 });
 
 const AGENDA = [
@@ -110,7 +111,7 @@ export default function DemoCallPage() {
           </div>
 
           <div className="rounded-2xl border border-atx-line bg-atx-panel p-8">
-            <h2 className={H3}>Request a 30-min slot</h2>
+            <h2 className={H3}>Book a 15-minute slot</h2>
 
             <p className="mt-3 text-[15px] leading-[1.6] text-atx-ink-mid">
               Pick a time that works for your team. Replies land within one
@@ -126,9 +127,11 @@ export default function DemoCallPage() {
                 Email us &rarr;
               </a>
               <a
-                href="https://cal.com/vibetensor/attestix"
+                href={siteConfig.links.bookCall}
                 target="_blank"
                 rel="noopener noreferrer"
+                data-cta="book_call"
+                data-cta-location="demo_call"
                 className="inline-flex items-center rounded-full border border-atx-line px-6 py-3 text-[15px] font-medium text-atx-ink-mid transition-colors duration-200 hover:border-atx-ink-dim hover:text-atx-ink"
               >
                 Open calendar

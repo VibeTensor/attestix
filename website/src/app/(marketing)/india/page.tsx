@@ -18,8 +18,8 @@ const LINK =
 const WHY_NOW = [
   {
     n: "01",
-    title: "DPDP Act 2023 + Rules 2025",
-    body: "Deploying teams should assess applicable DPDP requirements, roles and implementation dates separately. Attestix provides evidence and managed local record handling; it does not establish DPDP conformity.",
+    title: "DPDP Act 2023 + Rules 2025 (roadmap)",
+    body: "DPDP-specific workflows are on the Attestix roadmap and are not built today. Deploying teams should assess applicable DPDP requirements, roles and implementation dates separately; Attestix does not establish DPDP conformity.",
   },
   {
     n: "02",
@@ -184,7 +184,7 @@ export default function IndiaPage() {
           <div className="mx-auto mt-12 grid max-w-[1040px] gap-5 md:grid-cols-[1.4fr_1fr]">
             <div className="rounded-2xl border border-atx-line bg-atx-panel p-8">
               <h3 className="text-[19px] font-semibold tracking-[-0.48px] text-atx-ink">
-                Book a 30-min walkthrough
+                Book a 15-minute call
               </h3>
               <p className="mt-3 text-[15px] leading-[1.6] text-atx-ink-mid">
                 Bring your governance lead, your engineering lead, and whoever
@@ -241,7 +241,7 @@ export default function IndiaPage() {
           <div className="mx-auto mt-12 max-w-[1040px] border-t border-atx-line-soft pt-6">
             <p className="text-[13px] font-medium text-atx-ink-mid">Compliance posture</p>
             <p className="mt-2 text-[13px] leading-[1.6] text-atx-ink-dim">
-              Attestix supplies evidence tooling and managed local record handling. Applicable DPDP and other obligations require separate assessment. Remote copies, retention, data rights, lawful processing and operating controls remain responsibilities of the deploying team.
+              Attestix supplies evidence tooling and managed local record handling. DPDP-specific workflows are roadmap only. Applicable DPDP and other obligations require separate assessment. Remote copies, retention, data rights, lawful processing and operating controls remain responsibilities of the deploying team.
             </p>
           </div>
         </div>
