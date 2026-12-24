@@ -39,9 +39,9 @@ const RELEASES: Release[] = [
   {
     version: "0.4.1",
     date: "2026-06-24",
-    headline: "Post-quantum hybrid signing, verification hardening, fail-closed API auth",
+    headline: "Experimental post-quantum (ML-DSA-65) option, verification hardening, fail-closed API auth",
     items: [
-      "Post-quantum / hybrid signing (ML-DSA-65 + Ed25519, optional [pqc] extra)",
+      "Experimental post-quantum (ML-DSA-65) option: hybrid with Ed25519, optional [pqc] extra",
       "Credential verification key-binding hardening (decode key from the trust anchor)",
       "Fail-closed REST API auth when ATTESTIX_API_KEY is unset",
       "Portable audit-chain re-verification fix (preserve the chain tenant on import)",

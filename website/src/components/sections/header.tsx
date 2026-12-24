@@ -58,12 +58,16 @@ export function Header() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Attestix on GitHub"
+            data-cta="github"
+            data-cta-location="header"
             className="text-atx-ink-mid transition-colors hover:text-atx-ink"
           >
             <Icons.github className="h-4 w-4" />
           </Link>
           <Link
             href="/docs/getting-started"
+            data-cta="read_docs"
+            data-cta-location="header"
             className="inline-flex h-9 items-center rounded-full bg-atx-accent px-5 text-[13px] font-medium text-[oklch(0.14_0.01_180)] transition-colors hover:bg-atx-accent-deep"
           >
             Get started
