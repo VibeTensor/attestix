@@ -60,9 +60,7 @@ def select_repository(config: Optional[dict] = None) -> Repository:
 
     - ``"file"`` (default) -> :class:`FileRepository`.
     - ``"memory"`` -> :class:`MemoryRepository` (volatile; tests / smoke).
-    - ``"postgres"`` / ``"pg"`` -> the optional Postgres adapter (``[pg]`` extra),
-      imported lazily; a clear, actionable error is raised if the extra is not
-      installed.
+    - ``"postgres"`` / ``"pg"`` -> reserved; no Postgres adapter ships yet, so this raises.
     """
     choice = None
     if config:
@@ -82,8 +80,8 @@ def select_repository(config: Optional[dict] = None) -> Repository:
             from attestix.storage.pg_repository import PgRepository  # noqa: F401
         except ImportError as exc:  # pragma: no cover - exercised only with extra
             raise ImportError(
-                "ATTESTIX_STORAGE=postgres requires the optional 'pg' extra. "
-                "Install it with: pip install 'attestix[pg]'"
+                "No Postgres repository ships with Attestix. "
+                "Implement attestix.storage.Repository, or use file storage."
             ) from exc
         return PgRepository(config or {})
 

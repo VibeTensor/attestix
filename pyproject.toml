@@ -90,8 +90,8 @@ reports = ["weasyprint>=62.0"]
 pqc = ["dilithium-py>=1.0.0,<2.0.0"]
 # v0.4.0 extensibility extras. The default install stays file-storage +
 # in-process Ed25519 signer with no external services (constitution: "Optional,
-# never required"). These extras are only needed for the non-default Repository /
-# Signer backends.
+# never required"). These extras install client libraries only: no Postgres
+# Repository or KMS Signer ships yet.
 pg = ["psycopg[binary]>=3.1,<4.0"]
 kms = ["boto3>=1.34,<2.0"]
 # v0.4.0-rc.3: the REST API depends on FastAPI + uvicorn. Kept as an opt-in

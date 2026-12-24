@@ -2,14 +2,15 @@
 
 v0.4.0 adds five **additive, opt-in** extension seams so the same engine can be operated
 multi-tenant, on an external database, with KMS-held keys, an external audit log, and
-idempotent writes, without forking. Every default reproduces v0.3.0 behavior exactly: a
+idempotent writes, without forking. **No database or KMS adapter ships with Attestix**: the
+`[pg]` and `[kms]` extras install client libraries only, and you supply the adapter. Every default reproduces v0.3.0 behavior exactly: a
 self-host install that changes no configuration sees no difference (file storage, in-process
 Ed25519 signer, single implicit `default` tenant, no idempotency bookkeeping).
 
 | Seam | Package | Default | Opt-in alternative |
 |---|---|---|---|
-| Storage | `storage/` | `FileRepository` (JSON files) | `MemoryRepository`; Postgres (`[pg]` extra) |
-| Signer | `signing/` | `InProcessSigner` (Ed25519) | KMS / HSM (`[kms]` extra) |
+| Storage | `storage/` | `FileRepository` (JSON files) | `MemoryRepository`; your own `Repository` |
+| Signer | `signing/` | `InProcessSigner` (Ed25519) | your own `Signer`, passed to the service |
 | Tenant context | `tenancy/` | tenant `"default"` | header / injected resolver |
 | Audit events | `audit/` | local sink (Repository) | injected external sink |
 | Idempotency | `idempotency/` | unmounted (no key → v0.3.0) | opt-in REST middleware / `run_idempotent` |

@@ -143,7 +143,7 @@ record_conformity_assessment(
 )
 ```
 
-**Note:** High-risk systems cannot use self-assessment. Attestix will block this:
+**Note:** Attestix blocks self-assessment for a high-risk profile when the Annex III point is 1 (biometrics), is not set, or carries a listed exception. Points 2 to 8 are allowed:
 
 ```
 record_conformity_assessment(
@@ -151,7 +151,7 @@ record_conformity_assessment(
   assessment_type="self",
   ...
 )
---> ERROR: "High-risk AI systems require third_party conformity assessment (Article 43)."
+--> ERROR: "Self-assessment not permitted: Annex III category not specified for high-risk system; ..."
 ```
 
 ### Step 7: Generate Declaration of Conformity (Annex V)
