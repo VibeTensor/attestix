@@ -6,6 +6,8 @@
 
 {% block extrahead %}
   {{ super() }}
+  {#- Algolia Crawler domain ownership check for docs.attestix.io (public token, not a secret). -#}
+  <meta name="algolia-site-verification" content="E8519D1E52B1B5A7">
   {% if use_docsearch %}
     <link rel="preconnect" href="https://{{ algolia.app_id }}-dsn.algolia.net" crossorigin>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@docsearch/css@5.3.0/dist/style.css" integrity="sha384-ZViWChTYmuJcOI/SIDvza9KCsVKKw9ALnx4GgRr8WFWhZ16AYLVRgYeuuc5+0Cty" crossorigin="anonymous">
