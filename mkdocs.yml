@@ -70,6 +70,7 @@ nav:
       - Risk Classification: risk-classification.md
       - Integration Guide: integration-guide.md
       - Architecture: architecture.md
+      - Threat Model: threat-model.md
   - Reference:
       - API Reference: api-reference.md
       - Concepts: concepts.md

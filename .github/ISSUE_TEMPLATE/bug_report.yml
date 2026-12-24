@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Report security problems through a private advisory, not here. Remove keys, tokens and personal data from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `python -c "import attestix; print(attestix.__version__)"`, plus Python version and operating system
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Interface
+      options: [Python library, MCP server, REST API, CLI, Language SDK, Website or docs]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code or tool calls that show the problem
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+    validations:
+      required: true
