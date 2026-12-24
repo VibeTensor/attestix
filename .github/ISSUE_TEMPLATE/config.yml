@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security report
+    url: https://github.com/VibeTensor/attestix/security/advisories/new
+    about: Report vulnerabilities privately, not in a public issue.
+  - name: Question
+    url: https://github.com/VibeTensor/attestix/discussions
+    about: Ask how to use Attestix.
