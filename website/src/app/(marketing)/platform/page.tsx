@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Check, FileSignature, Link2, Radio, ShieldCheck, X } from "lucide-react";
 import { ModulesSection } from "@/components/sections/v2/modules";
+import { siteConfig } from "@/lib/config";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
@@ -140,7 +141,7 @@ export default function PlatformPage() {
             can verify offline with open-source tools.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <Link href="/docs/getting-started" className={PILL_PRIMARY}>
+            <Link href="/docs/getting-started" data-cta="read_docs" data-cta-location="platform" className={PILL_PRIMARY}>
               Get started <ArrowRight className="h-4 w-4" />
             </Link>
             <a href="#editions" className={PILL_GHOST}>
@@ -331,10 +332,10 @@ export default function PlatformPage() {
             evidence.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <Link href="/docs/getting-started" className={PILL_PRIMARY}>
+            <Link href="/docs/getting-started" data-cta="read_docs" data-cta-location="platform" className={PILL_PRIMARY}>
               Get started <ArrowRight className="h-4 w-4" />
             </Link>
-            <a href="https://cal.com/vibetensor/attestix" target="_blank" rel="noopener noreferrer" className={PILL_GHOST}>
+            <a href={siteConfig.links.bookCall} target="_blank" rel="noopener noreferrer" data-cta="book_call" data-cta-location="platform" className={PILL_GHOST}>
               Talk to us <span aria-hidden>&#8599;</span>
             </a>
             <a

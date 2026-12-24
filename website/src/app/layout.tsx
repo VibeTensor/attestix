@@ -22,6 +22,9 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+// Cookieless, so it needs no consent; rendered only when a real token is set.
+const CF_BEACON_TOKEN = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN || "";
+
 const homeTitle = "Attestix - Cryptographic evidence for AI agents";
 
 export const metadata: Metadata = {
@@ -83,6 +86,13 @@ export default function RootLayout({
           <SentryInit />
           <TailwindIndicator />
         </RootProvider>
+        {CF_BEACON_TOKEN ? (
+          <script
+            defer
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            data-cf-beacon={JSON.stringify({ token: CF_BEACON_TOKEN })}
+          />
+        ) : null}
       </body>
     </html>
   );

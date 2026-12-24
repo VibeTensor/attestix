@@ -28,10 +28,11 @@ const WORKS_WITH: { group: string; items: { name: string; href?: string }[] }[] 
   },
 ];
 
-function TextLink({ href, children }: { href: string; children: React.ReactNode }) {
+function TextLink({ href, children, cta }: { href: string; children: React.ReactNode; cta?: string }) {
   return (
     <Link
       href={href}
+      data-cta={cta}
       className="group inline-flex items-center gap-1.5 text-[14px] font-medium text-atx-ink-mid underline decoration-atx-line underline-offset-4 transition-colors duration-200 hover:text-atx-ink hover:decoration-atx-ink-dim"
     >
       {children}
@@ -53,12 +54,26 @@ export function HomeHero() {
           gives each one a verifiable identity and a tamper-evident audit trail that
           a regulator, auditor, or another agent can check for itself.
         </p>
-        <Link
-          href="/console"
-          className="mt-8 inline-flex rounded-full bg-atx-accent px-8 py-3.5 text-[15px] font-medium text-[oklch(0.14_0.01_180)] transition-colors duration-200 hover:bg-atx-accent-deep"
-        >
-          Try the console demo
-        </Link>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <a
+            href={siteConfig.links.bookCall}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-cta="book_call"
+            data-cta-location="hero"
+            className="inline-flex rounded-full bg-atx-accent px-8 py-3.5 text-[15px] font-medium text-[oklch(0.14_0.01_180)] transition-colors duration-200 hover:bg-atx-accent-deep"
+          >
+            Book a 15-minute call
+          </a>
+          <Link
+            href="/console"
+            data-cta="try_demo"
+            data-cta-location="hero"
+            className="inline-flex rounded-full border border-atx-line px-8 py-3.5 text-[15px] font-medium text-atx-ink transition-colors duration-200 hover:border-atx-ink-dim"
+          >
+            Try the console demo
+          </Link>
+        </div>
       </div>
 
       <div className="mx-auto mt-12 max-w-[860px] border-t border-atx-line-soft pt-7">
@@ -155,7 +170,7 @@ export function HomeHow() {
               tint="info"
               icon={<ListOrdered className="h-5 w-5" />}
               title="Record instrumented actions"
-              body="Recorded actions append to a signed hash chain. Verify against trusted keys and checkpoints; capture completeness needs separate evidence."
+              body="Recorded actions append to a hash-chained log. Verify against trusted keys and checkpoints; capture completeness needs separate evidence."
             >
               <div className="text-atx-ink-dim">data_access&nbsp;&nbsp; 3f39525c &larr; 00000000</div>
               <div className="text-atx-ink-dim">inference&nbsp;&nbsp;&nbsp;&nbsp; e5f7013f &larr; 3f39525c</div>
@@ -349,6 +364,7 @@ export function HomeInstall() {
           <AtxCopyText
             value={INSTALL}
             title="Copy commands"
+            cta="install"
             className="absolute right-3 top-3 rounded-lg border border-atx-line px-2.5 py-1 text-[11px] text-atx-ink-dim transition-colors duration-150 hover:border-atx-accent hover:text-atx-accent"
           >
             copy
@@ -362,7 +378,7 @@ export function HomeInstall() {
           Replace AGENT_ID with the agent ID printed by the init command before running verification.
         </p>
         <div className="mt-8">
-          <TextLink href="/docs/getting-started">Setup documentation</TextLink>
+          <TextLink href="/docs/getting-started" cta="read_docs">Setup documentation</TextLink>
         </div>
       </div>
     </section>
@@ -414,7 +430,7 @@ export function HomeTalk() {
       />
       <div className={`${WRAP} relative grid items-center gap-10 md:grid-cols-2`}>
         <div>
-          <p className="text-[14px] text-atx-accent">30-minute call</p>
+          <p className="text-[14px] text-atx-accent">15-minute call</p>
           <h2 className="mt-3 text-[44px] font-medium leading-[1.12] tracking-[-1.1px] text-atx-ink">
             See how Attestix fits your agents
           </h2>
@@ -431,16 +447,18 @@ export function HomeTalk() {
             Pick a slot on the calendar that suits your team.
           </p>
           <a
-            href="https://cal.com/vibetensor/attestix"
+            href={siteConfig.links.bookCall}
             target="_blank"
             rel="noopener noreferrer"
+            data-cta="book_call"
+            data-cta-location="home_talk"
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-[15px] font-medium text-[#111315] transition-shadow duration-200 hover:shadow-[0_8px_30px_rgba(230,172,61,0.3)]"
           >
             Book a call <span aria-hidden>&#8599;</span>
           </a>
           <p className="mt-5 text-center text-[13px] text-atx-ink-dim">
             or email{" "}
-            <a href="mailto:info@vibetensor.com" className="underline underline-offset-4 hover:text-atx-ink">
+            <a href="mailto:info@vibetensor.com" data-cta="contact_email" data-cta-location="home_talk" className="underline underline-offset-4 hover:text-atx-ink">
               info@vibetensor.com
             </a>
           </p>
