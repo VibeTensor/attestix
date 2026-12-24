@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AtxEyebrow } from "@/components/atx/atx-eyebrow";
 import { siteConfig } from "@/lib/config";
+import { AtxEmail } from "@/components/atx/atx-email";
 
 export function FAQ() {
   const [open, setOpen] = useState<number | null>(0);
@@ -19,7 +20,7 @@ export function FAQ() {
             Common questions from engineers, compliance leads, and legal teams
             evaluating Attestix for production use. If you cannot find what you
             are looking for, reach out on GitHub or email
-            info@vibetensor.com.
+            <AtxEmail />.
           </p>
         </div>
       </section>

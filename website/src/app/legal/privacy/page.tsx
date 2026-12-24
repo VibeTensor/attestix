@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import Link from "next/link";
+import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -37,11 +38,11 @@ export default function PrivacyPolicy() {
       </p>
       <ul>
         <li>
-          <strong>Contact:</strong> info@vibetensor.com
+          <strong>Contact:</strong> <AtxEmail />
         </li>
         <li>
           <strong>Grievance Officer:</strong> Pavan Kumar Dubasi,
-          info@vibetensor.com
+          <AtxEmail />
         </li>
       </ul>
 
@@ -179,7 +180,7 @@ export default function PrivacyPolicy() {
         <li>Right to nominate</li>
       </ul>
       <p>
-        To exercise any of these rights, contact us at info@vibetensor.com. We
+        To exercise any of these rights, contact us at <AtxEmail />. We
         will respond within 30 days.
       </p>
 
@@ -216,7 +217,7 @@ export default function PrivacyPolicy() {
           <strong>Name:</strong> Pavan Kumar Dubasi
         </li>
         <li>
-          <strong>Email:</strong> info@vibetensor.com
+          <strong>Email:</strong> <AtxEmail />
         </li>
       </ul>
       <p>
