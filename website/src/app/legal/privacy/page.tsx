@@ -124,6 +124,12 @@ export default function PrivacyPolicy() {
           <strong>GitHub:</strong> For open-source project collaboration
           (governed by GitHub Privacy Statement)
         </li>
+        <li>
+          <strong>Sentry (Functional Software, Inc.):</strong> For website error
+          monitoring. Error reports contain the browser type, page path and
+          error details only; we do not send names, email addresses, IP
+          addresses, cookies or form contents, and session recording is off
+        </li>
       </ul>
       <p>
         For transfers to countries outside India or the EEA, we rely on Standard

@@ -1,6 +1,7 @@
 import { TailwindIndicator } from "@/components/tailwind-indicator";
 import { AtxCommandPalette } from "@/components/atx/atx-command-palette";
 import { AtxCookieConsent } from "@/components/atx/atx-cookie-consent";
+import { SentryInit } from "@/components/sentry-init";
 import { siteConfig } from "@/lib/config";
 import { cn, constructMetadata } from "@/lib/utils";
 import { RootProvider } from "fumadocs-ui/provider";
@@ -79,6 +80,7 @@ export default function RootLayout({
           {children}
           <AtxCommandPalette />
           <AtxCookieConsent />
+          <SentryInit />
           <TailwindIndicator />
         </RootProvider>
       </body>
