@@ -92,7 +92,7 @@ def test_wheel_metadata_declares_api_extra(tmp_path):
         if line.startswith("Provides-Extra:")
     })
 
-    for required in ("api", "langchain", "crewai", "openai-agents"):
+    for required in ("api", "langchain", "crewai", "openai-agents", "e2b"):
         assert required in extras, (
             f"wheel METADATA is missing `Provides-Extra: {required}`. "
             f"Present extras: {extras}. This is the v0.4.0rc2 P0 #2 / P1 #7 "

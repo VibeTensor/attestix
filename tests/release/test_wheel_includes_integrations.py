@@ -33,6 +33,8 @@ REQUIRED_INTEGRATIONS = {
     "attestix/integrations/openai_agents/hook.py",
     "attestix/integrations/crewai/__init__.py",
     "attestix/integrations/crewai/adapter.py",
+    "attestix/integrations/e2b/__init__.py",
+    "attestix/integrations/e2b/runner.py",
 }
 
 
