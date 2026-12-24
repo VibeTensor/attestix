@@ -10,8 +10,10 @@ import json
 from typing import Optional
 
 from attestix.auth.crypto import (
+    ED25519_MULTICODEC_PREFIX,
     _encrypted_key_fields,
     _get_key_encryption_key,
+    did_key_fragment,
     generate_ed25519_keypair,
     private_key_to_bytes,
     public_key_to_bytes,
@@ -113,7 +115,9 @@ class DIDService:
             did = public_key_to_did_key(public_key)
 
             pub_bytes = public_key_to_bytes(public_key)
-            pub_multibase = "z" + base58.b58encode(pub_bytes).decode("ascii")
+            pub_multibase = "z" + base58.b58encode(
+                ED25519_MULTICODEC_PREFIX + pub_bytes
+            ).decode("ascii")
             priv_b64 = base64.urlsafe_b64encode(
                 private_key_to_bytes(private_key)
             ).decode("ascii")
@@ -161,7 +165,9 @@ class DIDService:
 
             private_key, public_key = generate_ed25519_keypair()
             pub_bytes = public_key_to_bytes(public_key)
-            pub_multibase = "z" + base58.b58encode(pub_bytes).decode("ascii")
+            pub_multibase = "z" + base58.b58encode(
+                ED25519_MULTICODEC_PREFIX + pub_bytes
+            ).decode("ascii")
             priv_b64 = base64.urlsafe_b64encode(
                 private_key_to_bytes(private_key)
             ).decode("ascii")
@@ -232,7 +238,9 @@ class DIDService:
         try:
             public_key = did_key_to_public_key(did)
             pub_bytes = public_key_to_bytes(public_key)
-            pub_multibase = "z" + base58.b58encode(pub_bytes).decode("ascii")
+            pub_multibase = "z" + base58.b58encode(
+                ED25519_MULTICODEC_PREFIX + pub_bytes
+            ).decode("ascii")
         except ValueError as e:
             return {"error": str(e), "did": did}
 
@@ -242,8 +250,9 @@ class DIDService:
         self, did: str, pub_multibase: Optional[str] = None
     ) -> dict:
         """Build a DID Document for a did:key."""
+        key_id = f"{did}{did_key_fragment(did)}"
         vm = {
-            "id": f"{did}#key-1",
+            "id": key_id,
             "type": "Ed25519VerificationKey2020",
             "controller": did,
         }
@@ -258,8 +267,8 @@ class DIDService:
             "id": did,
             "controller": did,
             "verificationMethod": [vm],
-            "authentication": [f"{did}#key-1"],
-            "assertionMethod": [f"{did}#key-1"],
+            "authentication": [key_id],
+            "assertionMethod": [key_id],
         }
 
     def _resolve_did_web(self, did: str) -> dict:

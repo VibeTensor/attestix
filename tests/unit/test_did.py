@@ -24,6 +24,34 @@ class TestCreateDidKey:
         assert "publicKeyMultibase" in vm
 
 
+class TestDocumentsAreUsableByOtherVerifiers:
+    """A credential's proof must resolve to a decodable key in the DID document."""
+
+    def test_proof_method_is_in_the_issuer_document(self, did_service, credential_service):
+        import base58
+        from attestix.auth.crypto import did_key_to_public_key, public_key_to_bytes
+
+        vc = credential_service.issue_credential(
+            agent_id="a", credential_type="T", issuer_name="i", claims={}
+        )
+        doc = did_service.resolve_did(vc["issuer"]["id"])
+        method = next(
+            m for m in doc["verificationMethod"]
+            if m["id"] == vc["proof"]["verificationMethod"]
+        )
+        assert method["id"] in doc["assertionMethod"]
+        raw = base58.b58decode(method["publicKeyMultibase"][1:])
+        key = public_key_to_bytes(did_key_to_public_key(vc["issuer"]["id"]))
+        assert raw == b"\xed\x01" + key
+
+    @pytest.mark.parametrize("make", ["create_did_key", "create_did_web"])
+    def test_created_documents_use_the_ed25519_prefix(self, did_service, make):
+        import base58
+        args = ["example.com"] if make == "create_did_web" else []
+        method = getattr(did_service, make)(*args)["did_document"]["verificationMethod"][0]
+        assert base58.b58decode(method["publicKeyMultibase"][1:])[:2] == b"\xed\x01"
+
+
 class TestResolveDidKey:
     """Tests for resolving did:key identifiers to DID documents."""
 
