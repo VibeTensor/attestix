@@ -38,6 +38,11 @@ jobs:
           cp CHANGELOG.md docs/changelog.md
 
       - name: Build docs
+        # DocSearch is enabled only when these repository variables exist (search-only key, public by design).
+        env:
+          ALGOLIA_APP_ID: ${{ vars.ALGOLIA_APP_ID }}
+          ALGOLIA_SEARCH_KEY: ${{ vars.ALGOLIA_SEARCH_KEY }}
+          ALGOLIA_INDEX: ${{ vars.ALGOLIA_INDEX }}
         run: mkdocs build --strict
 
       - name: Deploy to Cloudflare Pages
