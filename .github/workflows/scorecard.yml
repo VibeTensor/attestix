@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: scorecard-${{ github.ref }}
-  cancel-in-progress: true
+# No concurrency group: a push and the branch_protection_rule events from a
+# protected merge arrive together, and cancel-in-progress left cancelled
+# Scorecard runs on the main head commit (32 of 37 push runs, Dec 2026).
+# Runs take about a minute, so overlapping runs are harmless.
 
 jobs:
   analysis:
