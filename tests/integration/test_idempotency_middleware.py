@@ -191,3 +191,42 @@ def test_key_scoped_per_tenant():
     assert r_a.status_code == 200
     assert r_b.status_code == 200  # not a 409 — independent per tenant
     assert calls["create"] == 2
+
+
+# --- A failed request frees its key ----------------------------------------
+
+
+def test_retry_runs_after_a_failed_request():
+    calls = []
+
+    async def create(request):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("storage unavailable")
+        return JSONResponse({"created": True})
+
+    app = Starlette(routes=[Route("/create", create, methods=["POST"])])
+    app.add_middleware(
+        IdempotencyMiddleware,
+        store=RepositoryIdempotencyStore(repository=MemoryRepository()),
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    send = lambda: client.post("/create", json={"a": 1}, headers={IDEMPOTENCY_HEADER: "k"})  # noqa: E731
+    assert send().status_code == 500
+    assert send().json() == {"created": True}
+    assert send().json() == {"created": True}
+    assert len(calls) == 2
+
+
+def test_run_idempotent_frees_the_key_on_error():
+    from attestix.idempotency.store import run_idempotent
+
+    store = RepositoryIdempotencyStore(repository=MemoryRepository())
+
+    def fail():
+        raise RuntimeError("storage unavailable")
+
+    with pytest.raises(RuntimeError):
+        run_idempotent(store, "k", {"a": 1}, fail)
+    result, replayed = run_idempotent(store, "k", {"a": 1}, lambda: {"id": 1})
+    assert result == {"id": 1} and replayed is False
