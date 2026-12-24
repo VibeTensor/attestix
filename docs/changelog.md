@@ -644,7 +644,7 @@ No breaking API changes for MCP tool callers.
 **Security Enhancements**
 - SSRF protection with private IP blocking, metadata endpoint blocking, and DNS rebinding prevention
 - Hash-chained audit trail with SHA-256 chain hashes for tamper-evident logging
-- Encrypted key storage with AES-256-GCM when `ATTESTIX_KEY_PASSWORD` is set
+- Encrypted key storage (PBKDF2 and Fernet: AES-128-CBC with HMAC-SHA256) when `ATTESTIX_KEY_PASSWORD` is set
 - Local erasure via `purge_agent_data`; remote copies and shared artifacts require separate handling
 
 **New Tools**

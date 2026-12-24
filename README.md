@@ -45,7 +45,7 @@
 Python `attestix` 0.5.0 is published on PyPI and requires Python 3.11 or later. Confirm the release files on [PyPI](https://pypi.org/project/attestix/0.5.0/) before installing; source metadata alone is not proof of publication. Python 0.4.3 is a previously published release with the Filelock constraint described below. Language SDKs have independent release schedules; verify each registry and pin the version you reviewed.
 
 - Credential verification binds the stated issuer to the supported proof controller. Ambiguous NFC-normalized keys fail before signing or verification.
-- Presentation verification requires the caller's expected challenge and domain. A signature alone does not provide replay protection.
+- Presentation verification checks the challenge and domain only when the caller passes the expected values. A signature alone does not provide replay protection.
 - REST use requires an API key by default. The default REST server is single-tenant and rejects non-default tenant headers; a shared API key does not provide cross-tenant authorization.
 - JSON updates use the shared storage lock. Protect the local signing key and data directory; test backup restoration, isolation and your selected signer/backend before production.
 - `workflow_complete` describes recorded documentation completion. `legal_conformity` is not assessed; the deprecated `compliant` field is a workflow alias. Generated declarations are drafts for provider review.
@@ -255,11 +255,11 @@ Record a high-risk AI agent documentation workflow for provider review:
 7. create_verifiable_presentation     --> Signed VP for a verifier with a fresh challenge
 ```
 
-The current Attestix workflow blocks self-assessment for a profile marked high-risk. This application policy is not a universal determination of the legally applicable assessment route:
+For a high-risk profile, Attestix blocks self-assessment when the Annex III point is 1 (biometrics), is not set, or carries one of three listed exceptions. Points 2 to 8 are allowed. This application policy is not a determination of the legally applicable assessment route:
 
 ```
 record_conformity_assessment(assessment_type="self", ...)
---> ERROR: "High-risk AI systems require third_party conformity assessment"
+--> ERROR: "Self-assessment not permitted: Annex III category not specified for high-risk system; ..."
 ```
 
 Full walkthrough: [EU AI Act Compliance Guide](https://attestix.io/docs/guides/eu-ai-act-compliance)
@@ -310,8 +310,8 @@ attestix/                  # Canonical Python package
     credential_service.py  # W3C VCs and VPs
     provenance_service.py  # Training data, lineage, audit trail
     blockchain_service.py  # Base L2 anchoring via EAS
-  storage/                 # Repository seam (file / memory / pg)
-  signing/                 # Signer seam (in-process / kms)
+  storage/                 # Repository seam (file / memory; no database adapter yet)
+  signing/                 # Signer seam (in-process; no KMS adapter yet)
   audit/                   # Tamper-evident event chain
   tenancy/                 # Tenant context
   idempotency/             # Stripe-style idempotency keys + middleware
@@ -482,7 +482,7 @@ an operating guarantee.
 - **Ed25519** signatures on all UAITs, VCs, assessments, declarations, and audit entries
 - **Hash-chained audit trail** with SHA-256 for tamper-evident logging
 - **SSRF protection** blocks private IPs, metadata endpoints, and DNS rebinding
-- **Encrypted key storage** with AES-256-GCM when `ATTESTIX_KEY_PASSWORD` is set
+- **Encrypted key storage** (PBKDF2 and Fernet: AES-128-CBC with HMAC-SHA256) when `ATTESTIX_KEY_PASSWORD` is set
 - Private keys never exposed in tool responses
 - No external API calls required for core operations
 

@@ -54,7 +54,7 @@ const RELEASES: Release[] = [
     headline: "First stable 0.4.0: embeddable storage, signing and portability foundation",
     items: [
       "First stable 0.4.0: embeddable storage, signing and portability foundation",
-      "Pluggable storage + signer protocols (Postgres / HSM-KMS without forking)",
+      "Storage and signer protocols for your own adapters (none for Postgres or KMS ships yet)",
       "Self-hosted portability bundle export/import",
     ],
   },
