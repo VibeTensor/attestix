@@ -7,10 +7,24 @@ Attestix is configured via environment variables. No config file is needed for b
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `ATTESTIX_DATA_DIR` | No | `~/.attestix` | Directory for JSON storage files |
-| `BASE_RPC_URL` | For blockchain | - | Base L2 RPC endpoint (e.g., `https://sepolia.base.org`) |
-| `BASE_WALLET_KEY` | For blockchain | - | Private key for blockchain transactions (hex string, no `0x` prefix) |
-| `EAS_CONTRACT` | For blockchain | Sepolia default | Ethereum Attestation Service contract address |
-| `ATTESTIX_LOG_LEVEL` | No | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `BASE_NETWORK` | No | `sepolia` | `sepolia` or `mainnet` |
+| `BASE_RPC_URL` | No | Public endpoint of the network | Base L2 RPC endpoint |
+| `EVM_PRIVATE_KEY` | For blockchain | - | Private key that pays for and signs anchors |
+| `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts the signing key file when it is created |
+| `ATTESTIX_DURABILITY` | No | `safe` | `fast` skips flushing each write to disk |
+| `DEFAULT_EXPIRY_DAYS` | No | `365` | Default lifetime of an identity |
+| `UNIVERSAL_RESOLVER_URL` | No | `https://dev.uniresolver.io/1.0/identifiers/` | Resolver for DID methods other than `did:key` and `did:web` |
+
+The REST API also reads these:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ATTESTIX_API_KEY` | - | Required bearer key |
+| `ATTESTIX_ALLOW_NO_AUTH` | off | Allows running without a key, for local use |
+| `ATTESTIX_API_HOST`, `ATTESTIX_API_PORT` | `127.0.0.1`, `8000` | Listen address |
+| `CORS_ORIGINS` | `*` | Allowed browser origins, separated by commas |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW` | `60`, `60` | Requests per client and window in seconds |
+| `TRUSTED_PROXIES` | - | Proxies whose forwarded client address is used |
 
 ## Setting Environment Variables
 
@@ -18,7 +32,6 @@ Attestix is configured via environment variables. No config file is needed for b
 
     ```bash
     export ATTESTIX_DATA_DIR=/var/lib/attestix
-    export ATTESTIX_LOG_LEVEL=DEBUG
     python -m attestix.main
     ```
 
@@ -26,20 +39,14 @@ Attestix is configured via environment variables. No config file is needed for b
 
     ```powershell
     $env:ATTESTIX_DATA_DIR = "C:\attestix-data"
-    $env:ATTESTIX_LOG_LEVEL = "DEBUG"
     python -m attestix.main
     ```
 
 === ".env file"
 
-    Create a `.env` file in the Attestix directory:
-
-    ```
-    ATTESTIX_DATA_DIR=/var/lib/attestix
-    ATTESTIX_LOG_LEVEL=DEBUG
-    ```
-
-    Attestix uses `python-dotenv` and loads `.env` automatically.
+    Attestix loads a `.env` file from its package directory (the folder that
+    contains `attestix/config.py`), not from the current directory. Set
+    `ATTESTIX_DATA_DIR` in the process environment: it is read before `.env`.
 
 ## Storage Configuration
 
@@ -81,19 +88,19 @@ Blockchain anchoring is optional. To enable it, you need a funded wallet on Base
 ### Base Sepolia (Testnet)
 
 ```bash
-export BASE_RPC_URL=https://sepolia.base.org
-export BASE_WALLET_KEY=your_private_key_hex_no_0x_prefix
+export BASE_NETWORK=sepolia
+export EVM_PRIVATE_KEY=your_private_key_hex
 ```
 
 ### Base Mainnet
 
 ```bash
-export BASE_RPC_URL=https://mainnet.base.org
-export BASE_WALLET_KEY=your_private_key_hex_no_0x_prefix
+export BASE_NETWORK=mainnet
+export EVM_PRIVATE_KEY=your_private_key_hex
 ```
 
 !!! warning "Wallet Security"
-    The `BASE_WALLET_KEY` is a private key that controls funds. Never commit it to version control. Use environment variables or a secrets manager.
+    The `EVM_PRIVATE_KEY` is a private key that controls funds. Never commit it to version control. Use environment variables or a secrets manager.
 
 ### Gas Estimation
 
@@ -175,7 +182,7 @@ docker run -v attestix-data:/data attestix
 
 ### Running the Test Suite
 
-The project includes `Dockerfile.test` which runs all 358 tests (unit, e2e, and conformance benchmarks; 1 skipped on Windows) in a clean container:
+The project includes `Dockerfile.test` which runs the full test suite in a clean container:
 
 ```bash
 docker build -f Dockerfile.test -t attestix-bench . && docker run --rm attestix-bench
@@ -183,8 +190,7 @@ docker build -f Dockerfile.test -t attestix-bench . && docker run --rm attestix-
 
 This validates:
 
-- 193 unit and end-to-end tests
-- 91 conformance benchmarks (RFC 8032, W3C VC, W3C DID, UCAN, MCP, performance)
+- Unit, end-to-end and conformance tests (RFC 8032, W3C VC, W3C DID, UCAN, MCP, performance)
 - Performance thresholds for all cryptographic and service operations
 
 Signing keys are stored locally by the default signer. Protect permissions, versioned backups and recovery access; a key replacement changes issuer identity. Source configuration and a green health response do not demonstrate production custody.

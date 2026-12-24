@@ -43,9 +43,7 @@ def select_signer(config: Optional[dict] = None) -> Signer:
     Recognized values:
 
     - ``"inprocess"`` / ``"in_process"`` (default) -> :class:`InProcessSigner`.
-    - ``"kms"`` / ``"hsm"`` -> the optional KMS/HSM adapter (``[kms]`` extra),
-      imported lazily; a clear, actionable error is raised if the extra is not
-      installed.
+    - ``"kms"`` / ``"hsm"`` -> reserved; no KMS adapter ships yet, so this raises.
 
     The default signer is constructed fresh per call so it picks up the current
     ``config.SIGNING_KEY_FILE`` (honoring test monkeypatching); callers that want a
@@ -67,8 +65,8 @@ def select_signer(config: Optional[dict] = None) -> Signer:
             from attestix.signing.kms_signer import KmsSigner  # noqa: F401
         except ImportError as exc:  # pragma: no cover - exercised only with extra
             raise ImportError(
-                "ATTESTIX_SIGNER=kms requires the optional 'kms' extra. "
-                "Install it with: pip install 'attestix[kms]'"
+                "No KMS signer ships with Attestix. "
+                "Implement attestix.signing.Signer and pass it to the service."
             ) from exc
         return KmsSigner(config or {})
 

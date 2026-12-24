@@ -4,8 +4,10 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.2.x   | :white_check_mark: |
-| < 0.2   | :x:                |
+| 0.5.x   | :white_check_mark: |
+| < 0.5   | :x:                |
+
+Fixes are released for the latest minor version only. Language SDKs are supported at their latest release.
 
 ## Reporting a Vulnerability
 
@@ -52,21 +54,25 @@ When reporting a vulnerability, please include:
 
 - **Ed25519 signatures** (RFC 8032) for all identity and credential signing
 - **SHA-256 hash chains** for tamper-evident audit trails
-- **JSON Canonicalization Scheme** (RFC 8785) for deterministic hashing
+- **Canonical JSON** for deterministic hashing: sorted keys, no whitespace, NFC strings. It differs from strict RFC 8785
 - **PBKDF2** (480,000 iterations, SHA-256) for optional key encryption
 - **RFC 6962 Merkle trees** with domain separation for batch anchoring
 
 ### Local-First Model
 
-Attestix runs entirely on your local machine as an MCP server. There is no Attestix-hosted backend, no telemetry, and no data transmission to third parties unless you explicitly use blockchain anchoring.
+Attestix runs on your own machine or server. There is no Attestix-hosted backend and no telemetry. It makes outbound requests only for these features:
+
+- Blockchain anchoring and anchor checks, to the configured Base RPC endpoint
+- `did:web` resolution and agent discovery, to the host named in the DID or URL
+- Resolution of other DID methods, to `UNIVERSAL_RESOLVER_URL` (default `dev.uniresolver.io`)
 
 ### Key Management
 
-- Ed25519 signing keys are generated locally and stored in the project directory
+- Ed25519 signing keys are generated locally and stored in the data directory (`~/.attestix`, or `ATTESTIX_DATA_DIR`)
 - Optional encryption at rest (PBKDF2 plus Fernet) when `ATTESTIX_KEY_PASSWORD` is set. `ATTESTIX_KEY_PASSPHRASE`, the name used in earlier documentation, is accepted too
 - A key created without a password stays in plaintext and logs a warning when loaded. To encrypt it, set the password and run `python -c "from attestix.auth.crypto import encrypt_signing_key_file as e; print(e())"`. The key and DID do not change
 - Key files are readable by the owner only on Linux and macOS. On Windows they inherit the permissions of the data directory
-- Private keys are never transmitted, logged, or included in MCP tool responses
+- Private keys are not returned by MCP tools or sent over the network
 
 ### Blockchain (Optional)
 
@@ -93,7 +99,7 @@ Attestix runs entirely on your local machine as an MCP server. There is no Attes
 |-------------|----------|
 | `.env` | API keys, wallet private keys |
 | `*.pem` / `*.key` | Private keys |
-| `signing_key.json` | Ed25519 signing key |
+| `.signing_key.json` / `.keypairs.json` | Ed25519 signing keys |
 | `credentials.json` | Service credentials |
 
 If you accidentally commit any of these files:
