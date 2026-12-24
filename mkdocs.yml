@@ -7,6 +7,7 @@ copyright: Copyright &copy; 2026 VibeTensor Private Limited.
 
 theme:
   name: material
+  custom_dir: overrides
   logo: assets/atx_icon.svg
   favicon: assets/favicon.svg
   palette:
@@ -90,6 +91,11 @@ extra:
     - icon: fontawesome/brands/twitter
       link: https://twitter.com/vibetensor
   homepage: https://attestix.io
+  # DocSearch is used only when all three are set at build time; otherwise the built-in search stays.
+  algolia:
+    app_id: !ENV [ALGOLIA_APP_ID, ""]
+    search_key: !ENV [ALGOLIA_SEARCH_KEY, ""]
+    index: !ENV [ALGOLIA_INDEX, ""]
   generator: false
 
 extra_css:

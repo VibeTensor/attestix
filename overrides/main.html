@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{#- DocSearch replaces the built-in search box only when all three ALGOLIA_* build variables are set. Without them the page is unchanged and the lunr index stays in use. -#}
+{% set algolia = config.extra.algolia or {} %}
+{% set use_docsearch = algolia.app_id and algolia.search_key and algolia.index %}
+
+{% block extrahead %}
+  {{ super() }}
+  {% if use_docsearch %}
+    <link rel="preconnect" href="https://{{ algolia.app_id }}-dsn.algolia.net" crossorigin>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@docsearch/css@5.3.0/dist/style.css" integrity="sha384-ZViWChTYmuJcOI/SIDvza9KCsVKKw9ALnx4GgRr8WFWhZ16AYLVRgYeuuc5+0Cty" crossorigin="anonymous">
+    <style>
+      .md-header__inner .md-search { display: none; }
+      #atx-docsearch { margin-left: .4rem; }
+      #atx-docsearch .DocSearch-Button { margin: 0; }
+    </style>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  {% if use_docsearch %}
+    <script src="https://cdn.jsdelivr.net/npm/@docsearch/js@5.3.0/dist/umd/docsearch.js" integrity="sha384-l6AqCJrk5rU24Eflnu4i+Zfu7HapWTShx9E7cJ7HI16+ugBNXr5K5vNGQIDa9Qpw" crossorigin="anonymous"></script>
+    <script>
+      (function () {
+        var search = document.querySelector(".md-header__inner .md-search");
+        if (!search || typeof window.docsearch !== "function") {
+          if (search) search.style.display = "";
+          return;
+        }
+        var box = document.createElement("div");
+        box.id = "atx-docsearch";
+        search.parentNode.insertBefore(box, search);
+        window.docsearch({
+          container: box,
+          appId: {{ algolia.app_id | tojson }},
+          apiKey: {{ algolia.search_key | tojson }},
+          indices: [{{ algolia.index | tojson }}]
+        });
+      })();
+    </script>
+  {% endif %}
+{% endblock %}
