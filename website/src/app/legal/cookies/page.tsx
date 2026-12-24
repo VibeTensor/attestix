@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import { AtxAnalyticsChoice } from "@/components/atx/atx-cookie-consent";
+import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
   title: "Cookie Policy",
@@ -117,7 +118,7 @@ export default function CookiePolicy() {
       <h2>8. Contact</h2>
       <p>
         For questions about our cookie practices, contact us at
-        info@vibetensor.com.
+        <AtxEmail />.
       </p>
     </>
   );
