@@ -1,6 +1,8 @@
 name: Deploy Docs to Cloudflare Pages
 
 on:
+  # Manual run rebuilds the docs after repository variables change (e.g. ALGOLIA_*).
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
