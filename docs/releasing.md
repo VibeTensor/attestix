@@ -17,7 +17,8 @@ Due: Before publishing
    with hash-locked tools and validates exactly one wheel and source distribution.
    It preserves the existing PyPI environment and authentication configuration;
    an empty API token selects already-configured trusted publishing. Do not put
-   credentials in source or workflow inputs.
+   credentials in source or workflow inputs. The publisher also records signed
+   build provenance on GitHub, which does not depend on the PyPI authentication.
 5. Require the post-publication job to match registry and downloaded SHA-256
    hashes against the validated artifacts, then pass an installed-wheel smoke
    test outside the checkout. If publishing partially succeeds, inspect registry
