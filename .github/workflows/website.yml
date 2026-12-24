@@ -46,6 +46,14 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Build static export
+        # NEXT_PUBLIC_* values are inlined at build time. Without them this upload
+        # replaced the Cloudflare-built production deploy with one that had no
+        # Sentry and no consent bar (24 Dec 2026). Same values as the Pages
+        # production env; both are public in the shipped bundle.
+        env:
+          NEXT_PUBLIC_SENTRY_DSN: ${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
+          NEXT_PUBLIC_SENTRY_ENVIRONMENT: production
+          NEXT_PUBLIC_AMPLITUDE_API_KEY: ${{ secrets.NEXT_PUBLIC_AMPLITUDE_API_KEY }}
         run: npm run build
 
       - name: Deploy to Cloudflare Pages
