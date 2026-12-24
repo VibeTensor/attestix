@@ -25,7 +25,7 @@ const SITE_PAGES = [
   ["Verify a credential", "/verify", "In-browser W3C VC verifier; nothing uploaded"],
   ["Bundle wire format v1", "/spec/bundle/v1", "Frozen spec of the portability bundle format"],
   ["EU AI Act fine calculator", "/demo/fine-calculator", "Illustrative Article 99 estimator; assess actual applicability separately"],
-  ["Pricing", "/pricing", "Self-hosted source and proposed hosted-service availability"],
+  ["Pricing", "/pricing", "Open source at USD 0, free 3-week design-partner pilot for a signed LOI, hosted plans on request"],
   ["Changelog", "/changelog", "Release history"],
   ["Security", "/security", "Responsible disclosure"],
 ];

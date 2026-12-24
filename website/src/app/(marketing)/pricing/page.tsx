@@ -1,5 +1,4 @@
-import { Fragment, type ReactNode } from "react";
-import Link from "next/link";
+import { type ReactNode } from "react";
 import { AtxEyebrow } from "@/components/atx/atx-eyebrow";
 import { siteConfig } from "@/lib/config";
 import { constructMetadata } from "@/lib/utils";
@@ -7,39 +6,11 @@ import { constructMetadata } from "@/lib/utils";
 export const metadata = constructMetadata({
 	title: "Pricing",
 	description:
-		"Self-host the Apache 2.0 toolkit or discuss proposed hosted-service availability. Source features and operating acceptance are documented separately.",
+		"Self-host the Apache 2.0 toolkit for USD 0, start a free 3-week design-partner pilot for a signed LOI, or talk to us about hosted plans.",
 });
 
 type Tier = (typeof siteConfig.pricing)[number];
 
-
-// ---------------------------------------------------------------------------
-// Public capability and planned-service copy.
-// ---------------------------------------------------------------------------
-type Cell = "yes" | "no" | string;
-interface CompareRow {
-	label: string;
-	cells: [Cell, Cell, Cell, Cell];
-}
-interface CompareGroup {
-	heading: string;
-	rows: CompareRow[];
-}
-
-const COMPARE: CompareGroup[] = [
-  { heading: "Open-source source capabilities", rows: [
-    { label: "Python library, MCP, CLI and REST", cells: ["yes", "planned", "planned", "review"] },
-    { label: "Signed credential and presentation verification", cells: ["yes", "planned", "planned", "review"] },
-    { label: "Governance evidence records", cells: ["yes", "planned", "planned", "review"] },
-    { label: "Local JSON storage", cells: ["yes", "review", "review", "review"] },
-  ] },
-  { heading: "Hosted-service acceptance", rows: [
-    { label: "Availability, features and contract scope", cells: ["self-host", "confirm", "confirm", "confirm"] },
-    { label: "Custody, residency, recovery and support", cells: ["operator responsibility", "review", "review", "review"] },
-  ] },
-];
-
-const TIER_COLS = ["OSS", "Cloud Free", "Cloud Pro", "Cloud Enterprise"];
 
 // Public license and implementation references, not hosted-service guarantees.
 const FOREVER_FREE: { title: string; note: string }[] = [
@@ -50,7 +21,8 @@ const FOREVER_FREE: { title: string; note: string }[] = [
 
 const FAQ: { q: string; a: ReactNode }[] = [
   { q: "What is available in source?", a: <>The public Python toolkit and verifier repositories describe their current main implementations. A merge does not imply that registry packages or hosted services have been updated.</> },
-  { q: "Are hosted plans available?", a: <>Hosted plans are proposals. Use the availability links to discuss evaluation scope, operating acceptance and terms before relying on a hosted service.</> },
+  { q: "Are hosted plans available?", a: <>Hosted plans: talk to us. There is no public hosted price or checkout; scope, data location and terms are agreed on a call before any hosted use.</> },
+  { q: "What is the design-partner pilot?", a: <>A free 3-week pilot on one agent workflow, in exchange for a signed non-binding LOI that names the workflow, start date, success measure and a paid next step. You get setup help, offline-checkable evidence of what the agent did and who allowed it, and a readiness report.</> },
   { q: "Does Attestix establish compliance?", a: <>Attestix records signed evidence for governance workflows. It does not establish legal conformity, certification, issuer trust or the truth of recorded claims.</> },
   { q: "Who operates self-hosted deployments?", a: <>The operator manages authentication, storage, keys, backups, monitoring, trust and replay policy. Review the current repository documentation before production use.</> },
 ];
@@ -62,20 +34,6 @@ function Check() {
 		</span>
 	);
 }
-function Dash() {
-	return (
-		<span aria-label="not included" className="text-atx-ink-faint">
-			 -
-		</span>
-	);
-}
-
-function Cell({ value }: { value: Cell }) {
-	if (value === "yes") return <Check />;
-	if (value === "no") return <Dash />;
-	return <span className="text-[12px] text-atx-ink-mid">{value}</span>;
-}
-
 function ctaClasses(highlight: boolean) {
 	return highlight
 		? "bg-atx-accent text-[oklch(0.14_0.01_180)] hover:bg-atx-accent-deep"
@@ -83,25 +41,17 @@ function ctaClasses(highlight: boolean) {
 }
 
 function TierCard({ tier }: { tier: Tier }) {
-	const isWaitlist = tier.ctaKind === "waitlist";
-	const external = tier.ctaKind === "external";
-
-	const cta = external ? (
+	const cta = (
 		<a
 			href={tier.ctaHref}
 			target="_blank"
 			rel="noopener noreferrer"
+			data-cta={tier.dataCta}
+			data-cta-location="pricing"
 			className={`mt-7 inline-flex h-10 items-center justify-center rounded-2xl px-5 text-[13px] font-medium transition-colors ${ctaClasses(tier.highlight)}`}
 		>
 			{tier.cta} &rarr;
 		</a>
-	) : (
-		<Link
-			href={tier.ctaHref}
-			className={`mt-7 inline-flex h-10 items-center justify-center rounded-2xl px-5 text-[13px] font-medium transition-colors ${ctaClasses(tier.highlight)}`}
-		>
-			{tier.cta} &rarr;
-		</Link>
 	);
 
 	return (
@@ -118,27 +68,17 @@ function TierCard({ tier }: { tier: Tier }) {
 					<span className="rounded-atx-xs border border-atx-accent/40 bg-atx-accent-soft px-2 py-0.5 text-atx-accent">
 						Apache 2.0
 					</span>
-				) : tier.highlight ? (
-					<span className="rounded-atx-xs border border-atx-accent/40 bg-atx-accent-soft px-2 py-0.5 text-atx-accent">
-						planned
-					</span>
 				) : null}
 			</div>
 
 			<div className="mt-4 flex items-baseline gap-2">
 				<div className="font-serif text-[40px] leading-none text-atx-ink">
-					{tier.price.monthly}
+					{tier.price}
 				</div>
 				<div className="font-mono-atx text-[10.5px] uppercase tracking-[0.1em] text-atx-ink-dim">
-					{tier.frequency.monthly}
+					{tier.frequency}
 				</div>
 			</div>
-
-			{tier.name === "Cloud Pro" ? (
-				<p className="mt-1.5 text-[11.5px] leading-[1.5] text-atx-ink-dim">
-					Availability, pricing, currencies and terms must be confirmed separately.
-				</p>
-			) : null}
 
 			<p className="mt-3 text-[12.5px] leading-[1.55] text-atx-ink-mid">
 				{tier.description}
@@ -157,12 +97,6 @@ function TierCard({ tier }: { tier: Tier }) {
 			</ul>
 
 			{cta}
-
-			{isWaitlist ? (
-				<p className="mt-3 text-[10.5px] leading-[1.5] text-atx-ink-faint">
-              Hosted availability, pricing, billing and contract terms require separate confirmation. This is not a checkout.
-            </p>
-			) : null}
 		</div>
 	);
 }
@@ -180,23 +114,23 @@ export default function PricingPage() {
 				<div className="mx-auto max-w-[860px] text-center">
 					<AtxEyebrow>Pricing</AtxEyebrow>
 					<h1 className="mt-3 text-[clamp(34px,5vw,52px)] font-normal leading-[1.09] tracking-[-0.03em] text-atx-ink [text-wrap:balance]">
-						Self-host the toolkit, or discuss{" "}
-						<span className="text-atx-accent">proposed hosted plans.</span>
+						Self-host for USD 0, or start a{" "}
+						<span className="text-atx-accent">free design-partner pilot.</span>
 					</h1>
 					<p className={`mx-auto mt-5 max-w-[640px] [text-wrap:balance] ${LEAD}`}>
-              The Python toolkit is open source under Apache 2.0. Its documented verification profile supports integrity checks and governance evidence. Hosted plans are proposals, subject to availability and operating acceptance; this page does not promise enterprise controls or a production service.
+              The Python toolkit is open source under Apache 2.0. Design partner: free 3-week pilot for a signed LOI. Hosted plans: talk to us.
             </p>
 				</div>
 
 				<div className="mx-auto mt-12 w-full max-w-[1200px]">
-					<div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+					<div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
 						{siteConfig.pricing.map((tier) => (
 							<TierCard key={tier.name} tier={tier} />
 						))}
 					</div>
 
 					<p className="mx-auto mt-6 max-w-[720px] text-center text-[13px] leading-[1.6] text-atx-ink-dim">
-              Hosted availability, pricing, currencies, operating controls and contract scope must be confirmed separately before relying on a service.
+              There is no checkout on this page. Pilot and hosted scope are agreed on a call before any work starts.
             </p>
 				</div>
 			</section>
@@ -231,68 +165,6 @@ export default function PricingPage() {
 							</div>
 						))}
 					</div>
-				</div>
-			</section>
-
-			{/* ----- Detailed comparison table ----------------------------------- */}
-			<section className="bg-atx-bg py-20">
-				<div className={WRAP}>
-					<div className="text-center">
-						<AtxEyebrow>Source and proposed plans</AtxEyebrow>
-						<h2 className={`mt-3 ${H2}`}>Capabilities and acceptance requirements.</h2>
-					</div>
-
-					<div className="mt-12 overflow-x-auto rounded-2xl border border-atx-line">
-						<table className="w-full min-w-[760px] border-collapse text-left text-[14px]">
-							<thead className="bg-atx-bg-sunken">
-								<tr>
-									<th className="border-b border-atx-line-soft px-4 py-3.5 text-[13px] font-medium text-atx-ink-dim">
-										Capability
-									</th>
-									{TIER_COLS.map((col) => (
-										<th
-											key={col}
-											className="border-b border-atx-line-soft px-4 py-3.5 text-center text-[13px] font-medium text-atx-ink"
-										>
-											{col}
-										</th>
-									))}
-								</tr>
-							</thead>
-							<tbody>
-								{COMPARE.map((group) => (
-									<Fragment key={group.heading}>
-										<tr className="bg-atx-panel">
-											<td
-												colSpan={5}
-												className="border-b border-atx-line-soft px-4 py-3 text-[14px] font-medium text-atx-accent"
-											>
-												{group.heading}
-											</td>
-										</tr>
-										{group.rows.map((row) => (
-											<tr key={row.label} className="bg-atx-panel/60">
-												<td className="border-b border-atx-line-soft px-4 py-3 text-atx-ink-mid">
-													{row.label}
-												</td>
-												{row.cells.map((cell, ci) => (
-													<td
-														key={ci}
-														className="border-b border-atx-line-soft px-4 py-3 text-center"
-													>
-														<Cell value={cell} />
-													</td>
-												))}
-											</tr>
-										))}
-									</Fragment>
-								))}
-							</tbody>
-						</table>
-					</div>
-					<p className="mx-auto mt-4 max-w-[720px] text-center text-[13px] leading-[1.6] text-atx-ink-dim">
-              This table distinguishes public source capabilities from proposed hosted-service acceptance work. Planned or review entries do not establish current availability or production readiness.
-            </p>
 				</div>
 			</section>
 

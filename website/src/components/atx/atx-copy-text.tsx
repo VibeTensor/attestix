@@ -8,6 +8,7 @@ interface AtxCopyTextProps {
   children?: React.ReactNode;
   className?: string;
   title?: string;
+  cta?: string;
 }
 
 export function AtxCopyText({
@@ -15,6 +16,7 @@ export function AtxCopyText({
   children,
   className,
   title,
+  cta,
 }: AtxCopyTextProps) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -41,6 +43,7 @@ export function AtxCopyText({
     <button
       type="button"
       onClick={handleClick}
+      data-cta={cta}
       title={title ?? "Copy"}
       aria-label={title ?? "Copy"}
       className={cn(

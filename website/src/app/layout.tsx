@@ -1,25 +1,33 @@
 import { TailwindIndicator } from "@/components/tailwind-indicator";
 import { AtxCommandPalette } from "@/components/atx/atx-command-palette";
 import { AtxCookieConsent } from "@/components/atx/atx-cookie-consent";
+import { SentryInit } from "@/components/sentry-init";
 import { siteConfig } from "@/lib/config";
 import { cn, constructMetadata } from "@/lib/utils";
 import { RootProvider } from "fumadocs-ui/provider";
 import SearchDialog from "@/components/search";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import { JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 // No display serif: headings site-wide use Geist sans; the --font-serif token
 // is mapped to it in globals.css so existing `font-serif` classes follow.
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const jetbrainsMono = localFont({
+  src: [
+    { path: "./fonts/jetbrains-mono/JetBrainsMono-Regular.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/jetbrains-mono/JetBrainsMono-Medium.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/jetbrains-mono/JetBrainsMono-SemiBold.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-mono-atx",
   display: "swap",
+  preload: false,
 });
+
+// Cookieless, so it needs no consent; rendered only when a real token is set.
+const CF_BEACON_TOKEN = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN || "";
 
 const homeTitle = "Attestix - Cryptographic evidence for AI agents";
 
@@ -79,8 +87,16 @@ export default function RootLayout({
           {children}
           <AtxCommandPalette />
           <AtxCookieConsent />
+          <SentryInit />
           <TailwindIndicator />
         </RootProvider>
+        {CF_BEACON_TOKEN ? (
+          <script
+            defer
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            data-cf-beacon={JSON.stringify({ token: CF_BEACON_TOKEN })}
+          />
+        ) : null}
       </body>
     </html>
   );

@@ -66,7 +66,7 @@ dependencies = [
     # python-json-logger 4.x is already pulled transitively in our env; keep
     # the upper bound generous so we do not break existing installs.
     "python-json-logger>=3.3.0,<5.0.0",
-    "filelock>=4.2.1,<5.0.0",
+    "filelock>=4.3.0,<5.0.0",
     # Use the current CA bundle security floor for transitive HTTP clients.
     "certifi>=2026.10.19",
     "click>=8.1.0,<9.0.0",

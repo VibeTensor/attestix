@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -65,7 +66,7 @@ export default function TermsOfService() {
       <h2>4. Enterprise services</h2>
       <p>
         Enterprise support services are governed by separate agreements. Contact
-        info@vibetensor.com for enterprise inquiries.
+        <AtxEmail /> for enterprise inquiries.
       </p>
 
       <h2>5. Disclaimer of warranties</h2>
@@ -135,7 +136,7 @@ export default function TermsOfService() {
       <h2>12. Contact</h2>
       <p>
         For questions about these Terms of Service, contact us at
-        info@vibetensor.com.
+        <AtxEmail />.
       </p>
     </>
   );

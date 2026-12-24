@@ -1,4 +1,6 @@
 import { Metadata } from "next";
+import { AtxAnalyticsChoice } from "@/components/atx/atx-cookie-consent";
+import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
   title: "Cookie Policy",
@@ -10,7 +12,7 @@ export default function CookiePolicy() {
     <>
       <h1>Cookie policy</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: February 27, 2026
+        Last updated: December 24, 2026
       </p>
 
       <h2>1. What are cookies</h2>
@@ -22,8 +24,8 @@ export default function CookiePolicy() {
 
       <h2>2. Cookies we use</h2>
       <p>
-        Attestix uses a minimal set of cookies, limited to strictly necessary
-        functionality:
+        Attestix uses strictly necessary cookies, plus Amplitude analytics
+        cookies only if you allow analytics:
       </p>
       <table>
         <thead>
@@ -43,14 +45,30 @@ export default function CookiePolicy() {
             <td>Strictly necessary</td>
             <td>1 year</td>
           </tr>
+          <tr>
+            <td>
+              <code>analytics-consent</code> (local storage)
+            </td>
+            <td>Remembers your Allow / No thanks choice</td>
+            <td>Strictly necessary</td>
+            <td>Until you clear it</td>
+          </tr>
+          <tr>
+            <td>
+              <code>AMP_*</code>
+            </td>
+            <td>Amplitude analytics device and session IDs</td>
+            <td>Analytics, only after consent</td>
+            <td>Up to 1 year</td>
+          </tr>
         </tbody>
       </table>
 
       <h2>3. Cookies we do NOT use</h2>
       <ul>
         <li>
-          <strong>Analytics cookies:</strong> We do not use Google Analytics,
-          Mixpanel, or similar tracking tools
+          <strong>Analytics cookies without consent:</strong> Amplitude loads
+          only after you click Allow. Cloudflare Web Analytics sets no cookies
         </li>
         <li>
           <strong>Marketing/advertising cookies:</strong> We do not serve ads or
@@ -85,16 +103,22 @@ export default function CookiePolicy() {
         toggle on our website.
       </p>
 
-      <h2>6. Changes to this policy</h2>
+      <h2>6. Your analytics choice</h2>
+      <AtxAnalyticsChoice />
       <p>
-        If we introduce any new cookies (for example, analytics), we will update
-        this page and implement a consent mechanism before they are set.
+        Turning analytics off stops Amplitude and deletes its <code>AMP_</code>{" "}
+        cookies from this site.
       </p>
 
-      <h2>7. Contact</h2>
+      <h2>7. Changes to this policy</h2>
+      <p>
+        If we introduce any new cookies, we will update this page first.
+      </p>
+
+      <h2>8. Contact</h2>
       <p>
         For questions about our cookie practices, contact us at
-        info@vibetensor.com.
+        <AtxEmail />.
       </p>
     </>
   );
