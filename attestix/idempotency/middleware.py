@@ -146,7 +146,11 @@ def _build_middleware_class():
 
             request._receive = _receive  # noqa: SLF001 - Starlette body replay idiom
 
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception:
+                self._store.release(key, tenant_id=tenant_id)
+                raise
 
             # Buffer the response body so it can be both persisted (for verbatim
             # replay) and returned to this first caller. call_next yields a

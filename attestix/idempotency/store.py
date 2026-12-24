@@ -165,6 +165,12 @@ class IdempotencyStore:
     def reclaim_expired(self, *, tenant_id: Optional[str] = None) -> int:
         raise NotImplementedError
 
+    def release(self, key: str, *, tenant_id: str = DEFAULT_TENANT) -> None:
+        """Free a key whose request failed, so a retry can run.
+
+        Not abstract: a store without it keeps the key reserved until the TTL.
+        """
+
 
 class RepositoryIdempotencyStore(IdempotencyStore):
     """Default idempotency store backed by the configured Repository (FR-021).
@@ -212,6 +218,11 @@ class RepositoryIdempotencyStore(IdempotencyStore):
     def update(self, key: str, record: dict, *, tenant_id: str = DEFAULT_TENANT) -> dict:
         return self._repo.update(
             IDEMPOTENCY_COLLECTION, key, record, tenant_id=tenant_id, id_field=self.ID_FIELD
+        )
+
+    def release(self, key: str, *, tenant_id: str = DEFAULT_TENANT) -> None:
+        self._repo.delete(
+            IDEMPOTENCY_COLLECTION, key, tenant_id=tenant_id, id_field=self.ID_FIELD
         )
 
     def reclaim_expired(self, *, tenant_id: Optional[str] = None) -> int:
@@ -297,7 +308,11 @@ def run_idempotent(
         },
         tenant_id=tenant_id,
     )
-    result = execute()
+    try:
+        result = execute()
+    except Exception:
+        store.release(key, tenant_id=tenant_id)
+        raise
 
     status, resource_id = (None, None)
     if summarize is not None:
