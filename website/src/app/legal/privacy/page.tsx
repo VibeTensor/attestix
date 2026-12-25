@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import Link from "next/link";
+import { AtxAnalyticsSwitch } from "@/components/atx/atx-analytics";
 import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
@@ -12,7 +13,7 @@ export default function PrivacyPolicy() {
     <>
       <h1>Privacy policy</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: December 24, 2026
+        Last updated: December 25, 2026
       </p>
 
       <h2>1. Introduction</h2>
@@ -62,15 +63,12 @@ export default function PrivacyPolicy() {
           referring URL, pages visited, date/time of access)
         </li>
         <li>
-          Cloudflare Web Analytics (cookieless, aggregate page views; no
-          personal profile)
+          Website analytics (Amplitude and Cloudflare Web Analytics), described
+          in section 3.5
         </li>
         <li>
-          Amplitude product analytics, only if you click Allow in the
-          analytics bar: page views, sessions, clicks on links and buttons,
-          file downloads, referrer and campaign tags, and a session replay
-          for a sample of visits with every input field masked. IP address
-          is not stored. We do not send your name, email or anything you type
+          Technical error reports (Sentry) when a page breaks: browser type,
+          page path and error details
         </li>
       </ul>
       <h3>3.3 Information we do NOT collect</h3>
@@ -96,16 +94,46 @@ export default function PrivacyPolicy() {
         this feature.
       </p>
 
+      <h3 id="analytics" className="scroll-mt-24">3.5 Analytics and how to opt out</h3>
+      <p>
+        We measure how this website is used so we can improve it. These tools
+        run on every visit. They set no cookies, record no screens or typed
+        text, and we never send them your name or email address.
+      </p>
+      <ul>
+        <li>
+          <strong>Amplitude</strong> (Amplitude, Inc.): the pages you open,
+          clicks on our main buttons and on links to other sites, the site or
+          campaign that brought you here, and the time. A random number links
+          the events of one visit and is forgotten when you close or reload the
+          page. We do not attach your IP address to events. Processed in the
+          United States and kept for up to 7 years
+        </li>
+        <li>
+          <strong>Cloudflare Web Analytics</strong> (Cloudflare, Inc.): page
+          address, referring site, browser and device type, country, and loading
+          speed. Processed at the Cloudflare data centre near you. Reports go
+          back six months
+        </li>
+        <li>
+          <strong>Sentry</strong> (Functional Software, Inc.): error reports, as
+          described above. This is not analytics. Processed in the European
+          Union and kept for 90 days
+        </li>
+      </ul>
+      <p>
+        To opt out, use this switch. It stops Amplitude and Cloudflare Web
+        Analytics in this browser. They are also off if your browser sends a
+        Global Privacy Control or Do Not Track signal. Error reports stay on.
+      </p>
+      <AtxAnalyticsSwitch />
+
       <h2>4. Lawful basis for processing (GDPR)</h2>
       <ul>
         <li>
-          <strong>Legitimate interest:</strong> Cookieless Cloudflare Web
-          Analytics to improve the site
-        </li>
-        <li>
-          <strong>Consent:</strong> Amplitude analytics, which stays off until
-          you allow it and can be turned off on the{" "}
-          <Link href="/legal/cookies">Cookie Policy</Link> page
+          <strong>Legitimate interest:</strong> Cookieless analytics (Amplitude
+          and Cloudflare Web Analytics) to improve the site, and Sentry error reports to keep it
+          working
         </li>
         <li>
           <strong>Consent:</strong> When you voluntarily submit your contact
@@ -135,9 +163,7 @@ export default function PrivacyPolicy() {
           DPA), including Cloudflare Web Analytics
         </li>
         <li>
-          <strong>Amplitude:</strong> Product analytics and session replay,
-          only after your consent (governed by the Amplitude DPA and Privacy
-          Notice)
+          <strong>Amplitude:</strong> For website analytics (section 3.5)
         </li>
         <li>
           <strong>GitHub:</strong> For open-source project collaboration
@@ -187,9 +213,8 @@ export default function PrivacyPolicy() {
       <h2>9. Cookies</h2>
       <p>
         Our website uses strictly necessary cookies for basic functionality
-        (such as theme preference). Amplitude analytics cookies (names starting
-        with <code>AMP_</code>) are set only after you click Allow. We do not
-        use advertising cookies. See our{" "}
+        (such as theme preference). We do not set analytics or advertising
+        cookies. See our{" "}
         <Link href="/legal/cookies">Cookie Policy</Link> for details.
       </p>
 

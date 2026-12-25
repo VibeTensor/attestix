@@ -1,5 +1,5 @@
 import { Metadata } from "next";
-import { AtxAnalyticsChoice } from "@/components/atx/atx-cookie-consent";
+import Link from "next/link";
 import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
@@ -12,7 +12,7 @@ export default function CookiePolicy() {
     <>
       <h1>Cookie policy</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: December 24, 2026
+        Last updated: December 25, 2026
       </p>
 
       <h2>1. What are cookies</h2>
@@ -24,8 +24,7 @@ export default function CookiePolicy() {
 
       <h2>2. Cookies we use</h2>
       <p>
-        Attestix uses strictly necessary cookies, plus Amplitude analytics
-        cookies only if you allow analytics:
+        Attestix uses strictly necessary cookies only:
       </p>
       <table>
         <thead>
@@ -47,19 +46,11 @@ export default function CookiePolicy() {
           </tr>
           <tr>
             <td>
-              <code>analytics-consent</code> (local storage)
+              <code>analytics-opt-out</code> (local storage)
             </td>
-            <td>Remembers your Allow / No thanks choice</td>
+            <td>Remembers your choice on the analytics switch, if you use it</td>
             <td>Strictly necessary</td>
             <td>Until you clear it</td>
-          </tr>
-          <tr>
-            <td>
-              <code>AMP_*</code>
-            </td>
-            <td>Amplitude analytics device and session IDs</td>
-            <td>Analytics, only after consent</td>
-            <td>Up to 1 year</td>
           </tr>
         </tbody>
       </table>
@@ -67,8 +58,8 @@ export default function CookiePolicy() {
       <h2>3. Cookies we do NOT use</h2>
       <ul>
         <li>
-          <strong>Analytics cookies without consent:</strong> Amplitude loads
-          only after you click Allow. Cloudflare Web Analytics sets no cookies
+          <strong>Analytics cookies:</strong> Amplitude, Cloudflare Web
+          Analytics and Sentry error reports set no cookies here
         </li>
         <li>
           <strong>Marketing/advertising cookies:</strong> We do not serve ads or
@@ -103,11 +94,10 @@ export default function CookiePolicy() {
         toggle on our website.
       </p>
 
-      <h2>6. Your analytics choice</h2>
-      <AtxAnalyticsChoice />
+      <h2>6. Turning analytics off</h2>
       <p>
-        Turning analytics off stops Amplitude and deletes its <code>AMP_</code>{" "}
-        cookies from this site.
+        Our analytics works without cookies. You can switch it off in the{" "}
+        <Link href="/legal/privacy#analytics">Privacy Policy</Link>.
       </p>
 
       <h2>7. Changes to this policy</h2>
