@@ -115,17 +115,12 @@ export const siteConfig = {
       "AI governance requires evidence that teams can inspect and verify. Attestix records signed identity claims, delegated authority, and audit trails. Determine applicable EU AI Act obligations through a role- and system-specific assessment; signed records alone do not establish conformity.",
   },
 
-  // Named testimonials are quoted with the reviewer's explicit permission,
-  // but rendered anonymously on the public site. The renderer hides `name`
-  // when `anonymous` is true and shows "Name on file" instead. Keep `name`
-  // populated internally for our own records; only `role`, `company`,
-  // `event`, `venue` and the quote itself are visible to the public.
+  // Quotes are shown by role only. Never add names or other identifying
+  // details here: this file is public and ships in the site's scripts.
   highlights: [
     {
       id: 1,
       text: "This looks great. I would love to see exactly how the anchoring layer is being used in Attestix.",
-      name: "Steve Dakh",
-      anonymous: true as const,
       role: "Public attestation infrastructure engineer",
       company: "Speaking in personal capacity",
       validation: "technical" as const,
@@ -136,8 +131,6 @@ export const siteConfig = {
     {
       id: 2,
       text: "Very well positioned product. I was building something very similar.",
-      name: "Laisha Wadhwa",
-      anonymous: true as const,
       role: "Web3 integration engineer",
       company: "Speaking in personal capacity",
       validation: "product" as const,
@@ -148,8 +141,6 @@ export const siteConfig = {
     {
       id: 3,
       text: "Very aligned with the GenAI governance architectures I have been working on.",
-      name: "Anindya Biswas",
-      anonymous: true as const,
       role: "Director, GenAI governance",
       company: "Enterprise AI risk practice",
       validation: "architecture" as const,
@@ -160,8 +151,6 @@ export const siteConfig = {
     {
       id: 5,
       text: "Highly relevant to EU AI Act compliance. Focus on articles 9 to 15.",
-      name: "Hanene Brachemi Meftah",
-      anonymous: true as const,
       role: "AI privacy researcher",
       company: "European public research lab",
       validation: "research" as const,
@@ -172,8 +161,6 @@ export const siteConfig = {
     {
       id: 6,
       text: "This is something even I had been working on, around AI provenance.",
-      name: "Rishabh Pathak",
-      anonymous: true as const,
       role: "Senior software engineer",
       company: "Fortune 500 transportation",
       validation: "product" as const,
