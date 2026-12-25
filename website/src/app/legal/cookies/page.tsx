@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import Link from "next/link";
 import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
@@ -43,14 +44,22 @@ export default function CookiePolicy() {
             <td>Strictly necessary</td>
             <td>1 year</td>
           </tr>
+          <tr>
+            <td>
+              <code>analytics-opt-out</code> (local storage)
+            </td>
+            <td>Remembers your choice on the analytics switch, if you use it</td>
+            <td>Strictly necessary</td>
+            <td>Until you clear it</td>
+          </tr>
         </tbody>
       </table>
 
       <h2>3. Cookies we do NOT use</h2>
       <ul>
         <li>
-          <strong>Analytics cookies:</strong> Amplitude is switched off.
-          Cloudflare Web Analytics and Sentry error reports set no cookies
+          <strong>Analytics cookies:</strong> Amplitude, Cloudflare Web
+          Analytics and Sentry error reports set no cookies here
         </li>
         <li>
           <strong>Marketing/advertising cookies:</strong> We do not serve ads or
@@ -85,11 +94,10 @@ export default function CookiePolicy() {
         toggle on our website.
       </p>
 
-      <h2>6. Cookies from earlier visits</h2>
+      <h2>6. Turning analytics off</h2>
       <p>
-        If you allowed analytics before December 25, 2026, your browser may
-        still hold <code>AMP_</code> cookies. Nothing reads them now, they
-        expire within 1 year, and you can delete them in your browser.
+        Our analytics works without cookies. You can switch it off in the{" "}
+        <Link href="/legal/privacy#analytics">Privacy Policy</Link>.
       </p>
 
       <h2>7. Changes to this policy</h2>

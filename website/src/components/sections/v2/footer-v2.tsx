@@ -124,6 +124,13 @@ export function FooterV2() {
 
         <div className="mt-12 flex flex-col items-start justify-between gap-4 border-t border-atx-line-soft pt-6 text-[13px] text-atx-ink-dim md:flex-row md:items-center">
           <span>&copy; 2026 VibeTensor Private Limited &middot; Attestix v{siteConfig.version}</span>
+          <span>
+            This site uses analytics to improve it.{" "}
+            <Link href="/legal/privacy#analytics" className="underline underline-offset-2 transition-colors duration-200 hover:text-atx-ink">
+              Privacy policy
+            </Link>
+            .
+          </span>
           <span>Open source under Apache 2.0</span>
         </div>
       </div>

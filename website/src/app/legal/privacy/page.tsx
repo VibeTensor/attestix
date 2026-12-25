@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import Link from "next/link";
+import { AtxAnalyticsSwitch } from "@/components/atx/atx-analytics";
 import { AtxEmail } from "@/components/atx/atx-email";
 
 export const metadata: Metadata = {
@@ -62,16 +63,12 @@ export default function PrivacyPolicy() {
           referring URL, pages visited, date/time of access)
         </li>
         <li>
-          Cloudflare Web Analytics (cookieless, aggregate page views; no
-          personal profile)
+          Website analytics (Amplitude and Cloudflare Web Analytics), described
+          in section 3.5
         </li>
         <li>
           Technical error reports (Sentry) when a page breaks: browser type,
           page path and error details
-        </li>
-        <li>
-          Product analytics (Amplitude) and session replay are switched off. If
-          we turn them on again, we will ask for your consent first
         </li>
       </ul>
       <h3>3.3 Information we do NOT collect</h3>
@@ -97,11 +94,45 @@ export default function PrivacyPolicy() {
         this feature.
       </p>
 
+      <h3 id="analytics" className="scroll-mt-24">3.5 Analytics and how to opt out</h3>
+      <p>
+        We measure how this website is used so we can improve it. These tools
+        run on every visit. They set no cookies, record no screens or typed
+        text, and we never send them your name or email address.
+      </p>
+      <ul>
+        <li>
+          <strong>Amplitude</strong> (Amplitude, Inc.): the pages you open,
+          clicks on our main buttons and on links to other sites, the site or
+          campaign that brought you here, and the time. A random number links
+          the events of one visit and is forgotten when you close or reload the
+          page. We do not attach your IP address to events. Processed in the
+          United States and kept for up to 7 years
+        </li>
+        <li>
+          <strong>Cloudflare Web Analytics</strong> (Cloudflare, Inc.): page
+          address, referring site, browser and device type, country, and loading
+          speed. Processed at the Cloudflare data centre near you. Reports go
+          back six months
+        </li>
+        <li>
+          <strong>Sentry</strong> (Functional Software, Inc.): error reports, as
+          described above. This is not analytics. Processed in the European
+          Union and kept for 90 days
+        </li>
+      </ul>
+      <p>
+        To opt out, use this switch. It stops Amplitude and Cloudflare Web
+        Analytics in this browser. They are also off if your browser sends a
+        Global Privacy Control or Do Not Track signal. Error reports stay on.
+      </p>
+      <AtxAnalyticsSwitch />
+
       <h2>4. Lawful basis for processing (GDPR)</h2>
       <ul>
         <li>
-          <strong>Legitimate interest:</strong> Cookieless Cloudflare Web
-          Analytics to improve the site, and Sentry error reports to keep it
+          <strong>Legitimate interest:</strong> Cookieless analytics (Amplitude
+          and Cloudflare Web Analytics) to improve the site, and Sentry error reports to keep it
           working
         </li>
         <li>
@@ -130,6 +161,9 @@ export default function PrivacyPolicy() {
           <strong>Cloudflare:</strong> For website hosting, CDN, and DDoS
           protection (data processed in multiple jurisdictions under Cloudflare
           DPA), including Cloudflare Web Analytics
+        </li>
+        <li>
+          <strong>Amplitude:</strong> For website analytics (section 3.5)
         </li>
         <li>
           <strong>GitHub:</strong> For open-source project collaboration
