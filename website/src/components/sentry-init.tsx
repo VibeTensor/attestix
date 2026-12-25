@@ -14,9 +14,9 @@ export function SentryInit() {
         environment: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT || process.env.NODE_ENV,
         sendDefaultPii: false,
         tracesSampleRate: 0,
-        integrations: (defaults) => defaults.filter((i) => i.name !== "Replay"),
+        integrations: (defaults) => defaults.filter((i) => !["Replay", "BrowserSession"].includes(i.name)),
         beforeSend: scrubEvent,
-        beforeBreadcrumb: (b) => (b.category === "ui.input" ? null : b),
+        beforeBreadcrumb: (b) => (b.category?.startsWith("ui.") ? null : b),
       });
       // Preview-only smoke test so production quota cannot be spammed via the URL.
       if (window.location.hostname.endsWith(".pages.dev") && new URLSearchParams(window.location.search).has("sentry_test")) {

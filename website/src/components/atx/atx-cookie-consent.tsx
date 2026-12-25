@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { analyticsEnabled, getConsent, setConsent, startAnalytics } from "@/lib/analytics";
 
+// Paused: analytics is off and nothing renders this. To restore, add <AtxCookieConsent />
+// to app/layout.tsx and <AtxAnalyticsChoice /> to the cookie policy.
 // Analytics is off until the visitor clicks Allow. With no Amplitude key the
 // bar never shows, because there is nothing to consent to.
 export function AtxCookieConsent() {

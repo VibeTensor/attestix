@@ -12,7 +12,7 @@ export default function PrivacyPolicy() {
     <>
       <h1>Privacy policy</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: December 24, 2026
+        Last updated: December 25, 2026
       </p>
 
       <h2>1. Introduction</h2>
@@ -66,11 +66,12 @@ export default function PrivacyPolicy() {
           personal profile)
         </li>
         <li>
-          Amplitude product analytics, only if you click Allow in the
-          analytics bar: page views, sessions, clicks on links and buttons,
-          file downloads, referrer and campaign tags, and a session replay
-          for a sample of visits with every input field masked. IP address
-          is not stored. We do not send your name, email or anything you type
+          Technical error reports (Sentry) when a page breaks: browser type,
+          page path and error details
+        </li>
+        <li>
+          Product analytics (Amplitude) and session replay are switched off. If
+          we turn them on again, we will ask for your consent first
         </li>
       </ul>
       <h3>3.3 Information we do NOT collect</h3>
@@ -100,12 +101,8 @@ export default function PrivacyPolicy() {
       <ul>
         <li>
           <strong>Legitimate interest:</strong> Cookieless Cloudflare Web
-          Analytics to improve the site
-        </li>
-        <li>
-          <strong>Consent:</strong> Amplitude analytics, which stays off until
-          you allow it and can be turned off on the{" "}
-          <Link href="/legal/cookies">Cookie Policy</Link> page
+          Analytics to improve the site, and Sentry error reports to keep it
+          working
         </li>
         <li>
           <strong>Consent:</strong> When you voluntarily submit your contact
@@ -133,11 +130,6 @@ export default function PrivacyPolicy() {
           <strong>Cloudflare:</strong> For website hosting, CDN, and DDoS
           protection (data processed in multiple jurisdictions under Cloudflare
           DPA), including Cloudflare Web Analytics
-        </li>
-        <li>
-          <strong>Amplitude:</strong> Product analytics and session replay,
-          only after your consent (governed by the Amplitude DPA and Privacy
-          Notice)
         </li>
         <li>
           <strong>GitHub:</strong> For open-source project collaboration
@@ -187,9 +179,8 @@ export default function PrivacyPolicy() {
       <h2>9. Cookies</h2>
       <p>
         Our website uses strictly necessary cookies for basic functionality
-        (such as theme preference). Amplitude analytics cookies (names starting
-        with <code>AMP_</code>) are set only after you click Allow. We do not
-        use advertising cookies. See our{" "}
+        (such as theme preference). We do not set analytics or advertising
+        cookies. See our{" "}
         <Link href="/legal/cookies">Cookie Policy</Link> for details.
       </p>
 
