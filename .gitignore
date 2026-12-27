@@ -103,3 +103,5 @@ specs/**/reviews/
 attestix-core/target/
 attestix-anchor/target/
 !attestix-core/Cargo.lock
+# Rust build output
+crates/*/target/

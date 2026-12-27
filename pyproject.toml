@@ -124,6 +124,9 @@ security = ["pip-audit>=2.7", "bandit>=1.7"]
 # with runtime and transitive dependencies. Used in the release workflow to
 # attach an authoritative SBOM to every GitHub release.
 sbom = ["cyclonedx-bom>=5.0.0,<6.0.0"]
+# Evidence export in OSCAL 1.2 / CycloneDX 1.7 format (`attestix export --format
+# oscal|cyclonedx`). Native Rust core built from crates/attestix-export.
+formats = ["attestix-export>=0.1.0,<0.2.0"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",

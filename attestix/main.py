@@ -59,7 +59,7 @@ credential_tools.register(mcp)
 provenance_tools.register(mcp)
 blockchain_tools.register(mcp)
 
-print(f"Attestix MCP server loaded: 47 tools registered", file=sys.stderr)
+print(f"Attestix MCP server loaded: 48 tools registered", file=sys.stderr)
 
 
 def main():

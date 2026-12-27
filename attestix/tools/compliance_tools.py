@@ -1,4 +1,4 @@
-"""Compliance MCP tools for Attestix (7 tools).
+"""Compliance MCP tools for Attestix (8 tools).
 
 EU AI Act compliance profiles, conformity assessments, and declarations.
 """
@@ -232,3 +232,33 @@ def register(mcp):
             limit=limit,
         )
         return json.dumps(results, indent=2, default=str)
+
+    @mcp.tool()
+    async def export_evidence_document(agent_id: str, format: str = "oscal") -> str:
+        """Export an agent's Attestix records as evidence in OSCAL 1.2 or CycloneDX 1.7 format.
+
+        Returns the documents as JSON ({"format", "files": {file name: document}}).
+        oscal gives a catalog of Attestix evidence objectives, profile, SSP,
+        assessment plan, assessment results, a draft mapping to the NIST AI RMF
+        1.0 and SP 800-53 Rev 5 OSCAL catalogs, and the records file the results
+        hash. cyclonedx gives one ML-BOM with a CDXA declaration. Findings are
+        evidence checks, not a conformity determination. Nothing is written to disk.
+
+        Args:
+            agent_id: The Attestix agent ID.
+            format: oscal or cyclonedx.
+        """
+        err = _validate_required({"agent_id": agent_id, "format": format})
+        if err:
+            return err
+
+        from attestix.services.evidence_export import ExportFormatError, build_documents
+
+        try:
+            docs = build_documents(agent_id, format.lower())
+        except ExportFormatError as e:
+            return json.dumps({"error": str(e)})
+        return json.dumps(
+            {"format": format.lower(), "files": {k: json.loads(v) for k, v in docs.items()}},
+            indent=2,
+        )

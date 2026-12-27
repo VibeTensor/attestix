@@ -961,7 +961,17 @@ def import_cmd(bundle_path, force, workspace, verify_only):
 # ---------------------------------------------------------------------------
 
 @cli.command(name="export")
-@click.argument("output_path", type=click.Path(dir_okay=False, writable=True))
+@click.argument("output_path", type=click.Path(writable=True))
+@click.option(
+    "--format",
+    "fmt",
+    type=click.Choice(["bundle", "oscal", "cyclonedx"], case_sensitive=False),
+    default="bundle",
+    show_default=True,
+    help="bundle: portability tarball. oscal: OSCAL 1.2 documents into the OUTPUT_PATH directory. "
+    "cyclonedx: one CycloneDX 1.7 ML-BOM with a CDXA declaration. oscal and cyclonedx need --agent-id.",
+)
+@click.option("--agent-id", default=None, help="Agent whose records to export (oscal, cyclonedx).")
 @click.option(
     "--workspace",
     default=None,
@@ -989,8 +999,9 @@ def import_cmd(bundle_path, force, workspace, verify_only):
     is_flag=True,
     help="Suppress the per-table progress lines (JSON-only summary at the end).",
 )
-def export_cmd(output_path, workspace, include_anchors, include_audit, force, no_pretty):
-    """Export local OSS state as an Attestix portability bundle (M6-compatible).
+def export_cmd(output_path, fmt, agent_id, workspace, include_anchors, include_audit, force, no_pretty):
+    """Export local OSS state as an Attestix portability bundle (M6-compatible),
+    or one agent's records as evidence in OSCAL 1.2 / CycloneDX 1.7 format.
 
     Writes a USTAR + gzip tarball at OUTPUT_PATH containing one JCS-canonical
     JSONL file per table, a ``manifest.json``, and a side-car
@@ -1003,9 +1014,30 @@ def export_cmd(output_path, workspace, include_anchors, include_audit, force, no
     produce identical bytes — useful for diffing audit-chain drift across
     backups.
     """
+    fmt = fmt.lower()
+    if fmt != "bundle":
+        from attestix.services.evidence_export import ExportFormatError, write_documents
+
+        if not agent_id:
+            _error(f"--format {fmt} needs --agent-id")
+        try:
+            paths = write_documents(agent_id, fmt, Path(output_path), force=force)
+        except ExportFormatError as e:
+            _error(str(e))
+        if not no_pretty:
+            for p in paths:
+                click.echo(f"  wrote {p}")
+        _success(
+            f"exported {len(paths)} file(s): evidence in {fmt.upper() if fmt == 'oscal' else 'CycloneDX'} "
+            f"format, not a conformity determination"
+        )
+        return
+
     from attestix.portability import BundleWriteError, write_bundle
 
     out = Path(output_path)
+    if out.is_dir():
+        _error(f"{out!s} is a directory; the bundle needs a file path")
     if out.exists() and not force:
         _error(
             f"refusing to overwrite existing file {out!s}. "
