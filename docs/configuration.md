@@ -10,7 +10,7 @@ Attestix is configured via environment variables. No config file is needed for b
 | `BASE_NETWORK` | No | `sepolia` | `sepolia` or `mainnet` |
 | `BASE_RPC_URL` | No | Public endpoint of the network | Base L2 RPC endpoint |
 | `EVM_PRIVATE_KEY` | For blockchain | - | Private key that pays for and signs anchors |
-| `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts the signing key file when it is created |
+| `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts new signing and DID keys at rest. `ATTESTIX_KEY_PASSPHRASE` is accepted as an alias |
 | `ATTESTIX_DURABILITY` | No | `safe` | `fast` skips flushing each write to disk |
 | `DEFAULT_EXPIRY_DAYS` | No | `365` | Default lifetime of an identity |
 | `UNIVERSAL_RESOLVER_URL` | No | `https://dev.uniresolver.io/1.0/identifiers/` | Resolver for DID methods other than `did:key` and `did:web` |

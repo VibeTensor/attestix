@@ -24,7 +24,7 @@
 
 <p align="center">
   Record cryptographically verifiable evidence to support AI governance workflows.<br/>
-  Open-source identity, credentials, compliance automation, and trust scoring.<br/>
+  Open-source identity, credentials, EU AI Act evidence records, and trust scoring.<br/>
   MCP and REST interfaces,
   Automated functional tests and Attestix interoperability benchmarks.<br/>
   Real integrations with LangChain, OpenAI Agents SDK, and CrewAI.
