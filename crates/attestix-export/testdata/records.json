@@ -1,0 +1,311 @@
+{
+  "agent": {
+    "agent_id": "attestix:7934451d53f2450b",
+    "capabilities": [
+      "ranking"
+    ],
+    "created_at": "2026-12-27T22:29:31.574126+00:00",
+    "description": "Ranks applicants.",
+    "did": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+    "display_name": "Screener",
+    "eu_compliance": "comp:82b09ba2b633",
+    "expires_at": "2027-12-27T22:29:31.574126+00:00",
+    "identity_token": "",
+    "issuer": {
+      "did": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "name": "Example Provider"
+    },
+    "reputation_score": null,
+    "revocation_reason": null,
+    "revoked": false,
+    "signature": "xCfgHJ-fjNwWAp-WfFQ47w3zE4EqeaXR-Zna-du47cCbk3zJaUm_QCWTY1eelnClbArtqfN2l6fCYKekM5FECQ==",
+    "source_protocol": "manual",
+    "token_info": {},
+    "version": "0.1.0"
+  },
+  "assessments": [
+    {
+      "agent_id": "attestix:7934451d53f2450b",
+      "assessed_at": "2026-12-27T22:29:31.681540+00:00",
+      "assessed_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "assessment_id": "assess:ffb0df3a7aed",
+      "assessment_scope": "provider_recorded_assessment",
+      "assessment_type": "self",
+      "assessor_authority_verified": false,
+      "assessor_name": "QA lead",
+      "ce_marking_eligible": true,
+      "findings": "Checklist done.",
+      "legal_conformity": "not_assessed",
+      "result": "pass",
+      "signature": "xgTRm_8-_BP-XpZnbQ_YGkdMAT7drZKbWNN2xZNl5JytiBU2V8lfCR4hLMh0O6be0W5QNdRCMiLHfJzbSD3eCQ=="
+    }
+  ],
+  "attestix_version": "0.5.1",
+  "audit_log": [
+    {
+      "action_type": "inference",
+      "agent_id": "attestix:7934451d53f2450b",
+      "chain_hash": "a9080c3167ae32bdb2eeb72e8b0893033234f9f96c2af77b3a73a1f17b9bca8f",
+      "decision_rationale": "match",
+      "human_override": false,
+      "input_summary": "CV 0",
+      "log_id": "audit:32652250df8a",
+      "logged_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "output_summary": "rank 0",
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "w3DvZDuqLOHcI8Y5zU_Gx7_lDNAq3ny3SdRP9krTAJ8PRbNEXcbmubJkSbKO73ChFJ5aCUFVFDnVD9NdJ996CQ==",
+      "timestamp": "2026-12-27T22:29:31.646684+00:00"
+    },
+    {
+      "action_type": "inference",
+      "agent_id": "attestix:7934451d53f2450b",
+      "chain_hash": "9f538cfe85c4bf2267bf204337bba5dce0298af2da233e4dc238da63c618398e",
+      "decision_rationale": "match",
+      "human_override": true,
+      "input_summary": "CV 1",
+      "log_id": "audit:f72424a8906a",
+      "logged_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "output_summary": "rank 1",
+      "prev_hash": "a9080c3167ae32bdb2eeb72e8b0893033234f9f96c2af77b3a73a1f17b9bca8f",
+      "signature": "0_mCVxBo4jt_zUCfheszUBaGt5tQJO5VSi3DedRpLoJiEXAgvCmARPJzu--cBOO4wCkszF0hBgnYUF161lLXCA==",
+      "timestamp": "2026-12-27T22:29:31.657630+00:00"
+    },
+    {
+      "action_type": "inference",
+      "agent_id": "attestix:7934451d53f2450b",
+      "chain_hash": "ccb3edcee221422edddc6924ea8feb806eae9258bbc1dab4ae6b4858e5da93d1",
+      "decision_rationale": "match",
+      "human_override": false,
+      "input_summary": "CV 2",
+      "log_id": "audit:fabcb5550315",
+      "logged_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "output_summary": "rank 2",
+      "prev_hash": "9f538cfe85c4bf2267bf204337bba5dce0298af2da233e4dc238da63c618398e",
+      "signature": "-cROEG9xpMi-Phc-S9Ib0T--r8d_8z4GdNx6VazRogYCaDpGmL39KGywctYOBOOxXlXYIVbTdHzSrusYRtHJAg==",
+      "timestamp": "2026-12-27T22:29:31.670518+00:00"
+    }
+  ],
+  "audit_verify": {
+    "entries_checked": 3,
+    "last_chain_hash": "ccb3edcee221422edddc6924ea8feb806eae9258bbc1dab4ae6b4858e5da93d1",
+    "problems": [],
+    "valid": true
+  },
+  "bundle_collections": [
+    "anchors",
+    "audit",
+    "compliance",
+    "credentials",
+    "identities"
+  ],
+  "checkpoints": [],
+  "credential_verify": [
+    {
+      "checks": {
+        "not_expired": true,
+        "not_revoked": true,
+        "signature_valid": true,
+        "structure_valid": true
+      },
+      "credential_id": "urn:uuid:7035aeb7-de8e-41d8-a129-3864dead0aa7",
+      "issuer": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "revocation_status": "not_revoked",
+      "subject": "attestix:7934451d53f2450b",
+      "type": [
+        "VerifiableCredential",
+        "EUAIActComplianceCredential"
+      ],
+      "valid": true
+    }
+  ],
+  "credentials": [
+    {
+      "@context": [
+        "https://www.w3.org/2018/credentials/v1",
+        "https://w3id.org/security/suites/ed25519-2020/v1"
+      ],
+      "credentialStatus": {
+        "id": "urn:uuid:7035aeb7-de8e-41d8-a129-3864dead0aa7#status",
+        "revocation_reason": null,
+        "revoked": false,
+        "revoked_at": null,
+        "type": "RevocationList2021Status"
+      },
+      "credentialSubject": {
+        "assessment_scope": "recorded_evidence_checklist",
+        "ce_marking_eligibility_source": "provider_recorded_unverified",
+        "ce_marking_eligible": true,
+        "compliance_claims_version": 2,
+        "conformity_assessment_id": "assess:ffb0df3a7aed",
+        "declaration_generated": true,
+        "declaration_id": "decl:0a33c6d6a26c",
+        "deprecated_fields": {
+          "eu_ai_act_compliant": "Deprecated: legal conformity is not assessed; use legal_conformity"
+        },
+        "document_status": "draft_for_provider_review",
+        "eu_ai_act_compliant": null,
+        "id": "attestix:7934451d53f2450b",
+        "legal_conformity": "not_assessed",
+        "risk_category": "high",
+        "workflow_complete": false
+      },
+      "expirationDate": "2027-12-27T22:29:31.700296+00:00",
+      "id": "urn:uuid:7035aeb7-de8e-41d8-a129-3864dead0aa7",
+      "issuanceDate": "2026-12-27T22:29:31.700296+00:00",
+      "issuer": {
+        "id": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+        "name": "Example Provider"
+      },
+      "proof": {
+        "created": "2026-12-27T22:29:31.700296+00:00",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "Oqp2IFalb12e1EXEHGCTeyp6L_DHsyM6c9vGuSW8XEvJSrsnw6oAxGklGGDTZShL74-9aZhSaXENsDqDfCuCDQ==",
+        "type": "Ed25519Signature2020",
+        "verificationMethod": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U#z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U"
+      },
+      "type": [
+        "VerifiableCredential",
+        "EUAIActComplianceCredential"
+      ]
+    }
+  ],
+  "delegations": [
+    {
+      "audience": "attestix:7934451d53f2450b",
+      "capabilities": [
+        "ranking"
+      ],
+      "created_at": "2026-12-27T22:29:31.585551+00:00",
+      "expires_at": "2026-12-28T22:29:31+00:00",
+      "issuer": "attestix:83dc2ed3d90a424c",
+      "jti": "9eJaCXHOVp1NRVUqMMPekw",
+      "revoked": false
+    }
+  ],
+  "generated_at": "2026-12-28T00:00:00+00:00",
+  "identity_verify": {
+    "agent_id": "attestix:7934451d53f2450b",
+    "checks": {
+      "exists": true,
+      "not_expired": true,
+      "not_revoked": true,
+      "signature_valid": true
+    },
+    "display_name": "Screener",
+    "valid": true
+  },
+  "log_retention": null,
+  "model_lineage": [
+    {
+      "agent_id": "attestix:7934451d53f2450b",
+      "base_model": "example-llm-8b",
+      "base_model_provider": "Example Lab",
+      "entry_id": "prov:3eaacaa511c1",
+      "entry_type": "model_lineage",
+      "evaluation_metrics": {
+        "ndcg_at_10": 0.81
+      },
+      "fine_tuning_method": "LoRA",
+      "recorded_at": "2026-12-27T22:29:31.607568+00:00",
+      "recorded_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "signature": "WM8hSyADWfDg3fcvE6oafIH1LaAvJe4eK-QCcMDY8_rkSLivbx2UjuHpgV7MQaEQto1irXfkjzqb9MzknbqaAw==",
+      "training_config": {}
+    }
+  ],
+  "profile": {
+    "agent_id": "attestix:7934451d53f2450b",
+    "ai_system": {
+      "display_name": "Screener",
+      "intended_purpose": "Rank applicants."
+    },
+    "annex_iii_category": 4,
+    "annex_iii_exception": null,
+    "conformity": {
+      "assessment_completed": true,
+      "assessment_id": "assess:ffb0df3a7aed",
+      "ce_marking_eligible": true,
+      "declaration_id": "decl:0a33c6d6a26c"
+    },
+    "created_at": "2026-12-27T22:29:31.621442+00:00",
+    "profile_id": "comp:82b09ba2b633",
+    "provider": {
+      "address": "",
+      "authorised_representative": "",
+      "did": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "name": "Example Provider"
+    },
+    "required_obligations": [
+      "registration_in_eu_database",
+      "conformity_assessment",
+      "quality_management_system",
+      "risk_management_system",
+      "data_governance",
+      "technical_documentation",
+      "record_keeping",
+      "transparency_to_users",
+      "human_oversight",
+      "accuracy_robustness_cybersecurity",
+      "post_market_monitoring",
+      "serious_incident_reporting"
+    ],
+    "risk_category": "high",
+    "signature": "_iwW7x83eSUUoozYBIcSjJnU7EZWWif-9-quV6jMJCqEtlNyedLMVK7tceeqSBp0ReNefO0wQgWQZQt0mHUgBQ==",
+    "transparency": {
+      "human_oversight_measures": "Recruiter reviews.",
+      "obligations": "Told."
+    },
+    "updated_at": "2026-12-27T22:29:31.693093+00:00"
+  },
+  "schema": "attestix-records/v1",
+  "status": {
+    "agent_id": "attestix:7934451d53f2450b",
+    "assessment_scope": "recorded_evidence_checklist",
+    "completed": [
+      "compliance_profile_created",
+      "intended_purpose_documented",
+      "transparency_obligations_declared",
+      "human_oversight_measures",
+      "conformity_assessment_passed",
+      "declaration_of_conformity_issued",
+      "training_data_provenance",
+      "model_lineage_recorded",
+      "data_governance",
+      "technical_documentation",
+      "record_keeping",
+      "transparency_to_users",
+      "accuracy_robustness_cybersecurity"
+    ],
+    "completion_pct": 81.2,
+    "compliant": false,
+    "deprecated_fields": {
+      "compliant": "Deprecated alias for workflow_complete; not a legal conformity determination"
+    },
+    "legal_conformity": "not_assessed",
+    "missing": [
+      "risk_management_system",
+      "post_market_monitoring",
+      "serious_incident_reporting"
+    ],
+    "risk_category": "high",
+    "workflow_complete": false
+  },
+  "training_data": [
+    {
+      "agent_id": "attestix:7934451d53f2450b",
+      "contains_personal_data": true,
+      "data_categories": [
+        "cv_text"
+      ],
+      "data_governance_measures": "Pseudonymised.",
+      "dataset_name": "Applications v3",
+      "dataset_version": "v3",
+      "entry_id": "prov:b7c2307f71b1",
+      "entry_type": "training_data",
+      "license": "internal",
+      "recorded_at": "2026-12-27T22:29:31.597151+00:00",
+      "recorded_by": "did:key:z6Mkhzks7yu9xjnKfGuXpXDUYACDCgpAxBaDXTqf8ZjggE9U",
+      "signature": "LGiXURhOCvHtt8LVpQuWw86RqavM5bvu2-cDn9K6A5sgsSFnozmNTij833g55EXoZPtw2JJ_RssS5Zlf9dPjCg==",
+      "source_url": "internal://apps"
+    }
+  ]
+}
