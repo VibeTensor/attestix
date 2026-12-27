@@ -38,12 +38,15 @@ the operator. No independent security audit has been done.
 | Threat | Handling | Left to the operator |
 |--------|----------|----------------------|
 | Forged or altered credential | Ed25519 signature bound to the stated issuer | Decide which issuers to accept |
+| Forged or widened delegation chain | Each link is signed by the server key, its delegator must be the audience of the parent, and its capabilities must be within the parent, at creation and at verification | Pass `expected_audience` to `verify_delegation`. JavaScript callers pass `trustedIssuers` |
+| Revoked item made valid again | Revoked ids are kept after `purge_agent_data` and checked across every stored copy | Keep backups of the data directory |
 | Replayed presentation | Challenge and domain are compared when the caller passes the expected values | Create a fresh challenge and accept it once |
-| Stolen signing key | Optional encryption at rest | File permissions, backups, a new identity after a compromise. There is no key rotation yet. |
+| Stolen signing key | Optional encryption at rest. Key files are owner-only on Linux and macOS | File permissions, backups, a new identity after a compromise. There is no key rotation yet. |
 | Prompt injection that leads an agent to call a tool | None: an MCP tool call acts with the authority of the client | Ask for approval in the client, and expose only the tools an agent needs |
 | Requests to internal addresses | Address checks, a pinned IP, no redirects, a size limit | Egress rules on the host |
 | Request floods | Rate limit per client address in the REST API | A reverse proxy with TLS and limits |
-| Tampered dependency or release | Hash-pinned locks, CI actions pinned by commit, published hashes checked after release, SBOM | Pin versions and hashes |
+| Tampered store or input | A corrupt store raises `StorageCorruptionError`; JSON with repeated keys is refused | Backups, and file permissions on the data directory |
+| Tampered dependency or release | Hash-pinned locks, CI actions pinned by commit, published hashes checked after release, signed build provenance for PyPI files (releases after 0.5.1), SBOM | Pin versions and hashes |
 
 ## Out of scope
 
