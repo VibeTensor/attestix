@@ -494,7 +494,7 @@ Estimate gas cost for anchoring an artifact.
 
 ## REST API (44 endpoints)
 
-Attestix ships a FastAPI-based HTTP API under `/v1/*`. Launch it with `uvicorn api.main:app` or via the Docker image. Interactive docs are served at `/docs` (Swagger UI) and `/redoc`.
+Attestix ships a FastAPI-based HTTP API under `/v1/*`. Launch it with `uvicorn attestix.api.main:app` or via the Docker image. Interactive docs are served at `/docs` (Swagger UI) and `/redoc`.
 
 All endpoints accept and return JSON. Configure `ATTESTIX_API_KEY` and send `X-API-Key`; `Authorization: Bearer` is also accepted as a fallback. Without a configured key, non-public paths fail closed unless isolated development/test no-auth mode is explicitly enabled.
 

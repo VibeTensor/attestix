@@ -4,11 +4,15 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.0] - Unreleased
+
+Needs `attestix-core` 0.1.0 (Rust, published to PyPI first).
 
 ### Security
 - Action log: every `log_action` signs a checkpoint (entry count and RFC 9162 Merkle root of the agent's log). `verify_audit_trail` and `attestix audit` now report a log cut short, or entries deleted or reordered, which the hash chain alone could not show. Logs written by earlier versions still verify and report checkpoint status `none`.
 - `attestix audit --export-checkpoint FILE` writes the latest checkpoint for keeping off the host; `--checkpoint FILE` verifies against such a copy.
+- Audit event chain (`audit.json`): every event signs a checkpoint of its tenant chain (O(log n) per event), with the service's signer. `AuditEventEmitter.verify` and `attestix audit-events [--checkpoint FILE] [--export-checkpoint FILE]` report a chain cut short.
+- `purge_agent_data` keeps the logs verifiable: a private action log is erased by deleting the agent's key and ciphertexts (its entries and checkpoint stay), and the agent's audit events are reduced to their links (event id, tenant, previous and chain hash). Deleting them used to break the event chain for every later event. Logs with free text in clear are still deleted; ids of revoked credentials and delegations are still kept.
 - Action log: secrets and personal data (keys, tokens, passwords, emails, phone, card, Aadhaar and PAN numbers, IP addresses) in `input_summary`, `output_summary` and `decision_rationale` are redacted before they are written. `ATTESTIX_LOG_REDACT_PATTERNS` adds patterns; `ATTESTIX_LOG_REDACT=0` turns it off.
 
 ### Added (privacy)
@@ -21,6 +25,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `attestix-core`: Rust verification core with Python bindings (Merkle proofs, checkpoints, DSSE), now a dependency.
 - `Signer.sign_bytes` (optional; `InProcessSigner` implements it).
 
+### Changed
+- The 14 deprecated flat compatibility modules (`cli`, `config`, `errors`, `main`, `api`, `audit`, `auth`, `blockchain`, `idempotency`, `services`, `signing`, `storage`, `tenancy`, `tools`) are still installed in 0.6.0 and now name the removal release in their `DeprecationWarning`: they are removed in 0.7.0, because generic top-level names such as `cli` and `config` clash with other projects' modules. Import from `attestix.<name>`; the `attestix` command and every `attestix.*` import are unchanged.
+- The Docker image starts `attestix.api.main:app` (was the deprecated `api.main:app`).
+
 ## [0.5.2] - 2026-12-28
 
 ### Security
@@ -28,6 +36,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `create_delegation` (MCP tool, REST API and Python API) signs a root delegation only for a registered issuer that is not revoked or expired and holds every delegated capability. A child delegation is still bounded by its parent and may come from an agent unknown to this server, but not from a revoked or expired local identity. **Behaviour change:** callers that used free-form issuer ids get an error; register the agents, or set `ATTESTIX_ALLOW_UNKNOWN_DELEGATORS=1` to keep signing for unregistered ids (registered identities are still checked). Tokens minted by earlier versions are not re-checked; revoke any you do not trust.
 - Credentials whose `issuanceDate` or `validFrom` is more than 60 seconds in the future are not valid yet (`checks.not_before`), in `verify_credential`, `verify_credential_external` and presentations. A present but null or malformed date fails verification.
 - One clock tolerance of 60 seconds for every not-before check, the same in all Attestix SDKs: a delegation's `nbf` and `iat`, a credential's `issuanceDate` and `validFrom`. Before, a delegation dated even one second ahead was refused. Expiry has no tolerance.
+
+
 
 ### Changed
 - `ATTESTIX_STORAGE` and `ATTESTIX_SIGNER` values other than `file` and `inprocess` stop startup with an error. They were ignored before: no Postgres repository or KMS signer ships with Attestix, and the services always used the file store and the in-process key.
