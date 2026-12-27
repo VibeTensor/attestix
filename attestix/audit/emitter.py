@@ -138,11 +138,16 @@ class AuditEventEmitter:
         return event
 
     def read_chain(self, tenant_id: str = DEFAULT_TENANT) -> List[AuditEvent]:
-        """Return this tenant's persisted events in chain order (verification)."""
+        """Return this tenant's persisted events in chain order (verification).
+
+        Events erased by ``purge_agent_data`` come back as their stored dict
+        (links only); :func:`verify_chain` accepts both.
+        """
         records = self._repo.list(
             AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id"
         )
         return [
+            r if r.get("erased") else
             AuditEvent(
                 event_id=r["event_id"],
                 tenant_id=r["tenant_id"],
@@ -221,4 +226,5 @@ class AuditEventEmitter:
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"
                 problems.append(f"{label} {report['status'].upper()}: {report['detail']}")
-        return {"valid": not problems, "events_checked": len(records), "problems": problems, **result}
+        return {"valid": not problems, "events_checked": len(records),
+                "erased_events": chain.erased_events, "problems": problems, **result}

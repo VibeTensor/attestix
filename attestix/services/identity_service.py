@@ -423,11 +423,20 @@ class IdentityService:
             ("delegations", "delegations"): "delegations",
             ("provenance", "entries"): "provenance_entries",
             ("provenance", "audit_log"): "audit_log_entries",
+            ("provenance", "payloads"): "audit_log_payloads_erased",
             ("reputation", "interactions"): "reputation_interactions",
             ("audit", "events"): "audit_events",
             ("idempotency", "keys"): "idempotency_responses",
             ("anchors", "anchors"): "local_anchor_references",
         }
+        # A private action log holds only commitments; deleting the agent's key
+        # (crypto-shredding) erases its content and the log still verifies.
+        # A log with free text in clear has to be deleted.
+        text_fields = ("input_summary", "output_summary", "decision_rationale")
+        own_log = [e for e in documents["provenance"].get("audit_log", []) if e.get("agent_id") == agent_id]
+        shred_log = bool(own_log) and all(
+            e.get("commitment") and not any(e.get(f) for f in text_fields) for e in own_log)
+
         purged = {
             "agent_id": agent_id,
             "purged_at": datetime.now(timezone.utc).isoformat(),
@@ -451,8 +460,25 @@ class IdentityService:
                 for field, value in list(document.items()):
                     if field == "revoked_ids":
                         continue
+                    if collection in ("audit", "audit_checkpoints") and field == "events":
+                        # Erase an event's content but keep its links, so the
+                        # tenant chain and its checkpoint still verify.
+                        erased = [
+                            {**{k: row.get(k) for k in ("event_id", "tenant_id", "prev_hash", "chain_hash")},
+                             "erased": True}
+                            if isinstance(row, dict) and not row.get("erased") and mentions(row, references)
+                            else row
+                            for row in value
+                        ]
+                        document[field] = erased
+                        if collection == "audit":
+                            counts["audit_events"] = sum(a is not b for a, b in zip(erased, value))
+                        continue
                     if isinstance(value, list):
-                        retained = [row for row in value if not mentions(row, references)]
+                        keep_own = shred_log and collection == "provenance" and field in ("audit_log", "checkpoints")
+                        retained = [row for row in value
+                                    if not mentions(row, references)
+                                    or (keep_own and isinstance(row, dict) and row.get("agent_id") == agent_id)]
                         document[field] = retained
                         count_name = count_names.get((collection, field))
                         if count_name:
@@ -466,6 +492,8 @@ class IdentityService:
 
             # Propagate failures so partial erasure cannot look successful.
             purged["counts"].update(repository.erase_from_document(collection, scrub))
+        from attestix.audit.privacy import KeyStore
+        KeyStore().shred(agent_id)
         return purged
 
     @storage_transactional

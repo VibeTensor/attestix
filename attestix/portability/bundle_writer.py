@@ -226,12 +226,14 @@ def _row_audit_event_to_cloud(oss: dict, *, workspace_id: str) -> dict:
         # Chain fields — preserved verbatim.
         "event_id": oss["event_id"],
         "tenant_id": oss.get("tenant_id"),
-        "actor": oss["actor"],
-        "action": oss["action"],
-        "target_id": oss["target_id"],
-        "target_collection": oss["target_collection"],
-        "occurred_at": oss["occurred_at"],
-        "change_digest": oss["change_digest"],
+        # An event erased by purge_agent_data keeps only its links.
+        # ponytail: the cloud importer does not accept erased events yet.
+        "actor": oss.get("actor"),
+        "action": oss.get("action"),
+        "target_id": oss.get("target_id"),
+        "target_collection": oss.get("target_collection"),
+        "occurred_at": oss.get("occurred_at"),
+        "change_digest": oss.get("change_digest"),
         "prev_hash": oss["prev_hash"],
         "chain_hash": oss["chain_hash"],
     }

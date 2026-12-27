@@ -242,6 +242,8 @@ class VerifyChainResult:
     broken_field: Optional[str] = None
     failure_reason: Optional[str] = None
     events_checked: int = 0
+    #: Events erased by ``purge_agent_data``: only their links remain.
+    erased_events: int = 0
 
     def __bool__(self) -> bool:  # pragma: no cover - trivial delegation
         return self.valid
@@ -323,7 +325,23 @@ def verify_chain(events) -> "VerifyChainResult":
     expected_prev = GENESIS_HASH
     prior_tenant: Optional[str] = None
     events_list = list(events)
+    erased = 0
     for i, ev in enumerate(events_list):
+        if isinstance(ev, dict) and ev.get("erased"):
+            # Erased by purge_agent_data: the body is gone, so only the link can
+            # be checked. The next event's prev_hash and the checkpoint's Merkle
+            # leaves still pin this chain_hash, so nothing can be dropped.
+            if ev.get("prev_hash") != expected_prev:
+                return VerifyChainResult(
+                    valid=False,
+                    broken_event_id=ev.get("event_id"),
+                    broken_field=BROKEN_FIELD_PREV_HASH,
+                    failure_reason=f"prev_hash mismatch at erased event_id={_short(ev.get('event_id'))}",
+                    events_checked=i + 1,
+                )
+            expected_prev = ev.get("chain_hash")
+            erased += 1
+            continue
         event = _as_audit_event(ev)
 
         # (1) prev_hash / genesis link check.
@@ -407,4 +425,5 @@ def verify_chain(events) -> "VerifyChainResult":
         broken_field=None,
         failure_reason=None,
         events_checked=len(events_list),
+        erased_events=erased,
     )
