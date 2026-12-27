@@ -385,3 +385,79 @@ class TestRedactedExport:
         s.erase_payloads(AGENT)
         r = _run(["audit", AGENT])
         assert r.exit_code == 0 and "(payload erased)" in r.output
+
+
+class TestPurgeShredsInsteadOfDeleting:
+    """purge_agent_data erases by deleting keys and content, not chain links,
+    so the action log and the audit event chain still verify afterwards."""
+
+    def _purge(self, agent=AGENT):
+        from attestix.services.identity_service import IdentityService
+        return IdentityService().purge_agent_data(agent)
+
+    def test_private_log_is_shredded_and_still_verifies(self, svc):
+        _log(svc, 3, decision_rationale=SECRET_TEXT)
+        _log(svc, 2, agent="attestix:other")
+        out = self._purge()
+        assert out["counts"]["audit_log_payloads_erased"] == 3
+        assert out["counts"]["audit_log_entries"] == 0
+        r = svc.verify_audit_trail(AGENT)
+        assert r["valid"], r["problems"]
+        assert r["entries_checked"] == 3 and r["checkpoint"]["status"] == "verified"
+        assert r["payloads_erased"] == 3
+        assert privacy.KeyStore().key(AGENT) is None
+        assert svc.get_audit_trail("attestix:other")[0]["payload"]["output_summary"] == "approved"
+        backups = b"".join(p.read_bytes() for p in config.DATA_DIR.glob("*.bak"))
+        assert b"hunter2" not in _raw_store() + backups
+
+    def test_truncation_is_still_detected_after_purge(self, svc):
+        _log(svc, 3)
+        self._purge()
+        _edit(lambda d: d["audit_log"].pop())
+        assert svc.verify_audit_trail(AGENT)["checkpoint"]["status"] == "truncated"
+
+    def test_clear_text_log_is_still_deleted(self, provenance_service):
+        provenance_service.log_action(AGENT, "inference", input_summary="clear words")
+        out = self._purge()
+        assert out["counts"]["audit_log_entries"] == 1
+        assert b"clear words" not in _raw_store()
+        assert provenance_service.verify_audit_trail(AGENT)["valid"]
+
+    def test_private_entry_with_clear_text_fields_is_deleted(self):
+        s = ProvenanceService(privacy_policy=privacy.PrivacyPolicy(private=True, clear_fields=frozenset({"output_summary"})))
+        _log(s, 2)
+        out = self._purge()
+        assert out["counts"]["audit_log_entries"] == 2
+        assert AGENT not in load_provenance().__repr__()
+
+    def test_audit_event_chain_still_verifies_after_purge(self, identity_service, credential_service):
+        from attestix.audit import AuditEventEmitter
+        agent = identity_service.create_identity("Ravi Kumar", "mcp")["agent_id"]
+        keep = identity_service.create_identity("Keep", "mcp")["agent_id"]
+        credential_service.issue_credential(agent, "Test", "i", {})
+        credential_service.issue_credential(keep, "Test", "i", {})
+        before = AuditEventEmitter().verify()["events_checked"]
+        out = self._purge(agent)
+        assert out["counts"]["audit_events"] == 2
+        report = AuditEventEmitter().verify()
+        assert report["valid"], report["problems"]
+        assert report["events_checked"] == before and report["erased_events"] == 2
+        assert report["checkpoint"]["status"] == "verified"
+        assert agent not in config.AUDIT_FILE.read_text(encoding="utf-8")
+        assert keep in config.AUDIT_FILE.read_text(encoding="utf-8")
+
+    def test_revocations_are_honoured_after_purge_with_logs(self, svc, identity_service,
+                                                            credential_service, delegation_service):
+        agent = identity_service.create_identity("A", "mcp")["agent_id"]
+        credential = credential_service.issue_credential(agent, "Test", "i", {})
+        credential_service.revoke_credential(credential["id"], "r")
+        delegation = delegation_service.create_delegation(agent, "B", ["read"])
+        delegation_service.revoke_delegation(delegation["delegation"]["jti"], "r")
+        _log(svc, 2, agent=agent)
+        self._purge(agent)
+        self._purge(agent)
+        assert credential_service.verify_credential_external(credential)["valid"] is False
+        assert delegation_service.verify_delegation(delegation["token"])["valid"] is False
+        assert svc.verify_audit_trail(agent)["valid"]
+        from attestix.audit import AuditEventEmitter
+        assert AuditEventEmitter().verify()["valid"]
