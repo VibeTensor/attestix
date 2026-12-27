@@ -29,7 +29,7 @@ export default function VerifyPage() {
             <span className="text-atx-accent">in your browser, nothing uploaded.</span>
           </h1>
           <p className="mx-auto mt-5 max-w-[640px] text-[17.5px] leading-[1.6] text-atx-ink-mid [text-wrap:balance]">
-              The credential is processed locally by this page and is not posted to an Attestix verification backend. Page delivery and browser extensions have separate trust considerations. This page uses the published attestix 0.4.2 SDK and local input boundaries; it does not establish issuer trust or legal validity.
+              The credential is processed locally by this page and is not posted to an Attestix verification backend. Page delivery and browser extensions have separate trust considerations. This page uses the published attestix 0.5.0 SDK and local input boundaries; it does not establish issuer trust or legal validity.
             </p>
         </div>
 
@@ -81,7 +81,7 @@ export default function VerifyPage() {
         </li>
       </ol>
             <p className="mt-4 text-[15px] leading-[1.7] text-atx-ink-mid">
-              Cryptographic checks use published attestix 0.4.2 within the documented Attestix canonical profile. Language-specific validation boundaries differ. Shared fixtures do not establish arbitrary cross-language equivalence, identical trust or fresh revocation policy.
+              Cryptographic checks use published attestix 0.5.0 within the documented Attestix canonical profile. Language-specific validation boundaries differ. Shared fixtures do not establish arbitrary cross-language equivalence, identical trust or fresh revocation policy.
             </p>
           </div>
         </div>
