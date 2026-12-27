@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "attestix-core"
+version = "0.1.0"
+description = "Native verification core for Attestix: RFC 9162 Merkle proofs, signed log checkpoints, DSSE."
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+authors = [
+    {name = "VIBETENSOR PRIVATE LIMITED", email = "info@vibetensor.com"},
+]
+
+[tool.maturin]
+features = ["python"]
+module-name = "attestix_core"

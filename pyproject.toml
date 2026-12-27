@@ -78,6 +78,9 @@ dependencies = [
     # REST API's multipart uploads. Forcing >=0.0.26 here ensures the fix
     # lands regardless of what mcp's own floor currently is.
     "python-multipart>=0.0.26,<0.1.0",
+    # Native verification core (Rust, PyO3): RFC 9162 Merkle checkpoints of the
+    # action log and DSSE verification. Built from ./attestix-core with maturin.
+    "attestix-core>=0.1.0,<0.2.0",
 ]
 
 [project.optional-dependencies]

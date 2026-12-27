@@ -59,6 +59,16 @@ jobs:
       - name: Install attestix in editable mode (no deps)
         run: python -m pip install -e . --no-deps
 
+      # attestix-core is the Rust verification core (checkpoints, DSSE). The
+      # runners ship rustup, so maturin builds it from source here.
+      # ponytail: unpinned maturin build backend; pin by hash once the core is published.
+      - name: Build and install attestix-core
+        run: python -m pip install ./attestix-core
+
+      - name: Rust core unit tests
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path attestix-core/Cargo.toml
+
       - name: Run pytest with coverage
         env:
           PYTHONIOENCODING: utf-8

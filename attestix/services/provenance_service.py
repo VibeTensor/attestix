@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
+from attestix.audit import checkpoint as cp
 from attestix.config import load_provenance, save_provenance
 from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -233,6 +234,7 @@ class ProvenanceService:
                 "human_override": human_override,
                 "timestamp": now,
                 "logged_by": self._server_did,
+                cp.REQUIRED_FIELD: True,
             }
 
             # Hash-chain: link this entry to the previous one for tamper evidence
@@ -245,6 +247,11 @@ class ProvenanceService:
             log_entry["signature"] = self._signer.sign(signable)
 
             data["audit_log"].append(log_entry)
+            # Sign a fresh checkpoint over the agent's whole log, so cutting the
+            # newest entry off is detected (the chain alone cannot show it).
+            log_id = cp.provenance_log_id(agent_id)
+            agent_log = [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
+            data.setdefault("checkpoints", {})[log_id] = cp.sign_checkpoint(self._signer, log_id, agent_log)
             save_provenance(data)
 
             safe_emit(
@@ -378,15 +385,25 @@ class ProvenanceService:
             )
             return {"error": msg}
 
-    def verify_audit_trail(self, agent_id: str) -> dict:
-        """Verify every action-log entry for an agent: links, hashes, signatures.
+    def latest_checkpoint(self, agent_id: str) -> Optional[dict]:
+        """The stored signed checkpoint for an agent's action log, if any."""
+        return load_provenance().get("checkpoints", {}).get(cp.provenance_log_id(agent_id))
 
-        Removing the newest entries leaves a shorter chain that still verifies.
-        Detecting that needs a copy of the last chain_hash kept elsewhere.
+    def verify_audit_trail(self, agent_id: str, external_checkpoint=None) -> dict:
+        """Verify every action-log entry for an agent: links, hashes, signatures,
+        and the signed checkpoint (entry count + Merkle root).
+
+        The chain alone cannot show that the newest entries were removed; the
+        checkpoint can. ``external_checkpoint`` (dict or JSON text) is a copy kept
+        elsewhere, checked in addition to the stored one, because a stored
+        checkpoint can be deleted together with the log. Logs written before
+        checkpoints existed report checkpoint status ``none`` and are otherwise
+        verified as before.
         """
         problems = []
         prev = self.GENESIS_HASH
-        entries = [e for e in load_provenance()["audit_log"] if e.get("agent_id") == agent_id]
+        data = load_provenance()
+        entries = [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
         public_key = did_key_to_public_key(self._server_did)
         for i, entry in enumerate(entries):
             where = f"entry {i} ({entry.get('log_id', 'N/A')})"
@@ -404,11 +421,25 @@ class ProvenanceService:
             if not signed:
                 problems.append(f"Invalid signature at {where}")
             prev = entry.get("chain_hash")
+        log_id = cp.provenance_log_id(agent_id)
+        stored = cp.verify_checkpoint(
+            data.get("checkpoints", {}).get(log_id), self._server_did, log_id, entries
+        )
+        result = {"checkpoint": stored}
+        if external_checkpoint is not None:
+            result["external_checkpoint"] = cp.verify_checkpoint(
+                external_checkpoint, self._server_did, log_id, entries
+            )
+        for name, report in result.items():
+            if report["status"] in cp.FAILED:
+                label = "Checkpoint" if name == "checkpoint" else "External checkpoint"
+                problems.append(f"{label} {report['status'].upper()}: {report['detail']}")
         return {
             "valid": not problems,
             "entries_checked": len(entries),
             "last_chain_hash": prev,
             "problems": problems,
+            **result,
         }
 
     def get_audit_trail(

@@ -98,3 +98,7 @@ nul
 # persona-review run artifacts — embed injected internal business context (revenue, personal, investor names). Never commit, especially to the public OSS repo. Audit trail is preserved in each spec.md "Persona-Review Remediation" section.
 specs/**/reviews/
 **/reviews/
+
+# Rust core: keep its lockfile (the *.lock rule above is for file locks)
+attestix-core/target/
+!attestix-core/Cargo.lock

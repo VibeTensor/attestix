@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from attestix.auth.crypto import (
     load_or_create_signing_key,
     sign_json_payload,
+    sign_message,
 )
 from attestix.signing.signer import Signer
 
@@ -61,6 +62,9 @@ class InProcessSigner(Signer):
     def sign(self, payload: dict) -> str:
         # Delegates to the exact v0.3.0 signing routine, so output is byte-identical.
         return sign_json_payload(self._private_key, payload)
+
+    def sign_bytes(self, message: bytes) -> bytes:
+        return sign_message(self._private_key, message)
 
     def public_key(self) -> Ed25519PublicKey:
         return self._private_key.public_key()

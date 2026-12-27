@@ -4,6 +4,17 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+- Action log: every `log_action` signs a checkpoint (entry count and RFC 9162 Merkle root of the agent's log). `verify_audit_trail` and `attestix audit` now report a log cut short, or entries deleted or reordered, which the hash chain alone could not show. Logs written by earlier versions still verify and report checkpoint status `none`.
+- `attestix audit --export-checkpoint FILE` writes the latest checkpoint for keeping off the host; `--checkpoint FILE` verifies against such a copy.
+
+### Added
+- `attestix attest FILES -o ENVELOPE`: an in-toto Statement v1 over exported evidence, signed with the instance key as a DSSE envelope; verifiable with cosign or securesystemslib.
+- `attestix-core`: Rust verification core with Python bindings (Merkle proofs, checkpoints, DSSE), now a dependency.
+- `Signer.sign_bytes` (optional; `InProcessSigner` implements it).
+
 ## [0.5.2] - 2026-12-28
 
 ### Security

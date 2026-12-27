@@ -1,0 +1,102 @@
+"""Signed checkpoints (signed tree heads) for the hash-chained action log.
+
+A hash chain shows each entry links to the one before it, but a chain with its
+newest entries cut off is still a valid chain. A checkpoint closes that gap: it
+signs the entry count and the RFC 9162 Merkle root of the entries' ``chain_hash``
+values, so a log shorter than its checkpoint (truncation), or one whose covered
+entries were deleted, reordered or edited, fails verification. The construction
+is the signed tree head of Certificate Transparency and Sigstore Rekor, and the
+tree is the one KYA-OS ``audit_merkle`` verifies.
+
+Hashing and verification run in the Rust core (``attestix_core``). Signing stays
+behind the :class:`~attestix.signing.Signer` seam, over the same canonical JSON
+as every other Attestix signature, so a KMS signer works unchanged and
+``auth.crypto.verify_json_signature`` also accepts a checkpoint.
+
+A checkpoint stored next to the log can be deleted together with it. Hand the
+latest checkpoint to someone else (``attestix audit --export-checkpoint`` or the
+in-toto statement from ``attestix attest``) and later verify against that copy
+with ``attestix audit --checkpoint``.
+"""
+
+import json
+from datetime import datetime, timezone
+from typing import List, Optional, Union
+from urllib.parse import quote
+
+import attestix_core
+
+from attestix.auth.crypto import did_key_to_public_key, public_key_to_bytes
+
+CHECKPOINT_TYPE = attestix_core.CHECKPOINT_TYPE
+
+#: The log has no checkpoint and nothing says it should (written before 0.5.2).
+NO_CHECKPOINT = "none"
+#: Entries were written by a checkpointing version, but the checkpoint is gone.
+MISSING = "missing"
+VERIFIED = "verified"
+#: Every status that means the log or its checkpoint cannot be trusted.
+FAILED = frozenset({"truncated", "mismatch", "bad_signature", "wrong_log", "malformed", MISSING})
+
+#: Entry field (inside the signed, chained body) that marks a checkpointed log,
+#: so removing the stored checkpoint cannot downgrade the log to NO_CHECKPOINT.
+REQUIRED_FIELD = "checkpoint_required"
+
+
+def provenance_log_id(agent_id: str) -> str:
+    """Log id of one agent's action log. Always printable ASCII."""
+    return "provenance/audit_log/" + quote(agent_id, safe=":@._-")
+
+
+def _leaf(entry: dict) -> bytes:
+    value = str(entry.get("chain_hash", ""))
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        return value.encode("utf-8")  # a tampered value still lands in the tree
+
+
+def leaves(entries: List[dict]) -> List[bytes]:
+    return [_leaf(e) for e in entries]
+
+
+def sign_checkpoint(signer, log_id: str, entries: List[dict]) -> dict:
+    """Signed tree head over ``entries`` (oldest first)."""
+    body = {
+        "type": CHECKPOINT_TYPE,
+        "log_id": log_id,
+        "tree_size": len(entries),
+        "root_hash": attestix_core.merkle_root(leaves(entries)).hex(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "signer": signer.did,
+    }
+    return {**body, "signature": signer.sign(body)}
+
+
+def verify_checkpoint(
+    checkpoint: Optional[Union[dict, str]],
+    signer_did: str,
+    log_id: str,
+    entries: List[dict],
+) -> dict:
+    """Check ``entries`` against ``checkpoint``.
+
+    ``checkpoint`` may be a dict or the raw JSON text (pass text for files from
+    outside so duplicate keys are rejected). Returns ``{"status", "tree_size",
+    "entries", "uncovered_entries", "detail"}``; ``status`` is in :data:`FAILED`
+    when the log was tampered with or the checkpoint is not trustworthy.
+    """
+    n = len(entries)
+    if checkpoint is None:
+        status = MISSING if any(e.get(REQUIRED_FIELD) for e in entries) else NO_CHECKPOINT
+        detail = (
+            "entries require a checkpoint but none was found"
+            if status == MISSING
+            else "log predates signed checkpoints; a removed tail cannot be detected"
+        )
+        return {"status": status, "tree_size": 0, "entries": n, "uncovered_entries": n, "detail": detail}
+    text = checkpoint if isinstance(checkpoint, str) else json.dumps(checkpoint)
+    public_key = public_key_to_bytes(did_key_to_public_key(signer_did))
+    status, size, detail = attestix_core.check_checkpoint(text, public_key, log_id, leaves(entries))
+    uncovered = n - size if status == VERIFIED else 0
+    return {"status": status, "tree_size": size, "entries": n, "uncovered_entries": uncovered, "detail": detail}

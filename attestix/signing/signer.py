@@ -45,6 +45,14 @@ class Signer(ABC):
         """
         raise NotImplementedError
 
+    def sign_bytes(self, message: bytes) -> bytes:
+        """Raw Ed25519 signature over ``message`` (DSSE signs its PAE bytes).
+
+        Optional: signers that can only sign canonical JSON may leave this
+        unimplemented; ``attestix attest`` then reports that it cannot sign.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot sign raw bytes")
+
     @abstractmethod
     def public_key(self) -> Ed25519PublicKey:
         """Return the Ed25519 public key for verifying this signer's signatures."""

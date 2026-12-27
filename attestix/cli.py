@@ -267,21 +267,28 @@ def compliance(agent_id, create_profile, risk_category, provider_name, intended_
 @click.argument("agent_id")
 @click.option("--action-type", default=None, help="Filter by action type (inference, delegation, data_access, external_call).")
 @click.option("--limit", default=20, type=int, show_default=True, help="Maximum entries to return.")
-def audit(agent_id, action_type, limit):
+@click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere (detects truncation even if the stored checkpoint was removed).")
+@click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
+def audit(agent_id, action_type, limit, checkpoint_file, export_file):
     """Show audit trail for an agent.
 
     Displays the tamper-evident, hash-chained action log recorded
-    under EU AI Act Article 12 automatic logging requirements.
+    under EU AI Act Article 12 automatic logging requirements, and checks
+    it against its signed checkpoint, so removed, reordered or cut-off
+    entries are reported.
     """
     svc = get_service(ProvenanceService)
     entries = svc.get_audit_trail(agent_id, action_type=action_type, limit=limit)
 
-    if not entries:
-        _warn(f"No audit entries found for {agent_id}")
-        return
-
     if entries and "error" in entries[0]:
         _error(entries[0]["error"])
+
+    external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
+    report = svc.verify_audit_trail(agent_id, external_checkpoint=external)
+
+    if not entries and report["valid"] and report["checkpoint"]["status"] == "none" and external is None:
+        _warn(f"No audit entries found for {agent_id}")
+        return
 
     _header(f"Audit Trail for {agent_id} ({len(entries)} entries)")
     click.echo()
@@ -302,7 +309,6 @@ def audit(agent_id, action_type, limit):
         click.echo()
 
     # Always verify the agent's whole chain, whatever filter or limit is shown.
-    report = svc.verify_audit_trail(agent_id)
     for problem in report["problems"]:
         click.echo(click.style(f"  {problem}", fg="red"))
     if not report["valid"]:
@@ -310,6 +316,68 @@ def audit(agent_id, action_type, limit):
         sys.exit(1)
     _success("Chain integrity: VERIFIED")
     click.echo(f"  {report['entries_checked']} entries checked. Last chain hash: {report['last_chain_hash']}")
+    for key, label in (("checkpoint", "Checkpoint"), ("external_checkpoint", "External checkpoint")):
+        cp_report = report.get(key)
+        if cp_report is None:
+            continue
+        if cp_report["status"] == "none":
+            _warn(f"{label}: NONE ({cp_report['detail']})")
+            continue
+        _success(f"{label}: VERIFIED ({cp_report['tree_size']} of {cp_report['entries']} entries signed)")
+        if cp_report["uncovered_entries"]:
+            _warn(f"  {cp_report['uncovered_entries']} newer entries are not covered by this checkpoint")
+
+    if export_file:
+        latest = svc.latest_checkpoint(agent_id)
+        if latest is None:
+            _error("No checkpoint to export: this log has none yet.")
+        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+        click.echo(f"  Checkpoint written to {export_file}")
+
+
+# ---------------------------------------------------------------------------
+# attestix attest
+# ---------------------------------------------------------------------------
+
+@cli.command()
+@click.argument("subjects", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output", required=True, type=click.Path(dir_okay=False, writable=True), help="Where to write the DSSE envelope (JSON).")
+@click.option("--agent-id", "agent_ids", multiple=True, help="Put this agent's latest signed log checkpoint in the predicate (repeatable).")
+@click.option("--public-key-out", default=None, type=click.Path(dir_okay=False, writable=True), help="Also write the signing public key as PEM, for cosign or securesystemslib.")
+def attest(subjects, output, agent_ids, public_key_out):
+    """Sign an in-toto Statement over exported evidence files.
+
+    Writes a DSSE envelope (payloadType application/vnd.in-toto+json) whose
+    subjects are the given files and whose predicate carries the signed log
+    checkpoints of the given agents. Verify with
+    ``cosign verify-blob-attestation --key KEY.pem --rekor-threshold=0`` or
+    ``attestix.audit.intoto.verify_envelope``.
+    """
+    from attestix.audit import intoto
+
+    svc = get_service(ProvenanceService)
+    checkpoints = []
+    for agent in agent_ids:
+        latest = svc.latest_checkpoint(agent)
+        if latest is None:
+            _error(f"No checkpoint for {agent}: log an action first.")
+        checkpoints.append(latest)
+    signer = svc._signer
+    stmt = intoto.statement([Path(p) for p in subjects], signer.did, checkpoints)
+    try:
+        envelope = intoto.sign_envelope(signer, stmt)
+    except NotImplementedError as e:
+        _error(str(e))
+    Path(output).write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    if public_key_out:
+        from cryptography.hazmat.primitives import serialization
+
+        pem = signer.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        Path(public_key_out).write_bytes(pem)
+    _success(f"Attestation written to {output}")
+    click.echo(f"  Subjects: {len(stmt['subject'])}  Checkpoints: {len(checkpoints)}  Signer: {signer.did}")
 
 
 # ---------------------------------------------------------------------------
