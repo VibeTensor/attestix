@@ -105,3 +105,6 @@ attestix-anchor/target/
 !attestix-core/Cargo.lock
 # Rust build output
 crates/*/target/
+# attestix-vc Rust build output
+rust/attestix-vc/target/
+rust/attestix-vc/dist/

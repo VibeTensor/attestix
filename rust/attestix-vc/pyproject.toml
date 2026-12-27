@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "attestix-vc"
+version = "0.1.0"
+description = "Rust core for Attestix VC 2.0, eddsa-jcs-2022 and Bitstring Status List"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+
+[tool.maturin]
+features = ["python"]
+module-name = "attestix_vc"
