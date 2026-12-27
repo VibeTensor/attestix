@@ -54,7 +54,7 @@ const RELEASES: Release[] = [
     headline: "First stable 0.4.0: embeddable storage, signing and portability foundation",
     items: [
       "First stable 0.4.0: embeddable storage, signing and portability foundation",
-      "Pluggable storage + signer protocols (Postgres / HSM-KMS without forking)",
+      "Storage and signer protocols for your own adapters (none for Postgres or KMS ships yet)",
       "Self-hosted portability bundle export/import",
     ],
   },
@@ -106,7 +106,7 @@ const RELEASES: Release[] = [
       "W3C Verifiable Credentials 1.1 with Ed25519Signature2020",
       "W3C DID 1.0 (did:key, did:web)",
       "UCAN v0.9 delegation",
-      "EU AI Act automation: Articles 5, 9-15, 43, 72, 73 plus Annex III and Annex V",
+      "EU AI Act evidence records: Articles 10, 12 and 14, operator-recorded risk tier and Art 43 assessment, draft Annex V declaration. Articles 9, 72 and 73 are not yet recordable.",
       "Local record erasure tooling",
       "MCP 1.8+ protocol compliance",
       "Apache 2.0 license",

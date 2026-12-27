@@ -27,7 +27,7 @@ flowchart TD
 
 ## Unacceptable Risk (PROHIBITED - Article 5)
 
-These AI systems are banned entirely. Attestix will block creation of compliance profiles for these:
+These AI systems are banned entirely. Attestix refuses to create a profile that your team has labelled prohibited (`risk_category="unacceptable"`); it does not detect these uses itself:
 
 - Social scoring by governments or on their behalf
 - Manipulation through subliminal, deceptive, or exploitative techniques
@@ -70,9 +70,9 @@ High-risk AI systems must comply with Articles 8-15:
 
 ### Conformity Assessment for High-Risk
 
-Most Annex III high-risk systems can use **internal control** (self-assessment under Annex VI). However, **biometric systems** (Category 1) require **third-party assessment** by a notified body under Annex VII.
+Annex III points 2 to 8 use **internal control** (Annex VI) under Article 43(2). For point 1 (biometrics), internal control is possible only where harmonised standards or common specifications are applied in full (Article 43(1)); otherwise a notified body assesses the system under Annex VII.
 
-Attestix currently requires third-party assessment for all high-risk systems (more conservative than the Act requires). This will be refined in a future release.
+Attestix follows the `annex_iii_category` on the profile: point 1, an unset point and the listed exceptions need a third-party assessment, and points 2 to 8 may record a self-assessment. For point 1 this is stricter than Article 43(1).
 
 ## Limited Risk (Article 50 Transparency)
 
@@ -103,7 +103,7 @@ No specific regulatory obligations, though voluntary codes of conduct are encour
 
 | AI System | Risk Category | Why |
 |-----------|--------------|-----|
-| Medical diagnosis AI | High | Category 1 (biometrics) or essential services (healthcare) |
+| Medical diagnosis AI | High | Usually through Annex I (medical devices, MDR or IVDR) and Article 6(1), not Annex III |
 | Credit scoring model | High | Category 5 (essential services) |
 | Resume screening tool | High | Category 4 (employment) |
 | Customer service chatbot | Limited | Interacts with people |

@@ -12,7 +12,7 @@ Attestix is a Python toolkit for agent identity, credentials, delegation, proven
 The readiness changes are merged to main. Registry publication and hosted deployment are separate events; pin the source or package revision you have reviewed.
 
 - Credential checks bind the supported issuer and proof controller and reject ambiguous NFC-normalized keys.
-- Presentations require the caller's expected challenge and domain. Trust and replay policy remain caller responsibilities.
+- Presentation challenge and domain are checked only when the caller passes the expected values. Trust and replay policy remain caller responsibilities.
 - `workflow_complete` checks recorded documentation presence. `legal_conformity` remains `not_assessed`; declarations are drafts for provider review.
 - The default REST service requires authentication and rejects non-default tenant headers. Local storage locking is not complete distributed-service acceptance.
 - Local purge handles managed records and parseable local backups; it does not erase external copies.

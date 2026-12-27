@@ -117,25 +117,25 @@ get_compliance_status(agent_id="attestix:f9bdb7a94ccb40f1")
   "agent_id": "attestix:f9bdb7a94ccb40f1",
   "risk_category": "high",
   "compliant": false,
-  "completion_pct": 71.4,
-  "completed": [
-    "compliance_profile_created",
-    "intended_purpose_documented",
-    "transparency_obligations_declared",
-    "human_oversight_measures",
-    "training_data_provenance"
-  ],
+  "workflow_complete": false,
+  "assessment_scope": "recorded_evidence_checklist",
+  "legal_conformity": "not_assessed",
+  "completed": ["compliance_profile_created", "...", "accuracy_robustness_cybersecurity"],
   "missing": [
     "conformity_assessment_passed",
     "declaration_of_conformity_issued",
-    "model_lineage_recorded"
-  ]
+    "risk_management_system",
+    "record_keeping",
+    "post_market_monitoring",
+    "serious_incident_reporting"
+  ],
+  "completion_pct": 62.5
 }
 ```
 
 ### Step 6: Record Conformity Assessment (Article 43)
 
-For high-risk systems, you need a third-party assessment from a notified body:
+This profile sets no Annex III point, so Attestix accepts only a third-party record:
 
 ```
 record_conformity_assessment(
@@ -143,12 +143,12 @@ record_conformity_assessment(
   assessment_type="third_party",
   assessor_name="TUV Rheinland AG",
   result="pass",
-  findings="System meets all Annex III requirements for medical AI. Minor recommendation: increase test coverage for rare conditions.",
+  findings="Notified-body assessment passed. Minor recommendation: increase test coverage for rare conditions.",
   ce_marking_eligible=true
 )
 ```
 
-**Note:** High-risk systems cannot use self-assessment. Attestix will block this:
+**Note:** Attestix blocks self-assessment for a high-risk profile when the Annex III point is 1 (biometrics), is not set, or carries a listed exception. Points 2 to 8 are allowed:
 
 ```
 record_conformity_assessment(
@@ -156,7 +156,7 @@ record_conformity_assessment(
   assessment_type="self",
   ...
 )
---> ERROR: "High-risk AI systems require third_party conformity assessment (Article 43)."
+--> ERROR: "Self-assessment not permitted: Annex III category not specified for high-risk system; ..."
 ```
 
 ### Step 7: Generate Declaration of Conformity (Annex V)
@@ -177,14 +177,20 @@ get_compliance_status(agent_id="attestix:f9bdb7a94ccb40f1")
 
 ```json
 {
-  "workflow_complete": true,
+  "workflow_complete": false,
   "legal_conformity": "not_assessed",
   "assessment_scope": "recorded_evidence_checklist",
-  "completion_pct": 100.0,
-  "completed": ["all 7 items"],
-  "missing": []
+  "completion_pct": 75.0,
+  "missing": [
+    "risk_management_system",
+    "record_keeping",
+    "post_market_monitoring",
+    "serious_incident_reporting"
+  ]
 }
 ```
+
+`record_keeping` is met once the agent's actions are logged with `log_action` (Article 12). The Article 9 risk-management system, the Article 72 post-market monitoring plan and the Article 73 incident process cannot be recorded yet, so a high-risk profile stays below 100%.
 
 ### Step 9: Present Compliance to a Verifier
 
@@ -199,7 +205,7 @@ create_verifiable_presentation(
 )
 ```
 
-The output is a signed VP that any party can cryptographically verify without contacting Attestix.
+The output is a signed VP. A verifier who trusts your public key can check it offline. The verifier passes its own challenge and domain as `expected_challenge` and `expected_domain`; Attestix compares them only when they are passed.
 
 ## What Attestix Produces
 
@@ -235,7 +241,7 @@ No. Attestix documents and signs the results of assessments. The actual assessme
 Attestix's declaration is a structured, signed documentation aid. It captures the required Annex V information in machine-readable form. Whether it satisfies your specific regulatory obligations depends on your jurisdiction and should be confirmed with legal counsel.
 
 **Q: What if my system is minimal or limited risk?**
-You can still use Attestix for documentation best practice. Minimal-risk systems can self-assess and the workflow is simpler (fewer required fields). Limited-risk systems primarily need transparency disclosure.
+Article 43 conformity assessment applies to high-risk systems only. You can still use Attestix to record evidence: minimal-risk systems have no specific obligations, and limited-risk systems mainly need the Article 50 disclosure.
 
 **Q: Can I update my compliance profile later?**
 Yes. Use `update_compliance_profile` to modify fields like intended purpose, transparency obligations, and human oversight measures without recreating the agent identity.
