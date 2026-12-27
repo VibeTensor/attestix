@@ -42,6 +42,40 @@ CREDENTIAL_TYPES = {
 }
 
 
+# Storage metadata on imported rows is not part of the signed VC.
+_STORAGE_FIELDS = ("_cloud_id", "_cloud_workspace_id", "tenant_id")
+
+
+def status_revoked(credential: dict) -> bool:
+    """Whether this copy of a credential carries a revoked status."""
+    status = credential.get("credentialStatus")
+    entries = status if isinstance(status, list) else [status]
+    return any(isinstance(entry, dict) and bool(entry.get("revoked")) for entry in entries)
+
+
+def known_revoked_ids(data: dict) -> set:
+    """Every credential id known here to be revoked.
+
+    An import can add a second row for an id, and erasing an agent keeps only
+    the id, so one row alone never answers whether a credential is revoked.
+    """
+    return {i for i in data.get("revoked_ids", []) if isinstance(i, str)} | {
+        c["id"] for c in data["credentials"]
+        if isinstance(c.get("id"), str) and status_revoked(c)
+    }
+
+
+def _stored_view(row: dict, revoked_ids: set) -> dict:
+    """The credential in a stored row, with its status as known to the store."""
+    credential = {k: v for k, v in row.items() if k not in _STORAGE_FIELDS}
+    if credential.get("id") in revoked_ids and not status_revoked(credential):
+        status = credential.get("credentialStatus")
+        credential["credentialStatus"] = {
+            **(status if isinstance(status, dict) else {}), "revoked": True,
+        }
+    return credential
+
+
 class CredentialService:
     """Manages W3C Verifiable Credentials with Ed25519 proofs."""
 
@@ -181,8 +215,7 @@ class CredentialService:
             checks = {"exists": True}
 
             # Check revocation
-            status = cred.get("credentialStatus", {})
-            checks["not_revoked"] = not status.get("revoked", False)
+            checks["not_revoked"] = not status_revoked(cred)
 
             # Check expiry
             exp_str = cred.get("expirationDate")
@@ -272,9 +305,11 @@ class CredentialService:
         """List credentials with optional filters."""
         try:
             data = load_credentials()
+            revoked_ids = known_revoked_ids(data)
             results = []
 
-            for cred in data["credentials"]:
+            for row in data["credentials"]:
+                cred = _stored_view(row, revoked_ids)
                 if agent_id:
                     subject = cred.get("credentialSubject", {}).get("id")
                     if subject != agent_id:
@@ -283,8 +318,7 @@ class CredentialService:
                     if credential_type not in cred.get("type", []):
                         continue
                 if valid_only:
-                    status = cred.get("credentialStatus", {})
-                    if status.get("revoked"):
+                    if status_revoked(cred):
                         continue
                     exp_str = cred.get("expirationDate")
                     if exp_str:
@@ -454,7 +488,8 @@ class CredentialService:
             # Verify each contained credential
             credentials = presentation.get("verifiableCredential", [])
             checks["credential_count"] = len(credentials)
-            checks["credentials_valid"] = True
+            # Nothing to check is not a pass.
+            checks["credentials_valid"] = bool(credentials)
 
             for i, cred in enumerate(credentials):
                 # Reuse the complete verifier so bundling cannot bypass expiry
@@ -500,14 +535,17 @@ class CredentialService:
                 return {"valid": False, "reason": "Not a VerifiableCredential"}
             checks["structure_valid"] = True
 
-            # Check revocation (if we have it locally)
+            # Revoked if the presented copy says so, the local record says so, or
+            # the id was kept when a revoked record was erased. An unknown id is
+            # reported as unknown, not as "not revoked": only the issuer can
+            # answer for it, and ``valid`` then covers signature and dates only.
             cred_id = credential.get("id")
-            local_cred = self._find_credential(cred_id) if cred_id else None
-            if local_cred:
-                status = local_cred.get("credentialStatus", {})
-                checks["not_revoked"] = not status.get("revoked", False)
-            else:
-                checks["not_revoked"] = True  # Cannot check, assume valid
+            data = load_credentials()
+            known = bool(cred_id) and any(c.get("id") == cred_id for c in data["credentials"])
+            revoked = status_revoked(credential) or (
+                isinstance(cred_id, str) and cred_id in known_revoked_ids(data)
+            )
+            checks["not_revoked"] = False if revoked else (True if known else None)
 
             # Check expiry
             exp_str = credential.get("expirationDate")
@@ -541,7 +579,11 @@ class CredentialService:
                 "valid": valid,
                 "credential_id": cred_id,
                 "type": vc_types,
+                "issuer": self._issuer_did(credential),
                 "subject": credential.get("credentialSubject", {}).get("id"),
+                "revocation_status": (
+                    "revoked" if revoked else "not_revoked" if known else "unknown"
+                ),
                 "checks": checks,
             }
         except Exception as e:
@@ -555,5 +597,5 @@ class CredentialService:
         data = load_credentials()
         for cred in data["credentials"]:
             if cred.get("id") == credential_id:
-                return cred
+                return _stored_view(cred, known_revoked_ids(data))
         return None

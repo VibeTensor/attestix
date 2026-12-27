@@ -20,7 +20,7 @@ from typing import Optional
 from attestix import __version__
 
 try:
-    from fastapi import FastAPI, Request
+    from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -31,6 +31,7 @@ except ImportError as _api_extra_missing:  # pragma: no cover - exercised in fre
         "or install fastapi + uvicorn directly alongside attestix."
     ) from _api_extra_missing
 
+from attestix.auth.crypto import strict_json_loads
 from attestix.api.routers import (
     identity,
     credentials,
@@ -354,6 +355,16 @@ async def lifespan(app: FastAPI):
 # Application factory
 # ---------------------------------------------------------------------------
 
+async def _reject_duplicate_json_keys(request: Request):
+    """Refuse bodies whose repeated keys other parsers may read differently."""
+    body = await request.body()
+    if body:
+        try:
+            strict_json_loads(body)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid JSON or duplicate key")
+
+
 app = FastAPI(
     title="Attestix API",
     description=(
@@ -364,6 +375,7 @@ app = FastAPI(
     ),
     version=__version__,
     lifespan=lifespan,
+    dependencies=[Depends(_reject_duplicate_json_keys)],
     docs_url="/docs",
     redoc_url="/redoc",
 )

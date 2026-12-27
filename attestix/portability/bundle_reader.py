@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple, Union
 
-from attestix.auth.crypto import canonicalize_json
+from attestix.auth.crypto import canonicalize_json, strict_json_loads
 
 #: The bundle wire-format URL the exporter stamps into every manifest.
 BUNDLE_FORMAT_URL = "https://attestix.io/spec/bundle/v1"
@@ -153,7 +153,7 @@ class Bundle:
         for line in body.decode("utf-8").split("\n"):
             if not line:
                 continue
-            yield json.loads(line)
+            yield strict_json_loads(line)
 
     def rows(self, name: str) -> List[dict]:
         """Materialise all rows for ``name`` (convenience for small tables)."""
@@ -207,6 +207,12 @@ class Bundle:
                     f"table {name!r} sha256 mismatch (manifest={info.sha256[:16]}…, "
                     f"actual={actual[:16]}…)"
                 )
+                continue
+            try:
+                for _ in self.iter_rows(name):
+                    pass
+            except ValueError as e:
+                problems.append(f"table {name!r} contains an invalid row: {e}")
         return (not problems, problems)
 
     # ----- Schema guard ------------------------------------------------------
@@ -310,7 +316,7 @@ def read_bundle(path: Union[str, Path]) -> Bundle:
         raise BundleError("bundle is missing manifest.sha256")
 
     try:
-        manifest = json.loads(payloads["manifest.json"].decode("utf-8"))
+        manifest = strict_json_loads(payloads["manifest.json"].decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise BundleError(f"manifest.json is not valid JSON: {e}") from e
 

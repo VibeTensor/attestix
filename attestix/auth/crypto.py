@@ -7,8 +7,7 @@ import base64
 import json
 import logging
 import os
-import stat
-import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -24,7 +23,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-from attestix.config import SIGNING_KEY_FILE
+from attestix.config import SIGNING_KEY_FILE, _atomic_write_json, storage_transaction
 from attestix.errors import ErrorCategory, log_and_format_error
 
 logger = logging.getLogger(__name__)
@@ -130,12 +129,15 @@ def did_key_to_public_key(did: str) -> Ed25519PublicKey:
 # --- Server signing key management ---
 
 def _get_key_encryption_key() -> Optional[bytes]:
-    """Derive a Fernet encryption key from ATTESTIX_KEY_PASSWORD env var.
+    """Derive a Fernet encryption key from ATTESTIX_KEY_PASSWORD.
+
+    ATTESTIX_KEY_PASSPHRASE, the name used in earlier documentation, is accepted
+    as an alias. ATTESTIX_KEY_PASSWORD wins when both are set.
 
     Returns None if no password is set (falls back to plaintext storage).
     """
     import os
-    password = os.environ.get("ATTESTIX_KEY_PASSWORD")
+    password = os.environ.get("ATTESTIX_KEY_PASSWORD") or os.environ.get("ATTESTIX_KEY_PASSPHRASE")
     if not password:
         return None
     try:
@@ -181,6 +183,12 @@ def load_or_create_signing_key(
     """
     key_path = key_file or SIGNING_KEY_FILE
     fernet_key = _get_key_encryption_key()
+
+    if create and not key_path.exists():
+        # Two processes starting together must agree on one identity.
+        with storage_transaction():
+            if not key_path.exists():
+                return _create_signing_key(key_path, fernet_key)
 
     if key_path.exists():
         # Parse the JSON envelope. Any failure here means the file exists but
@@ -235,6 +243,7 @@ def load_or_create_signing_key(
                 raise SigningKeyLoadError(
                     f"Signing key file {key_path} has invalid base64 body: {e}"
                 ) from e
+            _warn_plaintext_key(key_path, password_set=bool(fernet_key))
         else:
             raise SigningKeyLoadError(
                 f"Signing key file {key_path} is missing both "
@@ -248,15 +257,67 @@ def load_or_create_signing_key(
             raise SigningKeyLoadError(
                 f"Signing key file {key_path} contains malformed key material: {e}"
             ) from e
+        if did.startswith("did:key:") and did != public_key_to_did_key(private_key.public_key()):
+            raise SigningKeyLoadError(
+                f"Signing key file {key_path}: did_key does not match the private key"
+            )
 
         return private_key, did
 
-    # File does not exist - only generate if explicitly allowed.
-    if not create:
-        raise FileNotFoundError(
-            f"Signing key file {key_path} does not exist and create=False"
+    raise FileNotFoundError(
+        f"Signing key file {key_path} does not exist and create=False"
+    )
+
+
+@lru_cache(maxsize=None)  # once per process, not once per service
+def _warn_plaintext_key(key_path: Path, password_set: bool) -> None:
+    if password_set:
+        logger.warning(
+            "Signing key %s is stored UNENCRYPTED although a key password is set. "
+            "Run attestix.auth.crypto.encrypt_signing_key_file() to encrypt it.",
+            key_path,
+        )
+    else:
+        logger.warning(
+            "Signing key %s is stored UNENCRYPTED. Set ATTESTIX_KEY_PASSWORD "
+            "before the key is created to encrypt it at rest.",
+            key_path,
         )
 
+
+def encrypt_signing_key_file(key_file: Optional[Path] = None) -> bool:
+    """Encrypt an existing plaintext key file with the configured key password.
+
+    The key and DID do not change. Returns False if it was already encrypted.
+    Copies made earlier, for example in backups, stay readable.
+    """
+    key_path = key_file or SIGNING_KEY_FILE
+    fernet_key = _get_key_encryption_key()
+    if not fernet_key:
+        raise SigningKeyLoadError("Set ATTESTIX_KEY_PASSWORD first")
+    with storage_transaction():
+        private_key, _ = load_or_create_signing_key(key_path, create=False)
+        data = json.loads(key_path.read_text(encoding="utf-8"))
+        if "private_key_encrypted" in data:
+            return False
+        del data["private_key_b64"]
+        data.update(_encrypted_key_fields(private_key_to_bytes(private_key), fernet_key))
+        _atomic_write_json(key_path, data)
+        return True
+
+
+def _encrypted_key_fields(raw_bytes: bytes, fernet_key: bytes) -> dict:
+    from cryptography.fernet import Fernet
+    return {
+        "private_key_encrypted": Fernet(fernet_key).encrypt(raw_bytes).decode("utf-8"),
+        "encryption": "fernet-pbkdf2-sha256",
+    }
+
+
+def _create_signing_key(
+    key_path: Path, fernet_key: Optional[bytes]
+) -> Tuple[Ed25519PrivateKey, str]:
+    """Generate and persist a new server identity (caller holds the storage lock)."""
     logger.warning(
         "No signing key found at %s. Generating a new Ed25519 server "
         "identity. This key will be the root of trust for all UAITs, "
@@ -276,37 +337,14 @@ def load_or_create_signing_key(
     }
 
     if fernet_key:
-        from cryptography.fernet import Fernet
-        f_cipher = Fernet(fernet_key)
-        key_data["private_key_encrypted"] = f_cipher.encrypt(raw_bytes).decode("utf-8")
-        key_data["encryption"] = "fernet-pbkdf2-sha256"
+        key_data.update(_encrypted_key_fields(raw_bytes, fernet_key))
     else:
         key_data["private_key_b64"] = base64.b64encode(raw_bytes).decode("ascii")
+        _warn_plaintext_key(key_path, password_set=False)
 
-    with open(key_path, "w") as f:
-        json.dump(key_data, f, indent=2)
-
-    # Restrict file permissions so the private key material is only readable
-    # by the owning user.
-    #
-    # On POSIX this maps cleanly to 0o600 (owner read/write only) and is the
-    # canonical defense against a shared-tenant CI runner lifting the key.
-    #
-    # On Windows os.chmod is largely a no-op — it can only toggle the
-    # read-only attribute and cannot mirror POSIX 0o600 semantics; real
-    # protection on Windows lives in NTFS ACLs (icacls). v0.4.0-rc.3
-    # (P1 #3 of the rc.2 RC validation) still calls it best-effort so the
-    # read-only bit is at least set; operators on Windows should harden the
-    # ACL on `.signing_key.json` separately. See docs/security for the full
-    # threat model.
-    try:
-        os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)  # 0o600 on POSIX
-    except OSError as chmod_err:
-        log_and_format_error(
-            "load_or_create_signing_key", chmod_err, ErrorCategory.CRYPTO,
-            user_message="Could not restrict signing key permissions to 0600",
-        )
-
+    # Owner-only from the first byte on POSIX: the temp file is created 0600 and
+    # renamed into place. Windows relies on the NTFS ACL of the data directory.
+    _atomic_write_json(key_path, key_data)
     return private_key, did
 
 
@@ -347,6 +385,22 @@ def _normalize_for_signing(obj):
     elif obj is None:
         return obj
     return obj
+
+
+def _reject_duplicate_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise json.JSONDecodeError("Duplicate key in JSON object", "", 0)
+    return obj
+
+
+def strict_json_loads(text):
+    """Parse JSON received from outside, refusing repeated object keys.
+
+    Parsers disagree on which duplicate wins, so a signature check could cover
+    one value while another reader of the same text sees a different one.
+    """
+    return json.loads(text, object_pairs_hook=_reject_duplicate_keys)
 
 
 def canonicalize_json(payload: dict) -> bytes:

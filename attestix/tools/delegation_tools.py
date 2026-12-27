@@ -35,17 +35,19 @@ def register(mcp):
         return json.dumps(result, indent=2, default=str)
 
     @mcp.tool()
-    async def verify_delegation(token: str) -> str:
+    async def verify_delegation(token: str, expected_audience: str = "") -> str:
         """Verify a UCAN delegation token's signature, expiry, and structure.
 
         Args:
             token: The JWT delegation token to verify.
+            expected_audience: Agent presenting the token. Set it whenever known;
+                without it the result only proves the token was issued.
         """
         from attestix.services.cache import get_service
         from attestix.services.delegation_service import DelegationService
 
         svc = get_service(DelegationService)
-        result = svc.verify_delegation(token)
+        result = svc.verify_delegation(token, expected_audience=expected_audience or None)
         return json.dumps(result, indent=2, default=str)
 
     @mcp.tool()

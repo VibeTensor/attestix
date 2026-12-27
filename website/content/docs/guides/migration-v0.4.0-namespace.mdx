@@ -130,7 +130,7 @@ to catch every remaining legacy import in one pass.
 Attestix 0.5.0 is published and provides the canonical namespace:
 
 ```bash
-pip install attestix==0.5.0
+pip install attestix==0.5.1
 ```
 
 Version 0.4.3 requires `filelock<4.0.0` and cannot install patched Filelock 4.2.1. On Unix, keep the Attestix data directory private and prevent other users from replacing its lock path. This limits the conditional local file-truncation risk described in the [Filelock advisory](https://github.com/tox-dev/filelock/security/advisories/GHSA-69hj-f68j-2879). Attestix 0.5.0 permits the patched Filelock dependency and requires Python 3.11 or later.

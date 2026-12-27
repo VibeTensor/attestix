@@ -29,7 +29,7 @@ Modules:
     - attestix.errors: Centralized error categories and structured logging
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 # Re-export submodules for convenient access
 from attestix import services

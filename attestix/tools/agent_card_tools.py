@@ -2,6 +2,8 @@
 
 import json
 
+from attestix.auth.crypto import strict_json_loads
+
 
 def register(mcp):
     """Register agent card tools with the MCP server."""
@@ -18,7 +20,7 @@ def register(mcp):
 
         svc = get_service(AgentCardService)
         try:
-            card = json.loads(agent_card_json)
+            card = strict_json_loads(agent_card_json)
         except json.JSONDecodeError as e:
             return json.dumps({"error": f"Invalid JSON: {e}"})
 
@@ -47,7 +49,7 @@ def register(mcp):
 
         svc = get_service(AgentCardService)
         try:
-            skills = json.loads(skills_json) if skills_json else []
+            skills = strict_json_loads(skills_json) if skills_json else []
         except json.JSONDecodeError:
             skills = []
 

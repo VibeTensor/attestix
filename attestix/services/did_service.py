@@ -10,6 +10,8 @@ import json
 from typing import Optional
 
 from attestix.auth.crypto import (
+    _encrypted_key_fields,
+    _get_key_encryption_key,
     generate_ed25519_keypair,
     private_key_to_bytes,
     public_key_to_bytes,
@@ -52,7 +54,7 @@ class DIDService:
         """Store a generated keypair locally (never return private keys in tool responses)."""
         from datetime import datetime, timezone
         from filelock import FileLock
-        from attestix.config import DATA_DIR
+        from attestix.config import DATA_DIR, StorageCorruptionError, _atomic_write_json
 
         keypair_file = DATA_DIR / ".keypairs.json"
         lock = FileLock(str(keypair_file) + ".lock", timeout=5)
@@ -61,22 +63,28 @@ class DIDService:
             data = {}
             if keypair_file.exists():
                 try:
-                    with open(keypair_file, "r") as f:
+                    with open(keypair_file, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                except (json.JSONDecodeError, ValueError):
-                    data = {}
+                except ValueError as e:
+                    # Starting from an empty file would destroy every stored key.
+                    raise StorageCorruptionError(
+                        f"{keypair_file} is not valid JSON; refusing to overwrite it"
+                    ) from e
+            fernet_key = _get_key_encryption_key()
+            if fernet_key:
+                secret = _encrypted_key_fields(
+                    base64.urlsafe_b64decode(priv_b64 + "=" * (-len(priv_b64) % 4)), fernet_key)
+            else:
+                secret = {"private_key_b64": priv_b64}
             data[keypair_id] = {
                 "did": did,
                 "algorithm": "Ed25519",
                 "public_key_multibase": pub_multibase,
-                "private_key_b64": priv_b64,
+                **secret,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
-            # Atomic write: temp file then rename
-            temp = keypair_file.with_suffix(".json.tmp")
-            with open(temp, "w") as f:
-                json.dump(data, f, indent=2)
-            temp.replace(keypair_file)
+            # Atomic, and owner-only on POSIX
+            _atomic_write_json(keypair_file, data)
 
     def resolve_did(self, did: str) -> dict:
         """Resolve a DID to its DID Document.
@@ -184,7 +192,8 @@ class DIDService:
                 hosting_url = f"https://{domain}/.well-known/did.json"
 
             # Store keypair locally instead of returning private key in tool response
-            keypair_id = f"keypair:{domain}:{did.split(':')[-1][:8]}"
+            # Include the public key: two DIDs on one domain can share a path prefix.
+            keypair_id = f"keypair:{domain}:{did.split(':')[-1][:8]}:{pub_multibase[-8:]}"
             self._store_keypair(keypair_id, priv_b64, pub_multibase, did)
 
             safe_emit(

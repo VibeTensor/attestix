@@ -7,6 +7,7 @@ with capability attenuation.
 
 from attestix.config import storage_transactional
 
+import math
 import secrets
 import time
 from datetime import datetime, timezone
@@ -15,10 +16,56 @@ from typing import List, Optional
 import jwt
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.auth.crypto import load_or_create_signing_key, did_key_to_public_key
+from attestix.auth.crypto import (
+    did_key_to_public_key,
+    load_or_create_signing_key,
+    strict_json_loads,
+)
 from attestix.config import load_delegations, save_delegations
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
+
+
+# The nesting that every Attestix SDK reads in a token.
+_MAX_DEPTH = 127
+
+
+def _strings(value) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _malformed(token: str) -> Optional[str]:
+    """Why a decoded token must be refused, or None.
+
+    The JWT library keeps the last of two repeated keys and converts some
+    wrong types, so another reader could see different claims in one token.
+    """
+    try:
+        header, claims = (
+            strict_json_loads(jwt.utils.base64url_decode(part)) for part in token.split(".")[:2]
+        )
+    except ValueError:
+        return "repeated key"
+    level = [header, claims]
+    for _ in range(_MAX_DEPTH):
+        level = [
+            item for value in level if isinstance(value, (dict, list))
+            for item in (value.values() if isinstance(value, dict) else value)
+        ]
+    if any(isinstance(value, (dict, list)) for value in level):
+        return "nested too deeply"
+    for name in ("iss", "aud", "sub", "delegator", "jti"):
+        if name in claims and not isinstance(claims[name], str):
+            return f"{name} is not a string"
+    for name in ("exp", "nbf", "iat"):
+        value = claims.get(name, 0)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return f"{name} is not a number"
+    if not _strings(claims.get("att", [])):
+        return "att is not a list of strings"
+    if not _strings(claims.get("prf", [])) or "" in claims.get("prf", []):
+        return "prf is not a list of tokens"
+    return None
 
 
 class DelegationService:
@@ -62,6 +109,9 @@ class DelegationService:
             and capability escalation attacks.
         """
         try:
+            if not isinstance(capabilities, (list, tuple)) or not _strings(list(capabilities)):
+                return {"error": "capabilities must be a list of strings"}
+
             # Verify parent delegation and enforce capability attenuation
             # before issuing a new token. This is critical: without this
             # check, any caller could supply an arbitrary string as a
@@ -81,6 +131,16 @@ class DelegationService:
                 if parent_result.get("expired"):
                     return {"error": "Invalid parent delegation: parent token has expired"}
 
+                # Chain continuity: only the agent that received the parent
+                # may delegate it further.
+                if parent_result.get("audience") != issuer_agent_id:
+                    return {
+                        "error": (
+                            "Invalid parent delegation: issuer "
+                            f"{issuer_agent_id} is not the parent's audience"
+                        )
+                    }
+
                 # Capability attenuation: a child delegation may only
                 # grant a subset of the parent's capabilities. Issuing
                 # capabilities not held by the parent is a privilege
@@ -97,7 +157,7 @@ class DelegationService:
                     }
 
             now = int(time.time())
-            exp = now + (expiry_hours * 3600)
+            exp = int(now + expiry_hours * 3600)
             jti = secrets.token_urlsafe(16)
 
             payload = {
@@ -165,7 +225,12 @@ class DelegationService:
                 )
             }
 
-    def verify_delegation(self, token: str, _seen: Optional[set] = None) -> dict:
+    def verify_delegation(
+        self,
+        token: str,
+        _seen: Optional[set] = None,
+        expected_audience: Optional[str] = None,
+    ) -> dict:
         """Verify a UCAN delegation token.
 
         Checks: signature validity, expiry, revocation, structure, and
@@ -176,6 +241,10 @@ class DelegationService:
 
         Args:
             token: The JWT delegation token to verify.
+            expected_audience: The authenticated agent presenting the token.
+                Pass it whenever a presenter is known: a token, and every
+                parent token embedded in it, is otherwise usable by anyone
+                who has a copy. The result reports ``audience_checked``.
             _seen: Internal set of jti values already seen during
                 recursion. Used to detect cycles and prevent infinite
                 recursion on malicious/looped proof chains.
@@ -195,13 +264,24 @@ class DelegationService:
                 options={"verify_aud": False},
             )
 
+            problem = _malformed(token)
+            if problem:
+                return {"valid": False, "reason": f"Malformed token: {problem}"}
+
+            if expected_audience is not None and claims.get("aud") != expected_audience:
+                return {"valid": False, "reason": "Token was issued to a different audience"}
+
             # Check revocation by jti
             jti = claims.get("jti")
+            record = None
             if jti:
                 data = load_delegations()
-                for d in data["delegations"]:
-                    if d.get("jti") == jti and d.get("revoked"):
-                        return {"valid": False, "reason": "Token has been revoked"}
+                rows = [d for d in data["delegations"] if d.get("jti") == jti]
+                record = rows[0] if rows else None
+                if any(d.get("revoked") for d in rows):
+                    return {"valid": False, "reason": "Token has been revoked"}
+                if jti in data.get("revoked_ids", []):
+                    return {"valid": False, "reason": "Token has been revoked"}
 
             # Detect cycles in the proof chain. A well-formed chain is
             # acyclic, so seeing the same jti twice indicates tampering
@@ -220,13 +300,7 @@ class DelegationService:
             # this token to downstream consumers who rely on the chain
             # for authority. Any invalid ancestor invalidates the whole
             # chain.
-            proof_chain = claims.get("prf", []) or []
-            for parent_token in proof_chain:
-                if not isinstance(parent_token, str) or not parent_token:
-                    return {
-                        "valid": False,
-                        "reason": "Malformed parent token in proof chain",
-                    }
+            for parent_token in claims.get("prf", []):
                 parent_result = self.verify_delegation(parent_token, _seen=_seen)
                 if not parent_result.get("valid"):
                     return {
@@ -244,12 +318,25 @@ class DelegationService:
                         "valid": False,
                         "reason": "Parent delegation in proof chain has expired",
                     }
+                delegator = claims.get("delegator")
+                if not delegator or delegator != parent_result.get("audience"):
+                    return {
+                        "valid": False,
+                        "reason": "Broken proof chain: delegator is not the parent's audience",
+                    }
+                if not set(claims.get("att") or []) <= set(parent_result.get("capabilities") or []):
+                    return {
+                        "valid": False,
+                        "reason": "Broken proof chain: capabilities exceed the parent's",
+                    }
 
             return {
                 "valid": True,
                 "jti": jti,
                 "delegator": claims.get("delegator"),
                 "audience": claims.get("aud"),
+                "audience_checked": expected_audience is not None,
+                "revocation_status": "not_revoked" if record else "unknown",
                 "capabilities": claims.get("att", []),
                 "proof_chain": claims.get("prf", []),
                 "issued_at": datetime.fromtimestamp(

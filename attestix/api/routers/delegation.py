@@ -32,6 +32,7 @@ class CreateDelegationRequest(BaseModel):
 
 class VerifyDelegationRequest(BaseModel):
     token: str = Field(..., description="UCAN delegation JWT to verify")
+    expected_audience: Optional[str] = Field(None, description="Agent presenting the token, when known")
 
 
 class RevokeDelegationRequest(BaseModel):
@@ -85,7 +86,7 @@ def verify_delegation(
     svc: DelegationService = Depends(get_delegation_service),
 ):
     """Verify a UCAN delegation token (signature, expiry, revocation)."""
-    result = svc.verify_delegation(body.token)
+    result = svc.verify_delegation(body.token, expected_audience=body.expected_audience)
     if isinstance(result, dict) and "error" in result:
         logger.warning("Delegation verification failed: %s", result["error"])
         raise HTTPException(status_code=400, detail="Delegation verification failed")
