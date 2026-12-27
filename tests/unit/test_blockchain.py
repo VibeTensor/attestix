@@ -315,3 +315,28 @@ class TestEstimateCost:
         assert "can_afford" in result
         assert result["can_afford"] is True  # 1 ETH balance, should be enough
         assert result["network"] == "sepolia"
+
+
+class TestAnchorTransaction:
+    def test_gas_is_estimated_not_capped(self, blockchain_service_mock):
+        """A fixed 300,000 limit was below what one attestation needs."""
+        calls = []
+        original = blockchain_service_mock._eas_contract.functions.attest.side_effect
+
+        def attest(request):
+            call = original(request)
+            build = call.build_transaction
+            call.build_transaction = lambda tx: calls.append(tx) or build(tx)
+            return call
+
+        blockchain_service_mock._eas_contract.functions.attest.side_effect = attest
+        blockchain_service_mock.anchor_artifact("aa" * 32, "identity", "x")
+        assert calls and "gas" not in calls[0]
+
+    def test_batch_metadata_is_stored(self, provenance_service, blockchain_service_mock):
+        from attestix import config
+        provenance_service.log_action("agent1", "inference")
+        blockchain_service_mock.anchor_audit_batch("agent1")
+        stored = config._safe_load(config.ANCHORS_FILE, {})["anchors"][0]
+        assert stored["batch_metadata"]["agent_id"] == "agent1"
+        assert blockchain_service_mock.get_anchor_status("agent1")["total_anchors"] == 1

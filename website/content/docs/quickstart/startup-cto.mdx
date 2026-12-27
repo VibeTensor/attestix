@@ -12,7 +12,7 @@ You're a startup CTO doing a build-vs-buy on agent governance. Use the runnable 
 Requires Python 3.11 or later.
 
 ```bash
-pip install attestix==0.5.0
+pip install attestix==0.5.1
 ```
 
 ## First 30 lines that actually do something
@@ -79,7 +79,7 @@ ProvenanceService().log_action(
 
 | Capability you'd otherwise build | What Attestix shipped above |
 |---|---|
-| Ed25519 keypair gen + signing layer | `IdentityService` + `.signing_key.json` (plaintext default; passphrase-encrypted via `ATTESTIX_KEY_PASSPHRASE`) |
+| Ed25519 keypair gen + signing layer | `IdentityService` + `.signing_key.json` (plaintext default; passphrase-encrypted via `ATTESTIX_KEY_PASSWORD`) |
 | Append-only, hash-chained audit log | `ProvenanceService.log_action` |
 | W3C VC issuance + offline verification | `CredentialService.issue_credential` / `verify_credential` |
 | UCAN-style capability delegation w/ attenuation | `DelegationService.create_delegation` (parent token check is enforced) |

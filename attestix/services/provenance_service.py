@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.config import load_provenance, save_provenance
+from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
@@ -376,6 +377,39 @@ class ProvenanceService:
                 agent_id=agent_id,
             )
             return {"error": msg}
+
+    def verify_audit_trail(self, agent_id: str) -> dict:
+        """Verify every action-log entry for an agent: links, hashes, signatures.
+
+        Removing the newest entries leaves a shorter chain that still verifies.
+        Detecting that needs a copy of the last chain_hash kept elsewhere.
+        """
+        problems = []
+        prev = self.GENESIS_HASH
+        entries = [e for e in load_provenance()["audit_log"] if e.get("agent_id") == agent_id]
+        public_key = did_key_to_public_key(self._server_did)
+        for i, entry in enumerate(entries):
+            where = f"entry {i} ({entry.get('log_id', 'N/A')})"
+            body = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
+            if entry.get("prev_hash") != prev:
+                problems.append(f"Chain break at {where}")
+            if self._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
+                problems.append(f"Hash mismatch at {where}")
+            try:
+                signed = verify_json_signature(
+                    public_key, {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"]
+                )
+            except Exception:
+                signed = False
+            if not signed:
+                problems.append(f"Invalid signature at {where}")
+            prev = entry.get("chain_hash")
+        return {
+            "valid": not problems,
+            "entries_checked": len(entries),
+            "last_chain_hash": prev,
+            "problems": problems,
+        }
 
     def get_audit_trail(
         self,

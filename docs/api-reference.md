@@ -159,9 +159,10 @@ Create a UCAN-style delegation JWT with EdDSA signature.
 
 Verify a delegation JWT: signature, expiry, revocation, and structure.
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `token` | string | Yes | JWT delegation token |
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `token` | string | Yes | - | JWT delegation token |
+| `expected_audience` | string | No | `""` | Agent presenting the token. Set it whenever it is known: anyone with a copy can present a token. The result reports `audience_checked`. |
 
 ### `list_delegations`
 
@@ -465,7 +466,7 @@ Merkle batch anchor of audit log entries for an agent.
 
 ### `verify_anchor`
 
-Verify an on-chain anchor against local data.
+Verify an on-chain anchor against local data. The attester on chain must be the wallet configured now, so anchors made before a wallet change are reported as not verified; compare their attester with your old address yourself.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

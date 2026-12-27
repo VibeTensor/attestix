@@ -12,7 +12,7 @@ You're evaluating whether Attestix can sit inside an enterprise platform as a de
 Requires Python 3.11 or later.
 
 ```bash
-pip install 'attestix[api]==0.5.0'
+pip install 'attestix[api]==0.5.1'
 ```
 
 Run as a service:
@@ -87,7 +87,7 @@ These are explicit gaps in v0.4.0; track them on the [roadmap](/docs/project/roa
 | Concern | v0.4.0 reality |
 |---|---|
 | Storage | Flat JSON files. Postgres / S3 backend is planned. |
-| Signing key | `.signing_key.json`, plaintext by default. Encrypted-at-rest is opt-in via `ATTESTIX_KEY_PASSPHRASE`. KMS / HSM / Vault is planned. |
+| Signing key | `.signing_key.json`, plaintext by default. Encrypted-at-rest is opt-in via `ATTESTIX_KEY_PASSWORD`. KMS / HSM / Vault is planned. |
 | RBAC / IAM | The default REST surface rejects non-default tenant headers. It is not a multi-tenant authorization or IAM service. |
 | HA | Single-process. Multi-replica with shared state needs the pluggable storage backend first. |
 | Third-party security audit | None to date. |

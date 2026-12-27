@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from attestix.errors import ErrorCategory, log_and_format_error
+from attestix.services.credential_service import status_revoked
 
 
 class ReportService:
@@ -659,7 +660,7 @@ class ReportService:
             # Filter out base VerifiableCredential to show the specific type
             specific = [t for t in cred_types if t != "VerifiableCredential"]
             type_str = ", ".join(specific) if specific else ", ".join(cred_types)
-            revoked = cred.get("credentialStatus", {}).get("revoked", False)
+            revoked = status_revoked(cred)
             status_class = "status-fail" if revoked else "status-pass"
             status_label = "Revoked" if revoked else "Active"
 

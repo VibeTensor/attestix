@@ -5,6 +5,8 @@ Training data provenance, model lineage, and Article 12 audit trail.
 
 import json
 
+from attestix.auth.crypto import strict_json_loads
+
 
 def _validate_required(params: dict) -> str:
     for name, value in params.items():
@@ -81,7 +83,7 @@ def register(mcp):
         metrics = {}
         if evaluation_metrics_json:
             try:
-                metrics = json.loads(evaluation_metrics_json)
+                metrics = strict_json_loads(evaluation_metrics_json)
             except json.JSONDecodeError:
                 return json.dumps({"error": "Invalid JSON in evaluation_metrics_json"})
 

@@ -63,7 +63,9 @@ Attestix runs entirely on your local machine as an MCP server. There is no Attes
 ### Key Management
 
 - Ed25519 signing keys are generated locally and stored in the project directory
-- Optional PBKDF2-based encryption when `ATTESTIX_KEY_PASSWORD` environment variable is set
+- Optional encryption at rest (PBKDF2 plus Fernet) when `ATTESTIX_KEY_PASSWORD` is set. `ATTESTIX_KEY_PASSPHRASE`, the name used in earlier documentation, is accepted too
+- A key created without a password stays in plaintext and logs a warning when loaded. To encrypt it, set the password and run `python -c "from attestix.auth.crypto import encrypt_signing_key_file as e; print(e())"`. The key and DID do not change
+- Key files are readable by the owner only on Linux and macOS. On Windows they inherit the permissions of the data directory
 - Private keys are never transmitted, logged, or included in MCP tool responses
 
 ### Blockchain (Optional)

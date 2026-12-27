@@ -28,7 +28,7 @@ install the language-respective verifier under one canonical name.
 npm uninstall @vibetensor/attestix
 
 # 2. Install the bare package:
-npm install attestix@0.4.2
+npm install attestix@0.5.0
 
 # 3. Find and replace imports across your repo
 #    (POSIX / Git Bash / WSL - adjust for your shell):
@@ -36,7 +36,7 @@ grep -rln "@vibetensor/attestix" . --include='*.{js,ts,jsx,tsx,mjs,cjs}' \
   | xargs sed -i 's|@vibetensor/attestix|attestix|g'
 ```
 
-The original rename preserved its release API. Upgrading from the legacy 0.2.0 package to 0.4.2 also includes verifier hardening and can reject inputs accepted by older versions. Review the current SDK README and release notes, then test your credentials, presentations and delegation policies. Do not assume every version is interchangeable.
+The original rename preserved its release API. Upgrading from the legacy 0.2.0 package to 0.5.0 also includes verifier hardening and can reject inputs accepted by older versions. Review the current SDK README and release notes, then test your credentials, presentations and delegation policies. Do not assume every version is interchangeable.
 
 ### Before / after
 
@@ -59,7 +59,7 @@ import { verifyCredential } from 'attestix'
 // package.json - after
 {
   "dependencies": {
-    "attestix": "0.4.2"
+    "attestix": "0.5.0"
   }
 }
 ```

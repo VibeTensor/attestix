@@ -15,10 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_current_source_metadata_agrees():
-    assert guard.project_metadata(ROOT, 'v0.5.0')['requires-python'] == '>=3.11'
+    assert guard.project_metadata(ROOT, 'v0.5.1')['requires-python'] == '>=3.11'
 
 
-@pytest.mark.parametrize('tag', ['v0.4.3', '0.5.0', 'v0.5.0rc1', 'v0.5.0; echo bad'])
+@pytest.mark.parametrize('tag', ['v0.4.3', '0.5.1', 'v0.5.1rc1', 'v0.5.1; echo bad'])
 def test_wrong_release_selector_is_rejected(tag):
     with pytest.raises(guard.ReleaseError):
         guard.project_metadata(ROOT, tag)
@@ -32,20 +32,20 @@ def test_malformed_mcp_package_is_rejected(tmp_path):
     manifest['packages'] = ['invalid']
     (tmp_path / 'server.json').write_text(json.dumps(manifest))
     with pytest.raises(guard.ReleaseError, match='MCP package'):
-        guard.project_metadata(tmp_path, 'v0.5.0')
+        guard.project_metadata(tmp_path, 'v0.5.1')
 
 
 def test_existing_version_cannot_be_silently_skipped():
     with patch.object(guard, 'registry_metadata', return_value={'info': {}}):
         with pytest.raises(guard.ReleaseError, match='already exists'):
-            guard.require_unpublished('0.5.0')
+            guard.require_unpublished('0.5.1')
 
 
 def test_registry_outage_is_not_an_available_version():
     failure = urllib.error.HTTPError('https://pypi.org', 503, 'Unavailable', {}, None)
     with patch.object(guard.urllib.request, 'urlopen', side_effect=failure):
         with pytest.raises(guard.ReleaseError, match='503'):
-            guard.require_unpublished('0.5.0')
+            guard.require_unpublished('0.5.1')
 
 
 @pytest.mark.parametrize('name', ['../escape', '/absolute', 'x/credentials.json', 'x/.env.production', 'x/SECURE_VAULT/a', 'x/private.key'])
@@ -57,12 +57,12 @@ def test_sensitive_or_escaping_archive_names_are_rejected(name):
 def test_stale_distribution_directory_is_rejected(tmp_path):
     (tmp_path / 'attestix-0.4.3.tar.gz').touch()
     with pytest.raises(guard.ReleaseError, match='exactly'):
-        guard.artifact_metadata(tmp_path, {'version': '0.5.0'})
+        guard.artifact_metadata(tmp_path, {'version': '0.5.1'})
 
 
 def test_published_file_hash_must_match_reviewed_artifact():
-    project = guard.project_metadata(ROOT, 'v0.5.0')
-    published = {'info': {'version': '0.5.0', 'requires_python': '>=3.11',
+    project = guard.project_metadata(ROOT, 'v0.5.1')
+    published = {'info': {'version': '0.5.1', 'requires_python': '>=3.11',
                          'description': 'mcp-name: io.github.VibeTensor/attestix'},
                  'urls': [{'filename': 'attestix.whl', 'digests': {'sha256': 'wrong'}, 'yanked': False,
                            'url': 'https://files.pythonhosted.org/attestix.whl'}]}
@@ -72,7 +72,7 @@ def test_published_file_hash_must_match_reviewed_artifact():
 
 
 def published_fixture():
-    return {'info': {'version': '0.5.0', 'requires_python': '>=3.11',
+    return {'info': {'version': '0.5.1', 'requires_python': '>=3.11',
                      'description': 'mcp-name: io.github.VibeTensor/attestix'},
             'urls': [{'filename': 'attestix.whl', 'digests': {'sha256': hashlib.sha256(b'reviewed').hexdigest()},
                       'yanked': False, 'url': 'https://files.pythonhosted.org/attestix.whl'}]}
@@ -86,7 +86,7 @@ def test_unexpected_artifact_origin_is_rejected_without_download(url):
     expected = {'attestix.whl': published['urls'][0]['digests']['sha256']}
     with patch.object(guard, 'registry_metadata', return_value=published), patch.object(guard.urllib.request, 'urlopen') as download:
         with pytest.raises(guard.ReleaseError, match='origin'):
-            guard.wait_for_published(guard.project_metadata(ROOT, 'v0.5.0'), expected)
+            guard.wait_for_published(guard.project_metadata(ROOT, 'v0.5.1'), expected)
         download.assert_not_called()
 
 
@@ -95,7 +95,7 @@ def test_downloaded_bytes_must_match_registry_and_reviewed_digest():
     expected = {'attestix.whl': published['urls'][0]['digests']['sha256']}
     with patch.object(guard, 'registry_metadata', return_value=published), patch.object(guard.urllib.request, 'urlopen', return_value=io.BytesIO(b'different')):
         with pytest.raises(guard.PublishedPending, match='Downloaded'):
-            guard.require_published(guard.project_metadata(ROOT, 'v0.5.0'), expected)
+            guard.require_published(guard.project_metadata(ROOT, 'v0.5.1'), expected)
 
 
 @pytest.mark.parametrize('marker,accepted', [('mcp-name: io.github.VibeTensor/attestix', True),

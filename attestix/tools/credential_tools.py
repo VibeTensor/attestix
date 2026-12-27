@@ -5,6 +5,8 @@ W3C Verifiable Credentials (VC Data Model 1.1) issuance and verification.
 
 import json
 
+from attestix.auth.crypto import strict_json_loads
+
 
 def _validate_required(params: dict) -> str:
     for name, value in params.items():
@@ -44,7 +46,7 @@ def register(mcp):
 
         svc = get_service(CredentialService)
         try:
-            claims = json.loads(claims_json)
+            claims = strict_json_loads(claims_json)
         except json.JSONDecodeError:
             return json.dumps({"error": "Invalid JSON in claims_json"})
 
@@ -144,7 +146,7 @@ def register(mcp):
 
         svc = get_service(CredentialService)
         try:
-            credential = json.loads(credential_json)
+            credential = strict_json_loads(credential_json)
         except json.JSONDecodeError:
             return json.dumps({"error": "Invalid JSON in credential_json"})
 
@@ -171,7 +173,7 @@ def register(mcp):
 
         svc = get_service(CredentialService)
         try:
-            presentation = json.loads(presentation_json)
+            presentation = strict_json_loads(presentation_json)
         except json.JSONDecodeError:
             return json.dumps({"error": "Invalid JSON in presentation_json"})
 

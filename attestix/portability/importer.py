@@ -149,6 +149,15 @@ def _row_credential(cloud: dict) -> dict:
     )
     if isinstance(body, dict) and body.get("id"):
         out = dict(body)
+        if cloud.get("status") == "revoked":
+            # The cloud records revocation on the row, not in the signed VC body.
+            status = body.get("credentialStatus")
+            out["credentialStatus"] = {
+                **(status if isinstance(status, dict) else {}),
+                "revoked": True,
+                "revoked_at": cloud.get("revoked_at"),
+                "revocation_reason": cloud.get("revocation_reason"),
+            }
         out["_cloud_id"] = cloud.get("id")
         out["_cloud_workspace_id"] = cloud.get("workspace_id")
         return out

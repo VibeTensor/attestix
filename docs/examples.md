@@ -1,6 +1,6 @@
 # Examples
 
-These examples target Attestix 0.5.0 on Python 3.11 or later: `pip install attestix==0.5.0`. Integrations require their documented extras, credentials, and services.
+These examples target Attestix 0.5.1 on Python 3.11 or later: `pip install attestix==0.5.1`. Integrations require their documented extras, credentials, and services.
 
 ## 1. Create and Verify an Agent Identity
 
@@ -133,12 +133,12 @@ delegation1 = delegation_svc.create_delegation(
     capabilities=["data_access"],
     expiry_hours=8,
 )
-print(f"Admin -> Analyst: {delegation1['delegation']['delegation_id']}")
+print(f"Admin -> Analyst: {delegation1['delegation']['jti']}")
 
 # Verify the delegation
 check = delegation_svc.verify_delegation(delegation1["token"])
 print(f"Valid: {check['valid']}")
-print(f"Capabilities: {check['payload']['att']}")
+print(f"Capabilities: {check['capabilities']}")
 # ['data_access']
 
 # Analyst chains delegation to reporter (must be subset of received capabilities)
