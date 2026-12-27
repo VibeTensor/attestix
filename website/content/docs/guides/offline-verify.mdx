@@ -248,4 +248,4 @@ The same verification is what a peer agent runs when it decides whether to trust
 
 ## Browser and package release status
 
-Python/PyPI 0.5.0 is published and requires Python 3.11 or later. Verify the [release files](https://pypi.org/project/attestix/0.5.0/) before changing a pinned installation. JavaScript/npm, Go and Java/Maven have independent release schedules. Rust and R have GitHub 0.4.2 releases; crates.io and CRAN remain at 0.4.1 at this cutoff. The browser page uses npm `attestix` 0.4.2 with the retained boundary guards. Offline results do not check live revocation.
+Python/PyPI 0.5.1 is published and requires Python 3.11 or later. Verify the [release files](https://pypi.org/project/attestix/0.5.1/) before changing a pinned installation. npm 0.5.0, Go 0.4.3, crates.io 0.4.3 and Maven Central 0.4.3 are published. R 0.4.3 is a GitHub release; CRAN still has 0.4.1. In npm 0.5.0, `verifyDelegationChain` needs `trustedIssuers`. The browser page uses npm `attestix` 0.5.0 with the retained boundary guards and checks credentials only, not delegation chains. Offline results do not check live revocation.
