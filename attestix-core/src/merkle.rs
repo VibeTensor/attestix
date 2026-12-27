@@ -215,6 +215,18 @@ mod tests {
     }
 
     #[test]
+    fn frontier_matches_full_root() {
+        let h: Vec<Hash> = (0u32..70).map(|i| leaf_hash(&i.to_be_bytes())).collect();
+        let mut f = Vec::new();
+        assert_eq!(frontier_root(&f), root_of(&[]));
+        for (n, leaf) in h.iter().enumerate() {
+            frontier_push(&mut f, n as u64, *leaf);
+            assert_eq!(f.len() as u32, (n as u64 + 1).count_ones());
+            assert_eq!(frontier_root(&f), root_of(&h[..=n]), "size {}", n + 1);
+        }
+    }
+
+    #[test]
     fn rejects_out_of_range() {
         let h = vectors();
         let root = root_of(&h);
