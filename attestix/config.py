@@ -73,6 +73,14 @@ UNIVERSAL_RESOLVER_URL = _get_env(
     default="https://dev.uniresolver.io/1.0/identifiers/",
 )
 
+# Public URL of this instance's signed revocation list (VC 2.0 credentials name
+# it in credentialStatus). Set it to an https URL verifiers can reach; the
+# default only works on the machine running the REST API.
+STATUS_LIST_URL = _get_env(
+    "ATTESTIX_STATUS_LIST_URL",
+    default="http://127.0.0.1:8000/v1/status-lists/revocation",
+)
+
 # UAIT defaults
 UAIT_VERSION = "0.1.0"
 DEFAULT_EXPIRY_DAYS = int(_get_env("DEFAULT_EXPIRY_DAYS", default="365"))

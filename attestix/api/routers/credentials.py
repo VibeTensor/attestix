@@ -5,7 +5,7 @@ with Ed25519Signature2020 proofs.
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -28,6 +28,9 @@ class IssueCredentialRequest(BaseModel):
     issuer_name: str = Field(..., description="Name of the credential issuer")
     claims: Dict = Field(..., description="Claims to include in the credential subject")
     expiry_days: int = Field(365, description="Days until the credential expires")
+    vc_version: Literal["1.1", "2.0"] = Field("1.1", description="VC data model version")
+    proof_type: Optional[Literal["eddsa-jcs-2022", "Ed25519Signature2020"]] = Field(
+        None, description="VC 2.0 proof suite (default eddsa-jcs-2022)")
 
 
 class RevokeCredentialRequest(BaseModel):
@@ -36,6 +39,10 @@ class RevokeCredentialRequest(BaseModel):
 
 class VerifyExternalCredentialRequest(BaseModel):
     credential: Dict = Field(..., description="Raw W3C Verifiable Credential JSON to verify")
+    status_lists: Optional[Dict[str, Dict]] = Field(
+        None, description="Status list credentials the caller fetched, keyed by URL")
+    did_documents: Optional[Dict[str, Dict]] = Field(
+        None, description="DID documents for non-did:key issuers, keyed by DID")
 
 
 class CreatePresentationRequest(BaseModel):
@@ -61,6 +68,8 @@ def issue_credential(
         issuer_name=body.issuer_name,
         claims=body.claims,
         expiry_days=body.expiry_days,
+        vc_version=body.vc_version,
+        proof_type=body.proof_type,
     )
     if isinstance(result, dict) and "error" in result:
         # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- logs the service error string only; no credential body/signature/key
@@ -101,12 +110,23 @@ def verify_credential_external(
 
     Does not require the credential to be in local storage.
     """
-    result = svc.verify_credential_external(body.credential)
+    result = svc.verify_credential_external(
+        body.credential, status_lists=body.status_lists, did_documents=body.did_documents,
+    )
     if isinstance(result, dict) and "error" in result:
         # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- logs the service error string only; no credential body/signature/key
         logger.warning("External credential verification failed: %s", result["error"])
         raise HTTPException(status_code=400, detail="Credential verification failed")
     return result
+
+
+@router.get("/status-lists/revocation")
+def revocation_status_list(
+    proof_type: Literal["eddsa-jcs-2022", "Ed25519Signature2020"] = "eddsa-jcs-2022",
+    svc: CredentialService = Depends(get_credential_service),
+):
+    """This instance's signed Bitstring Status List. Public: verifiers need no key."""
+    return svc.status_list_credential(proof_type=proof_type)
 
 
 @router.get("/credentials/{credential_id:path}")

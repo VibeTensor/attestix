@@ -46,10 +46,11 @@ class Signer(ABC):
         raise NotImplementedError
 
     def sign_bytes(self, message: bytes) -> bytes:
-        """Raw Ed25519 signature over ``message`` (DSSE signs its PAE bytes).
+        """Raw 64-byte Ed25519 signature over ``message``.
 
-        Optional: signers that can only sign canonical JSON may leave this
-        unimplemented; ``attestix attest`` then reports that it cannot sign.
+        DSSE signs its PAE bytes and Data Integrity proofs (``eddsa-jcs-2022``)
+        sign a hash pair, not a JSON payload. Optional so existing third-party
+        signers keep working; ``attestix attest`` and VC 2.0 issuance need it.
         """
         raise NotImplementedError(f"{type(self).__name__} cannot sign raw bytes")
 

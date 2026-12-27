@@ -221,7 +221,9 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
     accepts ``Authorization: Bearer <key>`` as a fallback.
     """
 
-    OPEN_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json"}
+    # The revocation list is public by design: any verifier must be able to read it.
+    OPEN_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json",
+                  "/v1/status-lists/revocation"}
 
     @staticmethod
     def _allow_no_auth() -> bool:

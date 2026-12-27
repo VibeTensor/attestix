@@ -96,6 +96,9 @@ anchor = ["attestix-anchor>=0.1.0,<0.2.0"]
 # pure-Python (no native build) so the verifier stays portable. See
 # attestix.auth.pqc.
 pqc = ["dilithium-py>=1.0.0,<2.0.0"]
+# VC 2.0 credentials (eddsa-jcs-2022, signed credentialStatus, Bitstring Status
+# List). Rust core with PyO3 bindings, built from rust/attestix-vc with maturin.
+vc2 = ["attestix-vc>=0.1.0,<0.2.0"]
 # v0.4.0 extensibility extras. The default install stays file-storage +
 # in-process Ed25519 signer with no external services (constitution: "Optional,
 # never required"). These extras install client libraries only: no Postgres

@@ -1,12 +1,18 @@
 """Credential service for Attestix.
 
-Issues, verifies, and manages W3C Verifiable Credentials (VC Data Model 1.1)
-with Ed25519Signature2020 proofs.
+Issues, verifies, and manages W3C Verifiable Credentials: VC Data Model 1.1
+with Ed25519Signature2020 proofs (default), and VC Data Model 2.0 with a signed
+Bitstring Status List entry and a ``DataIntegrityProof`` (``eddsa-jcs-2022``) or
+an Ed25519Signature2020 proof over JCS. The VC 2.0 path needs the Rust core
+(``pip install 'attestix[vc2]'``).
 """
 
 from attestix.config import storage_transactional
 
+import json
 import logging
+import secrets
+import time
 import uuid
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -20,6 +26,7 @@ from attestix.auth.crypto import (
     did_key_to_public_key,
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
+from attestix import config
 from attestix.config import (
     CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, save_credentials,
 )
@@ -33,6 +40,49 @@ VC_CONTEXT = [
     "https://www.w3.org/2018/credentials/v1",
     "https://w3id.org/security/suites/ed25519-2020/v1",
 ]
+
+VC2_CONTEXT = ["https://www.w3.org/ns/credentials/v2"]
+ED25519_2020_CONTEXT = "https://w3id.org/security/suites/ed25519-2020/v1"
+EDDSA_JCS_2022 = "eddsa-jcs-2022"
+ED25519_SIGNATURE_2020 = "Ed25519Signature2020"
+VC2_PROOF_TYPES = (EDDSA_JCS_2022, ED25519_SIGNATURE_2020)
+# Status entries whose bit lives in a signed list, so the entry itself is signed.
+LIST_ENTRY_TYPES = {"BitstringStatusListEntry", "StatusList2021Entry"}
+# ponytail: one revocation list of the W3C minimum size per instance; add list
+# rotation when an instance issues more than 131,072 VC 2.0 credentials.
+STATUS_LIST_BITS = 131_072
+
+
+def _vc():
+    try:
+        import attestix_vc
+    except ImportError as e:  # pragma: no cover - exercised only without the wheel
+        raise RuntimeError(
+            "VC 2.0 and status lists need the Rust core: pip install 'attestix[vc2]'"
+        ) from e
+    return attestix_vc
+
+
+def _json(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, allow_nan=False)
+
+
+def uses_status_list(credential: dict) -> bool:
+    """Whether the credential's status is a bit in a signed list (and so is signed itself)."""
+    status = credential.get("credentialStatus")
+    return isinstance(status, dict) and status.get("type") in LIST_ENTRY_TYPES
+
+
+def _utc(text: str) -> datetime:
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        raise ValueError(f"{text} has no time zone")
+    return dt
+
+
+def _stamp(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 # Standard credential types
 CREDENTIAL_TYPES = {
@@ -103,6 +153,7 @@ class CredentialService:
         signer: Optional[Signer] = None,
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
+        status_list_url: Optional[str] = None,
     ):
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0). An injected Signer (e.g.
@@ -113,6 +164,8 @@ class CredentialService:
         # channel; tenant defaults to "default" for v0.3.0 parity).
         self._emitter = resolve_emitter(emitter, self._signer)
         self._tenant_id = tenant_id
+        # Where outsiders fetch this instance's signed revocation list.
+        self.status_list_url = status_list_url or config.STATUS_LIST_URL
 
     @storage_transactional
     def issue_credential(
@@ -124,6 +177,8 @@ class CredentialService:
         expiry_days: int = 365,
         *,
         agent_id: Optional[str] = None,
+        vc_version: str = "1.1",
+        proof_type: Optional[str] = None,
     ) -> dict:
         """Issue a W3C Verifiable Credential with Ed25519Signature2020 proof.
 
@@ -136,7 +191,16 @@ class CredentialService:
             issuer_name: Name of the issuing authority.
             claims: Dict of credential claims to embed.
             expiry_days: Days until the credential expires (default 365).
+            vc_version: "1.1" (default, unchanged) or "2.0". A 2.0 credential
+                carries a BitstringStatusListEntry in this instance's list and
+                is signed whole, ``credentialStatus`` included.
+            proof_type: For 2.0: "eddsa-jcs-2022" (default, W3C Data Integrity)
+                or "Ed25519Signature2020" (JCS form, read by KYA-OS verifiers).
         """
+        if vc_version not in ("1.1", "2.0"):
+            return {"error": f"Unsupported vc_version {vc_version!r}"}
+        if vc_version == "2.0" and (proof_type or EDDSA_JCS_2022) not in VC2_PROOF_TYPES:
+            return {"error": f"Unsupported proof_type {proof_type!r}"}
         # Resolve agent_id / subject_id alias (agent_id takes priority)
         resolved_subject = agent_id or subject_id
         if subject_id and not agent_id:
@@ -161,6 +225,23 @@ class CredentialService:
             expires = now + timedelta(days=expiry_days)
 
             vc_type = credential_type
+            if vc_version == "2.0":
+                credential = self._issue_vc2(
+                    cred_id, vc_type, issuer_name, subject_id, claims,
+                    now, expires, proof_type or EDDSA_JCS_2022,
+                )
+                append_credential(credential)
+                safe_emit(
+                    self._emitter,
+                    action="credential.issue",
+                    target_id=cred_id,
+                    target_collection="credentials",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"id": cred_id, "type": credential["type"],
+                           "subject": subject_id},
+                )
+                return credential
             credential = {
                 "@context": VC_CONTEXT,
                 "id": cred_id,
@@ -228,6 +309,11 @@ class CredentialService:
             if not cred:
                 return {"valid": False, "credential_id": credential_id, "checks": {"exists": False}}
 
+            if uses_status_list(cred):
+                result = self.verify_credential_external(self._stored_row(credential_id))
+                return {**result, "credential_id": credential_id,
+                        "checks": {"exists": True, **result.get("checks", {})}}
+
             checks = {"exists": True}
 
             # Check revocation
@@ -278,6 +364,8 @@ class CredentialService:
         try:
             data = load_credentials()
             for cred in data["credentials"]:
+                if cred.get("id") == credential_id and uses_status_list(cred):
+                    return self._revoke_listed(data, cred, reason)
                 if cred.get("id") == credential_id:
                     cred["credentialStatus"] = {
                         "id": f"{credential_id}#status",
@@ -338,7 +426,7 @@ class CredentialService:
                 if valid_only:
                     if status_revoked(cred):
                         continue
-                    exp_str = cred.get("expirationDate")
+                    exp_str = cred.get("expirationDate") or cred.get("validUntil")
                     if exp_str:
                         exp_dt = datetime.fromisoformat(exp_str)
                         if datetime.now(timezone.utc) >= exp_dt:
@@ -539,12 +627,35 @@ class CredentialService:
             )
             return {"error": msg}
 
-    def verify_credential_external(self, credential: dict) -> dict:
+    def verify_credential_external(
+        self,
+        credential: dict,
+        *,
+        status_lists: Optional[Dict[str, dict]] = None,
+        did_documents: Optional[Dict[str, dict]] = None,
+        list_issuers: Optional[Dict[str, List[str]]] = None,
+        trusted_root_issuer: Optional[str] = None,
+        trusted_root_status_list: Optional[str] = None,
+    ) -> dict:
         """Verify a credential provided as raw JSON (for external verifiers).
 
-        Does not require the credential to be in local storage.
+        Does not require the credential to be in local storage. A credential
+        whose status is a list entry is checked against ``status_lists`` (URL to
+        the list credential the caller fetched), or this instance's own list.
+        ``did_documents`` (DID to document) supplies keys for non-did:key
+        issuers; ``list_issuers`` (DID to URLs or https origins) names other
+        DIDs trusted to keep lists. ``trusted_root_issuer`` and
+        ``trusted_root_status_list`` are a delegation root the caller already
+        verified and the list its credential names (KYA-OS SPEC 6.6). Nothing is
+        fetched over the network.
         """
         try:
+            if isinstance(credential, dict) and uses_status_list(credential):
+                pin = {k: v for k, v in (("trustedRootIssuer", trusted_root_issuer),
+                                         ("trustedRootStatusList", trusted_root_status_list)) if v}
+                return self._verify_listed(
+                    credential, status_lists or {}, did_documents or {}, list_issuers or {}, pin,
+                )
             checks = {}
 
             # Check structure
@@ -611,6 +722,183 @@ class CredentialService:
                 "verify_credential_external", e, ErrorCategory.CREDENTIAL,
             )
             return {"error": msg}
+
+    # --- VC 2.0 and Bitstring Status List ---
+
+    def _attach_proof(self, document: dict, proof_type: str, created: datetime) -> dict:
+        """Sign the whole document (``credentialStatus`` included) and add the proof."""
+        vc = _vc()
+        if proof_type == EDDSA_JCS_2022:
+            proof = {"type": "DataIntegrityProof", "cryptosuite": EDDSA_JCS_2022}
+        else:
+            proof = {"type": ED25519_SIGNATURE_2020}
+        proof.update({
+            "created": _stamp(created),
+            "verificationMethod": f"{self._server_did}{did_key_fragment(self._server_did)}",
+            "proofPurpose": "assertionMethod",
+        })
+        if proof_type == EDDSA_JCS_2022:
+            proof["@context"] = document["@context"]
+        data = vc.signing_input(_json(document), _json(proof))
+        proof["proofValue"] = vc.encode_proof_value(proof_type, self._signer.sign_bytes(data))
+        return {**document, "proof": proof}
+
+    @staticmethod
+    def _context(proof_type: str) -> list:
+        return VC2_CONTEXT + ([ED25519_2020_CONTEXT] if proof_type == ED25519_SIGNATURE_2020 else [])
+
+    def _allocate_status_index(self) -> int:
+        """A random unused list index (W3C herd privacy), recorded before issuance."""
+        data = load_credentials()
+        state = data.setdefault("status_list", {"allocated": [], "revoked": []})
+        taken = set(state["allocated"])
+        if len(taken) >= STATUS_LIST_BITS:
+            raise RuntimeError("The status list is full")
+        index = secrets.randbelow(STATUS_LIST_BITS)
+        while index in taken:
+            index = secrets.randbelow(STATUS_LIST_BITS)
+        state["allocated"].append(index)
+        save_credentials(data)
+        return index
+
+    def _issue_vc2(self, cred_id, vc_type, issuer_name, subject_id, claims,
+                   now, expires, proof_type) -> dict:
+        index = self._allocate_status_index()
+        credential = {
+            "@context": self._context(proof_type),
+            "id": cred_id,
+            "type": ["VerifiableCredential", vc_type],
+            "issuer": {"id": self._server_did, "name": issuer_name},
+            "validFrom": _stamp(now),
+            "validUntil": _stamp(expires),
+            "credentialSubject": {"id": subject_id, **claims},
+            "credentialStatus": {
+                "id": f"{self.status_list_url}#{index}",
+                "type": "BitstringStatusListEntry",
+                "statusPurpose": "revocation",
+                "statusListIndex": str(index),
+                "statusListCredential": self.status_list_url,
+            },
+        }
+        return self._attach_proof(credential, proof_type, now)
+
+    def status_list_credential(
+        self, proof_type: str = EDDSA_JCS_2022, valid_for: timedelta = timedelta(days=1),
+    ) -> dict:
+        """This instance's signed BitstringStatusListCredential, for anyone to fetch.
+
+        ``validUntil`` bounds how stale a copy a verifier will accept.
+        """
+        if proof_type not in VC2_PROOF_TYPES:
+            raise ValueError(f"Unsupported proof_type {proof_type!r}")
+        revoked = load_credentials().get("status_list", {}).get("revoked", [])
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        url = self.status_list_url
+        document = {
+            "@context": self._context(proof_type),
+            "id": url,
+            "type": ["VerifiableCredential", "BitstringStatusListCredential"],
+            "issuer": self._server_did,
+            "validFrom": _stamp(now),
+            "validUntil": _stamp(now + valid_for),
+            "credentialSubject": {
+                "id": f"{url}#list",
+                "type": "BitstringStatusList",
+                "statusPurpose": "revocation",
+                "encodedList": _vc().encode_status_list(sorted(set(revoked)), STATUS_LIST_BITS),
+            },
+        }
+        return self._attach_proof(document, proof_type, now)
+
+    def _revoke_listed(self, data: dict, cred: dict, reason: str) -> dict:
+        credential_id = cred["id"]
+        entry = cred["credentialStatus"]
+        if entry.get("statusListCredential") != self.status_list_url:
+            return {"error": f"Credential {credential_id} is on a list this instance does not keep"}
+        state = data.setdefault("status_list", {"allocated": [], "revoked": []})
+        index = int(entry["statusListIndex"])
+        if index not in state["revoked"]:
+            state["revoked"].append(index)
+        data["revoked_ids"] = sorted({*data.get("revoked_ids", []), credential_id})
+        save_credentials(data)
+        safe_emit(
+            self._emitter,
+            action="credential.revoke",
+            target_id=credential_id,
+            target_collection="credentials",
+            actor=self._server_did,
+            tenant_id=self._tenant_id,
+            after={"id": credential_id, "revoked": True},
+        )
+        return {"revoked": True, "credential_id": credential_id, "reason": reason}
+
+    def _verify_listed(self, credential: dict, status_lists: dict, did_documents: dict,
+                       list_issuers: dict, pin: Optional[dict] = None) -> dict:
+        """Verify a credential signed whole, and its bit in a signed status list."""
+        vc = _vc()
+        checks = {"structure_valid": "VerifiableCredential" in credential.get("type", [])}
+        cred_id = credential.get("id")
+        issuer = self._issuer_did(credential)
+        proof = credential.get("proof")
+        try:
+            document = did_documents.get(issuer)
+            key = vc.assertion_key(
+                issuer, proof.get("verificationMethod", ""),
+                None if document is None else _json(document),
+            )
+            checks["signature_valid"] = vc.verify_proof(_json(credential), key)
+        except (ValueError, TypeError, AttributeError):
+            checks["signature_valid"] = False
+
+        now = datetime.now(timezone.utc)
+        until = credential.get("validUntil", credential.get("expirationDate"))
+        start = credential.get("validFrom", credential.get("issuanceDate"))
+        checks["not_expired"] = until is None or now < _utc(until)
+        checks["not_before_valid_from"] = start is None or _utc(start) <= now
+
+        url = credential["credentialStatus"].get("statusListCredential")
+        lists = dict(status_lists)
+        if url == self.status_list_url and url not in lists:
+            lists[url] = self.status_list_credential()
+        revoked = None
+        reason = None
+        if url in lists:
+            try:
+                revoked = vc.check_status(_json({
+                    "credential": credential, "statusLists": lists,
+                    "didDocuments": did_documents, "statusListIssuers": list_issuers,
+                    **(pin or {}),
+                }), int(time.time()))
+            except ValueError as e:
+                reason = str(e)
+                checks["status_list_valid"] = False
+        data = load_credentials()
+        if isinstance(cred_id, str) and cred_id in known_revoked_ids(data):
+            revoked = True
+        checks["not_revoked"] = None if revoked is None else not revoked
+        valid = all(v for v in checks.values() if isinstance(v, bool))
+        result = {
+            "valid": valid,
+            "credential_id": cred_id,
+            "type": credential.get("type", []),
+            "issuer": issuer,
+            "subject": credential.get("credentialSubject", {}).get("id"),
+            "revocation_status": (
+                "revoked" if revoked else "not_revoked" if revoked is False
+                else "unverifiable" if reason else "unknown"
+            ),
+            "checks": checks,
+        }
+        if reason:
+            result["status_list_error"] = reason
+        return result
+
+    def _stored_row(self, credential_id: str) -> Optional[dict]:
+        """The stored credential as signed, without the store's status overlay."""
+        for row in load_credentials()["credentials"]:
+            if row.get("id") == credential_id:
+                return {k: v for k, v in row.items() if k not in _STORAGE_FIELDS}
+        return None
 
     def _find_credential(self, credential_id: str) -> Optional[dict]:
         """Look up a credential by ID."""
