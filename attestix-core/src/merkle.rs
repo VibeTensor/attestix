@@ -46,6 +46,28 @@ pub fn root_of(hashes: &[Hash]) -> Hash {
     }
 }
 
+/// Append a leaf hash to a compact range: the roots of the perfect subtrees of a
+/// tree of `size` leaves, largest first (`size.count_ones()` hashes). O(log n),
+/// so a long log can be checkpointed on every write without rehashing it.
+pub fn frontier_push(frontier: &mut Vec<Hash>, size: u64, leaf: Hash) {
+    frontier.push(leaf);
+    let mut s = size;
+    while s & 1 == 1 {
+        let right = frontier.pop().expect("frontier shorter than size");
+        let left = frontier.pop().expect("frontier shorter than size");
+        frontier.push(node_hash(&left, &right));
+        s >>= 1;
+    }
+}
+
+/// RFC 9162 root of the tree whose compact range is `frontier`.
+pub fn frontier_root(frontier: &[Hash]) -> Hash {
+    match frontier.split_last() {
+        None => Sha256::digest(b"").into(),
+        Some((last, rest)) => rest.iter().rev().fold(*last, |acc, h| node_hash(h, &acc)),
+    }
+}
+
 pub fn leaf_hashes(leaves: &[Vec<u8>]) -> Vec<Hash> {
     leaves.iter().map(|l| leaf_hash(l)).collect()
 }

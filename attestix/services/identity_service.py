@@ -57,7 +57,7 @@ class IdentityService:
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context. The
         # emitter is a side channel (see audit.service_hook); tenant defaults to
         # "default" so single-tenant self-host behavior is byte-identical.
-        self._emitter = resolve_emitter(emitter)
+        self._emitter = resolve_emitter(emitter, self._signer)
         self._tenant_id = tenant_id
 
     def _signable_payload(self, uait: dict) -> dict:

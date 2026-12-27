@@ -111,7 +111,7 @@ class CredentialService:
         self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
-        self._emitter = resolve_emitter(emitter)
+        self._emitter = resolve_emitter(emitter, self._signer)
         self._tenant_id = tenant_id
 
     @storage_transactional

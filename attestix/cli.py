@@ -344,6 +344,38 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
         click.echo(f"  Redacted export written to {redacted_file}")
 
 
+@cli.command(name="audit-events")
+@click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere.")
+@click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
+def audit_events(checkpoint_file, export_file):
+    """Verify the structured audit event chain (audit.json) and its signed checkpoint."""
+    from attestix.audit import AuditEventEmitter
+
+    emitter = AuditEventEmitter()
+    external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
+    report = emitter.verify(external_checkpoint=external)
+    for problem in report["problems"]:
+        click.echo(click.style(f"  {problem}", fg="red"))
+    if not report["valid"]:
+        click.echo(click.style("Audit event chain: BROKEN", fg="red"), err=True)
+        sys.exit(1)
+    _success(f"Audit event chain: VERIFIED ({report['events_checked']} events)")
+    for key, label in (("checkpoint", "Checkpoint"), ("external_checkpoint", "External checkpoint")):
+        cp_report = report.get(key)
+        if cp_report is None:
+            continue
+        if cp_report["status"] == "none":
+            _warn(f"{label}: NONE ({cp_report['detail']})")
+        else:
+            _success(f"{label}: VERIFIED ({cp_report['tree_size']} of {cp_report['entries']} events signed)")
+    if export_file:
+        latest = emitter.latest_checkpoint()
+        if latest is None:
+            _error("No checkpoint to export: the chain has none yet.")
+        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+        click.echo(f"  Checkpoint written to {export_file}")
+
+
 @cli.command()
 @click.argument("agent_id")
 @click.argument("log_id")

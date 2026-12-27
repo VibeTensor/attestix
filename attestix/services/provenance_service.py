@@ -46,7 +46,7 @@ class ProvenanceService:
         # this service keeps its OWN hash-chained `audit_log` (Article 12) intact;
         # the shared AuditEvent emission here is the additive structured-audit
         # side channel and does not replace the existing provenance chain.
-        self._emitter = resolve_emitter(emitter)
+        self._emitter = resolve_emitter(emitter, self._signer)
         self._tenant_id = tenant_id
         self._privacy = privacy_policy or privacy.PrivacyPolicy.from_env()
 

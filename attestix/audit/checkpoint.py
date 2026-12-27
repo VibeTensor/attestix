@@ -54,6 +54,14 @@ def log_id_for(entries: List[dict]) -> Optional[str]:
     return "provenance/audit_log/" + quote(str(entries[0].get("log_id", "")), safe=":@._-")
 
 
+def event_log_id_for(events: List[dict]) -> Optional[str]:
+    """Log id of a tenant's audit event chain, named after its first event (not
+    the tenant, so an exported checkpoint names neither tenant nor agent)."""
+    if not events:
+        return None
+    return "audit/events/" + quote(str(events[0].get("event_id", "")), safe=":@._-")
+
+
 def find(rows: List[dict], agent_id: str) -> Optional[dict]:
     """Stored checkpoint for ``agent_id``. Rows are a list so ``purge_agent_data``
     removes them with the rest of the agent's records."""
@@ -82,11 +90,16 @@ def leaves(entries: List[dict]) -> List[bytes]:
 
 def sign_checkpoint(signer, log_id: str, entries: List[dict]) -> dict:
     """Signed tree head over ``entries`` (oldest first)."""
+    return sign_head(signer, log_id, len(entries), attestix_core.merkle_root(leaves(entries)).hex())
+
+
+def sign_head(signer, log_id: str, tree_size: int, root_hash: str) -> dict:
+    """Signed tree head for a root computed elsewhere (e.g. from a compact range)."""
     body = {
         "type": CHECKPOINT_TYPE,
         "log_id": log_id,
-        "tree_size": len(entries),
-        "root_hash": attestix_core.merkle_root(leaves(entries)).hex(),
+        "tree_size": tree_size,
+        "root_hash": root_hash,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "signer": signer.did,
     }

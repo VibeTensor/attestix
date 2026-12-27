@@ -26,7 +26,7 @@ from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
 
 
-def resolve_emitter(emitter: Optional[AuditEventEmitter]) -> AuditEventEmitter:
+def resolve_emitter(emitter: Optional[AuditEventEmitter], signer=None) -> AuditEventEmitter:
     """Return ``emitter`` or the default Repository-backed local-sink emitter.
 
     The default constructs an :class:`AuditEventEmitter` over the shared default
@@ -34,8 +34,11 @@ def resolve_emitter(emitter: Optional[AuditEventEmitter]) -> AuditEventEmitter:
     spec: services take an optional ``emitter`` and otherwise construct the local
     sink. Constructed per service instance so an injected non-default backend
     (e.g. Postgres + external sink) is honored when provided.
+
+    The default emitter signs its chain checkpoints with ``signer`` (the
+    service's own signer, e.g. a KMS signer), else with the instance key.
     """
-    return emitter if emitter is not None else AuditEventEmitter()
+    return emitter if emitter is not None else AuditEventEmitter(signer=signer)
 
 
 def safe_emit(

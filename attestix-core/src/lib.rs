@@ -30,6 +30,22 @@ mod python {
         PyBytes::new(py, &merkle::root_of(&merkle::leaf_hashes(&leaves)))
     }
 
+    /// Append raw leaf data to the compact range of a `size`-leaf tree.
+    #[pyfunction]
+    fn merkle_append(py: Python<'_>, frontier: Vec<Vec<u8>>, size: u64, leaf: Vec<u8>) -> PyResult<Vec<Bound<'_, PyBytes>>> {
+        let mut f = hashes(&frontier)?;
+        if f.len() as u32 != size.count_ones() {
+            return Err(PyValueError::new_err("frontier does not match size"));
+        }
+        merkle::frontier_push(&mut f, size, merkle::leaf_hash(&leaf));
+        Ok(out(py, f))
+    }
+
+    #[pyfunction]
+    fn merkle_frontier_root(py: Python<'_>, frontier: Vec<Vec<u8>>) -> PyResult<Bound<'_, PyBytes>> {
+        Ok(PyBytes::new(py, &merkle::frontier_root(&hashes(&frontier)?)))
+    }
+
     #[pyfunction]
     fn inclusion_proof(py: Python<'_>, leaves: Vec<Vec<u8>>, index: usize) -> PyResult<Vec<Bound<'_, PyBytes>>> {
         merkle::inclusion_proof(&merkle::leaf_hashes(&leaves), index)
@@ -110,6 +126,8 @@ mod python {
         m.add("CHECKPOINT_TYPE", verify::CHECKPOINT_TYPE)?;
         m.add("__version__", env!("CARGO_PKG_VERSION"))?;
         m.add_function(wrap_pyfunction!(merkle_root, m)?)?;
+        m.add_function(wrap_pyfunction!(merkle_append, m)?)?;
+        m.add_function(wrap_pyfunction!(merkle_frontier_root, m)?)?;
         m.add_function(wrap_pyfunction!(inclusion_proof, m)?)?;
         m.add_function(wrap_pyfunction!(verify_inclusion, m)?)?;
         m.add_function(wrap_pyfunction!(consistency_proof, m)?)?;

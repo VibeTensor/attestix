@@ -57,6 +57,8 @@ _COLLECTIONS = {
     "anchors": ("ANCHORS_FILE", "anchors", {"anchors": []}),
     # v0.4.0 US2: structured audit events (one document, hash-chained per tenant).
     "audit": ("AUDIT_FILE", "events", {"events": []}),
+    # 0.6.0: signed checkpoint per tenant chain, in the same audit.json document.
+    "audit_checkpoints": ("AUDIT_FILE", "checkpoints", {"events": []}),
     # v0.4.0 US3: idempotency keys (24h TTL, minimal stored representation).
     "idempotency": ("IDEMPOTENCY_FILE", "keys", {"keys": []}),
 }
