@@ -4,6 +4,30 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-27
+
+Security release. Upgrade is recommended for every installation.
+
+### Security
+- Delegations: the delegator must be the audience of the parent delegation, and capabilities are checked against the parent at verification as well as at creation. `verify_delegation` takes `expected_audience` and reports `audience_checked`.
+- Revocation survives `purge_agent_data`: the identifiers of revoked credentials and delegations are kept, without other data. Importing a cloud bundle keeps the revoked state of a credential.
+- Revocation: every stored copy of a credential and the ids kept after an erasure are checked, so a second import cannot hide a revocation. Credentials from `list_credentials` no longer carry storage fields.
+- Delegations: tokens that repeat a JSON key, or whose claims have the wrong type, or that nest JSON more than 127 levels deep, are refused. A child needs a delegator. `create_delegation` writes a whole number of seconds when `expiry_hours` is a fraction. `create_delegation` returns an error when a capability is not a string.
+- `verify_credential_external` uses local and embedded revocation and reports `revocation_status` (`revoked`, `not_revoked` or `unknown`). `checks.not_revoked` is null when the status is unknown.
+- A presentation without credentials is not valid.
+- `verify_anchor` compares the hash, attester and revocation state recorded on chain.
+- Signing keys are written with owner-only permissions from the first byte (POSIX), one identity is created when several processes start together, and `create_did_key` and `create_did_web` keys are encrypted when a key password is set.
+- `ATTESTIX_KEY_PASSPHRASE`, the name used in earlier documentation, is accepted as an alias of `ATTESTIX_KEY_PASSWORD`. A warning is logged when a key is stored without encryption. `encrypt_signing_key_file()` encrypts an existing key file.
+- A corrupt store raises `StorageCorruptionError` instead of being replaced by a backup or an empty store.
+- JSON with repeated keys is refused by the MCP tools, REST API and bundle reader.
+- Outbound fetches refuse every address that is not globally routable.
+- `attestix audit` verifies hash links and signatures over the whole chain of an agent and exits 1 when it is broken.
+
+### Fixed
+- Base anchoring: gas is estimated by the network instead of a fixed limit that was too low, and batch metadata is stored.
+- HTTPS fetches (did:web resolution and agent discovery) check the certificate against the host name.
+- Credentials imported from a cloud bundle verify after import.
+
 ## [0.5.0] - 2026-10-30
 
 ### Security

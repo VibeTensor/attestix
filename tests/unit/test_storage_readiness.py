@@ -74,8 +74,7 @@ def test_purge_scrubs_recovery_copies_and_cached_responses(identity_service):
     result = identity_service.purge_agent_data(agent["agent_id"])
     assert result["counts"]["idempotency_responses"] == 1
     assert [a["agent_id"] for a in cached.load_document("identities")["agents"]] == [retained["agent_id"]]
-    config.IDENTITIES_FILE.write_text("{broken", encoding="utf-8")
-    recovered = config._safe_load(config.IDENTITIES_FILE, {"agents": []})
+    recovered = json.loads(config.IDENTITIES_FILE.with_suffix(".json.bak").read_text(encoding="utf-8"))
     assert all(a["agent_id"] != agent["agent_id"] for a in recovered["agents"])
     assert not FileRepository().list("idempotency")
 

@@ -12,7 +12,7 @@ You're an MLOps engineer and the funnel evaluation flagged that your peers dropp
 Pin the version in `requirements-attestix.txt` so the CI run is reproducible:
 
 ```text
-attestix==0.5.0
+attestix==0.5.1
 ```
 
 Then in the CI step:
@@ -28,7 +28,7 @@ A GitHub Actions step that, on every model promotion, registers the model lineag
 ```yaml
 - name: Record model lineage and issue VC
   env:
-    ATTESTIX_KEY_PASSPHRASE: ${{ secrets.ATTESTIX_KEY_PASSPHRASE }}
+    ATTESTIX_KEY_PASSWORD: ${{ secrets.ATTESTIX_KEY_PASSWORD }}
   run: |
     python - <<'PY'
     import json, os, sys
@@ -82,7 +82,7 @@ attestix audit "$AGENT_ID" --limit 5  # prints the latest hash-chained rows
 
 - A signed `ModelPromotionCredential` per CI run, pinning the git SHA, run id, and the model-artefact hash. The credential is verifiable offline (`attestix credential --verify <id>`).
 - A model-lineage row under the same agent DID; every promotion is a new row, not a destructive update.
-- Encrypted-at-rest signing key when `ATTESTIX_KEY_PASSPHRASE` is set (otherwise plaintext `.signing_key.json`; see the [security page](/security) for the disclosure / CVE process).
+- Encrypted-at-rest signing key when `ATTESTIX_KEY_PASSWORD` is set (otherwise plaintext `.signing_key.json`; see the [security page](/security) for the disclosure / CVE process).
 
 ## REST mode for a CI runner with idempotency
 
@@ -106,7 +106,7 @@ The funnel evaluation specifically called these out for this persona; tracking t
 | Declarative IaC | No Terraform / Ansible / Pulumi module today. Pinned `pip install` + a script step is the current path. |
 | Storage backend | Flat JSON files. Postgres / S3 backend is planned. |
 | Multi-runner state sharing | Run Attestix as a service (above) with persistent storage volume; sharing JSON files across runners is not supported. |
-| Secret management | `ATTESTIX_KEY_PASSPHRASE` envvar; KMS / Vault adapters planned. |
+| Secret management | `ATTESTIX_KEY_PASSWORD` envvar; KMS / Vault adapters planned. |
 | Anchoring | Base L2 **testnet** only. Mainnet schema registration planned. |
 
 ## Next step (5 minutes)

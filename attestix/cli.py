@@ -4,7 +4,6 @@ Wraps core Attestix services for interactive use: identity management,
 compliance checks, audit trails, credential operations, and system status.
 """
 
-import hashlib
 import json
 import sys
 from importlib.metadata import version as pkg_version, PackageNotFoundError
@@ -31,7 +30,11 @@ from attestix.config import (
 from attestix.services.cache import get_service
 from attestix.services.identity_service import IdentityService
 from attestix.services.compliance_service import ComplianceService
-from attestix.services.credential_service import CredentialService
+from attestix.services.credential_service import (
+    CredentialService,
+    known_revoked_ids,
+    status_revoked,
+)
 from attestix.services.provenance_service import ProvenanceService
 
 
@@ -298,44 +301,15 @@ def audit(agent_id, action_type, limit):
             click.echo(f"    {click.style('Human override applied', fg='yellow')}")
         click.echo()
 
-    # Verify hash chain integrity.
-    # TODO(v0.5.0): this CLI re-verifies a ProvenanceService action-log chain
-    # (different row shape than `attestix.audit.AuditEvent`): keys are
-    # `log_id`/`action_type`/`timestamp` rather than `event_id`/`action`/
-    # `occurred_at`. Routing it through `attestix.audit.verify_chain` would
-    # require projecting these rows into the AuditEvent shape, which is more
-    # work than just emitting the existing inline diagnostics here. Tracked
-    # in the e2e walkthrough (P1 #4) — for now this stays inline; the
-    # structured forensic upgrade lives on `attestix.audit.verify_chain` and
-    # is surfaced via the portability importer.
-    genesis_hash = "0" * 64
-    chain_ok = True
-    for i, entry in enumerate(entries):
-        expected_prev = entries[i - 1].get("chain_hash", "") if i > 0 else genesis_hash
-        actual_prev = entry.get("prev_hash", "")
-        if actual_prev and actual_prev != expected_prev:
-            chain_ok = False
-            click.echo(
-                click.style(f"  Chain break at entry {i} ({entry.get('log_id', 'N/A')}): "
-                            f"prev_hash does not match previous entry's chain_hash", fg="red")
-            )
-
-        # Also verify the chain_hash itself if both fields are present
-        if actual_prev and entry.get("chain_hash"):
-            verify_data = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
-            canonical = json.dumps(verify_data, sort_keys=True, separators=(",", ":"))
-            recomputed = hashlib.sha256(f"{actual_prev}:{canonical}".encode("utf-8")).hexdigest()
-            if recomputed != entry["chain_hash"]:
-                chain_ok = False
-                click.echo(
-                    click.style(f"  Hash mismatch at entry {i} ({entry.get('log_id', 'N/A')}): "
-                                f"recomputed chain_hash differs from stored value", fg="red")
-                )
-
-    if chain_ok:
-        _success("Chain integrity: VERIFIED")
-    else:
+    # Always verify the agent's whole chain, whatever filter or limit is shown.
+    report = svc.verify_audit_trail(agent_id)
+    for problem in report["problems"]:
+        click.echo(click.style(f"  {problem}", fg="red"))
+    if not report["valid"]:
         click.echo(click.style("Chain integrity: BROKEN", fg="red"), err=True)
+        sys.exit(1)
+    _success("Chain integrity: VERIFIED")
+    click.echo(f"  {report['entries_checked']} entries checked. Last chain hash: {report['last_chain_hash']}")
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +348,8 @@ def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id
             issuer = click.prompt("Issuer name")
 
         try:
-            parsed_claims = json.loads(claims)
+            from attestix.auth.crypto import strict_json_loads
+            parsed_claims = strict_json_loads(claims)
         except json.JSONDecodeError:
             _error("Invalid JSON for --claims. Provide a valid JSON string.")
 
@@ -449,7 +424,7 @@ def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id
             cred_id = cred.get("id", "N/A")
             cred_types = ", ".join(cred.get("type", []))
             subject = cred.get("credentialSubject", {}).get("id", "N/A")
-            revoked = cred.get("credentialStatus", {}).get("revoked", False)
+            revoked = status_revoked(cred)
             status_str = click.style("REVOKED", fg="red") if revoked else click.style("ACTIVE", fg="green")
             click.echo(f"  {cred_id}")
             click.echo(f"    Type    : {cred_types}")
@@ -506,7 +481,8 @@ def status(as_json):
 
     credentials = load_credentials()
     creds = credentials.get("credentials", [])
-    active_creds = [c for c in creds if not c.get("credentialStatus", {}).get("revoked")]
+    revoked_creds = known_revoked_ids(credentials)
+    active_creds = [c for c in creds if c.get("id") not in revoked_creds]
 
     compliance_data = load_compliance()
     profiles = compliance_data.get("profiles", [])

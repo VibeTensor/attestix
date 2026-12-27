@@ -186,11 +186,17 @@ def blockchain_service_mock():
 
             # Mock contracts
             mock_eas = MagicMock()
-            mock_eas.functions.attest.return_value.build_transaction.return_value = {
-                "to": "0x" + "42" * 20,
-            }
+            on_chain = {"data": b"\x00" * 100}
+
+            def attest(request):
+                on_chain["data"] = request[1][4]
+                call = MagicMock()
+                call.build_transaction.return_value = {"to": "0x" + "42" * 20}
+                return call
+
+            mock_eas.functions.attest.side_effect = attest
             mock_eas.functions.isAttestationValid.return_value.call.return_value = True
-            mock_eas.functions.getAttestation.return_value.call.return_value = [
+            mock_eas.functions.getAttestation.return_value.call.side_effect = lambda: [
                 b"\x00" * 32,  # uid
                 b"\x00" * 32,  # schema
                 1700000000,    # time
@@ -200,7 +206,7 @@ def blockchain_service_mock():
                 "0x" + "11" * 20,  # recipient
                 "0x" + "11" * 20,  # attester
                 True,          # revocable
-                b"\x00" * 100, # data
+                on_chain["data"],
             ]
             svc._eas_contract = mock_eas
 

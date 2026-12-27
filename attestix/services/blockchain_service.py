@@ -452,7 +452,6 @@ class BlockchainService:
                     "nonce": self._w3.eth.get_transaction_count(
                         self._account.address, "pending"
                     ),
-                    "gas": 300000,
                     "maxFeePerGas": self._w3.eth.gas_price * 2,
                     "maxPriorityFeePerGas": self._w3.eth.max_priority_fee,
                     "chainId": NETWORKS[self._network]["chain_id"],
@@ -538,7 +537,9 @@ class BlockchainService:
     def verify_anchor(self, artifact_hash: str) -> dict:
         """Verify an on-chain anchor for a given artifact hash.
 
-        Checks local registry first, then verifies on-chain if configured.
+        Checks local registry first, then verifies on-chain if configured. The
+        local record only supplies the attestation UID: the hash, the attester
+        (this wallet) and the revocation state are all read from the chain.
         """
         data = load_anchors()
         local_matches = [
@@ -563,6 +564,8 @@ class BlockchainService:
             }
 
         try:
+            from eth_abi import decode
+
             results = []
             for anchor in local_matches:
                 uid = anchor.get("attestation_uid", "")
@@ -575,7 +578,13 @@ class BlockchainService:
                         uid_bytes
                     ).call()
 
-                    revocation_time = on_chain[4] if len(on_chain) > 4 else 0
+                    revocation_time = on_chain[4]
+                    try:
+                        on_chain_hash = decode(
+                            ["bytes32", "string", "string", "string"], on_chain[9]
+                        )[0].hex()
+                    except Exception:
+                        on_chain_hash = None  # Not an Attestix attestation
                     results.append({
                         **anchor,
                         "on_chain_valid": is_valid,
@@ -583,11 +592,21 @@ class BlockchainService:
                         "on_chain_revocation_time": revocation_time,
                         "on_chain_revoked": revocation_time != 0,
                         "on_chain_attester": on_chain[7],
+                        "on_chain_hash_matches": on_chain_hash == artifact_hash.lower(),
+                        "on_chain_attester_matches": (
+                            str(on_chain[7]).lower() == self._account.address.lower()
+                        ),
                     })
                 else:
                     results.append({**anchor, "on_chain_valid": "unknown_uid"})
 
-            all_valid = all(r.get("on_chain_valid") is True for r in results)
+            all_valid = all(
+                r.get("on_chain_valid") is True
+                and not r["on_chain_revoked"]
+                and r["on_chain_hash_matches"]
+                and r["on_chain_attester_matches"]
+                for r in results
+            )
             return {
                 "verified": all_valid,
                 "artifact_hash": artifact_hash,
@@ -660,6 +679,12 @@ class BlockchainService:
                 "start_date": start_date or entries[0].get("timestamp"),
                 "end_date": end_date or entries[-1].get("timestamp"),
             }
+            with storage_transaction():
+                data = load_anchors()
+                for anchor in data["anchors"]:
+                    if anchor.get("anchor_id") == result["anchor_id"]:
+                        anchor["batch_metadata"] = result["batch_metadata"]
+                save_anchors(data)
 
             return result
         except Exception as e:
@@ -718,7 +743,9 @@ class BlockchainService:
             gas_price = self._w3.eth.gas_price
             max_priority_fee = self._w3.eth.max_priority_fee
             balance = self._w3.eth.get_balance(self._account.address)
-            estimated_gas = 300000  # matches actual tx gas limit
+            # One attestation used 441,894 gas on a Base Sepolia fork (Dec 2026).
+            # Longer artifact ids use more; the transaction itself is estimated live.
+            estimated_gas = 450000
 
             # Use EIP-1559 max fee (gas_price * 2) for worst-case estimate
             max_fee = gas_price * 2

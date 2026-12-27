@@ -3,8 +3,6 @@
 import json
 import os
 import shutil
-import sys
-import time
 import tempfile
 from contextlib import contextmanager
 from functools import wraps
@@ -105,8 +103,16 @@ def storage_transactional(method):
     return wrapped
 
 
+class StorageCorruptionError(RuntimeError):
+    """Raised when a stored JSON document exists but cannot be parsed.
+
+    Falling back to an older copy or to an empty document would silently drop
+    the newest writes, including revocations, so the file is left in place.
+    """
+
+
 def _atomic_write_json(filepath: Path, data: dict):
-    """Write without retaining a pre-erasure recovery copy."""
+    """Write atomically, owner-only on POSIX, without keeping a recovery copy."""
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -133,31 +139,20 @@ def _atomic_write_json(filepath: Path, data: dict):
 
 @storage_transactional
 def _safe_load(filepath: Path, default: dict) -> dict:
-    """Load JSON with file locking and corruption recovery."""
+    """Load JSON with file locking; refuse to guess when the file is corrupt."""
     lock = FileLock(str(filepath) + ".lock", timeout=5)
     with lock:
         if not filepath.exists():
             return default.copy()
         try:
-            with open(filepath, "r") as f:
+            with open(filepath, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except (json.JSONDecodeError, ValueError) as e:
-            # Try backup
-            backup = filepath.with_suffix(".json.bak")
-            if backup.exists():
-                try:
-                    with open(backup, "r") as f:
-                        print(f"WARNING: Recovered {filepath.name} from backup",
-                              file=sys.stderr)
-                        return json.load(f)
-                except (json.JSONDecodeError, ValueError):
-                    pass
-            # Move corrupted file aside, start fresh
-            corrupted = filepath.with_suffix(f".corrupted.{int(time.time())}")
-            shutil.move(str(filepath), str(corrupted))
-            print(f"ERROR: Corrupted {filepath.name} moved to {corrupted.name}. "
-                  f"Starting fresh.", file=sys.stderr)
-            return default.copy()
+        except ValueError as e:
+            raise StorageCorruptionError(
+                f"{filepath} is not valid JSON. Restore it from your own backup, or "
+                f"compare it with {filepath.stem}.json.bak, which is one write older "
+                "and may be missing the latest revocation."
+            ) from e
 
 
 @storage_transactional
@@ -171,8 +166,10 @@ def _safe_save(filepath: Path, data: dict):
             shutil.copy2(str(filepath), str(backup))
         # Write to temp file, then atomic rename
         temp = filepath.with_suffix(".json.tmp")
-        with open(temp, "w") as f:
+        with open(temp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
         temp.replace(filepath)
 
 

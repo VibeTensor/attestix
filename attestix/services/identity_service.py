@@ -25,6 +25,7 @@ from attestix.config import (
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.errors import ErrorCategory, log_and_format_error
+from attestix.services.credential_service import status_revoked
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
 
@@ -295,7 +296,11 @@ class IdentityService:
         checks = {"exists": True}
 
         # Check revocation
-        checks["not_revoked"] = not agent.get("revoked", False)
+        # An import can add a second row for the same agent, so ask them all.
+        checks["not_revoked"] = not any(
+            row.get("revoked") for row in load_identities()["agents"]
+            if row.get("agent_id") == agent_id
+        )
 
         # Check expiry
         expires_at = agent.get("expires_at")
@@ -360,6 +365,8 @@ class IdentityService:
         """Erase agent references from local live and recovery documents.
 
         Includes related audit targets and cached idempotency responses.
+        The random ids of revoked credentials and delegations are kept so that a
+        copy held elsewhere stays revoked.
         On-chain anchors and operator-managed external copies require separate
         retention policies. Failures propagate; multiple files have no rollback.
         """
@@ -430,7 +437,20 @@ class IdentityService:
         for collection in documents:
             def scrub(document, collection=collection):
                 counts = {}
+                if collection in ("credentials", "delegations"):
+                    # Keep the opaque ids of revoked records. Without them an
+                    # erased revocation would make an old copy verify again.
+                    revoked = [
+                        row.get("id") or row.get("jti")
+                        for row in document.get(collection, [])
+                        if mentions(row, references)
+                        and (row.get("revoked") or status_revoked(row))
+                    ]
+                    if revoked:
+                        document["revoked_ids"] = sorted({*document.get("revoked_ids", []), *revoked})
                 for field, value in list(document.items()):
+                    if field == "revoked_ids":
+                        continue
                     if isinstance(value, list):
                         retained = [row for row in value if not mentions(row, references)]
                         document[field] = retained

@@ -10,6 +10,7 @@ Covers:
 """
 
 import hmac
+import os
 import sys
 from pathlib import Path
 
@@ -200,23 +201,17 @@ class TestSigningKeyPermissions:
         assert perm == 0o600, f"expected 0600, got {oct(perm)}"
 
 
-class TestSigningKeyPermissionsWindowsSafe:
-    def test_chmod_is_called_best_effort_cross_platform(self):
-        """v0.4.0-rc.3 (P1 #3 of the rc.2 RC validation): chmod is now called
-        unconditionally and wrapped in try/except so that on Windows (where
-        os.chmod can at most flip the read-only bit) the call is best-effort
-        and never crashes, while on POSIX 0o600 is enforced."""
-        src = Path("attestix/auth/crypto.py").read_text(encoding="utf-8")
-        assert "os.chmod(key_path" in src
-        # The chmod call must be inside a try/except so a Windows failure
-        # never propagates.
-        idx = src.index("os.chmod(key_path")
-        # Walk back to confirm we are inside a try block.
-        prefix = src[:idx]
-        assert prefix.rfind("try:") > prefix.rfind("def "), (
-            "os.chmod must be wrapped in a try/except so Windows / non-POSIX "
-            "platforms degrade gracefully"
-        )
+class TestPrivateKeyFilePermissions:
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+    def test_key_files_are_owner_only_even_with_open_umask(self, tmp_attestix, did_service):
+        old = os.umask(0)
+        try:
+            load_or_create_signing_key(tmp_attestix / "key.json")
+            did_service.create_did_key()
+        finally:
+            os.umask(old)
+        for name in ("key.json", ".keypairs.json"):
+            assert (tmp_attestix / name).stat().st_mode & 0o777 == 0o600
 
 
 # ---------------------------------------------------------------------------

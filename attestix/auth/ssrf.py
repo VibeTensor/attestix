@@ -35,10 +35,15 @@ MAX_REDIRECTS = 0
 
 
 def _is_private_ip(ip_str: str) -> bool:
-    """Check whether an IP address is private, loopback, link-local, or reserved."""
+    """Check whether an IP address is anything but public unicast."""
     try:
         ip = ipaddress.ip_address(ip_str)
-        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+        # not is_global also covers carrier-grade NAT (100.64.0.0/10), which some
+        # clouds use for their metadata service.
+        return (
+            not ip.is_global or ip.is_reserved or ip.is_multicast
+            or getattr(ip, "is_site_local", False)
+        )
     except ValueError:
         return False
 
@@ -64,7 +69,7 @@ def validate_url_host(hostname: str) -> Optional[str]:
     # Try to parse as an IP address directly
     try:
         ip = ipaddress.ip_address(clean)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        if _is_private_ip(str(ip)):
             return f"Blocked: private/reserved IP address '{hostname}'"
     except ValueError:
         pass  # Not a raw IP, continue to DNS resolution
@@ -113,7 +118,7 @@ def validate_and_pin_url(url: str) -> Tuple[Optional[str], List[str]]:
     # Try to parse as an IP address directly
     try:
         ip = ipaddress.ip_address(clean)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        if _is_private_ip(str(ip)):
             return (f"Blocked: private/reserved IP address '{hostname}'", [])
         return (None, [str(ip)])
     except ValueError:
@@ -209,7 +214,12 @@ def fetch_json_pinned(
 
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-            with client.stream("GET", pinned_url, headers=headers) as resp:
+            # The URL holds the pinned IP, so name the real host for SNI and for
+            # the certificate check.
+            with client.stream(
+                "GET", pinned_url, headers=headers,
+                extensions={"sni_hostname": hostname},
+            ) as resp:
                 if resp.is_redirect:
                     return (
                         "Redirect responses are not followed to prevent SSRF",
@@ -246,7 +256,8 @@ def fetch_json_pinned(
         return (f"Network error fetching {url}: {e}", None)
 
     try:
-        payload = _json.loads(bytes(buf).decode("utf-8"))
+        from attestix.auth.crypto import strict_json_loads
+        payload = strict_json_loads(bytes(buf).decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
         return (f"Invalid JSON response from {url}: {e}", None)
 
