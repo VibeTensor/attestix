@@ -1,7 +1,8 @@
 import { TailwindIndicator } from "@/components/tailwind-indicator";
 import { AtxCommandPalette } from "@/components/atx/atx-command-palette";
-import { AtxCookieConsent } from "@/components/atx/atx-cookie-consent";
+import { AtxAnalytics } from "@/components/atx/atx-analytics";
 import { SentryInit } from "@/components/sentry-init";
+import { ANALYTICS_GATE } from "@/lib/analytics";
 import { siteConfig } from "@/lib/config";
 import { cn, constructMetadata } from "@/lib/utils";
 import { RootProvider } from "fumadocs-ui/provider";
@@ -26,7 +27,7 @@ const jetbrainsMono = localFont({
   preload: false,
 });
 
-// Cookieless, so it needs no consent; rendered only when a real token is set.
+// Cookieless; rendered only when a real token is set. ANALYTICS_GATE can switch it off.
 const CF_BEACON_TOKEN = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN || "";
 
 const homeTitle = "Attestix - Cryptographic evidence for AI agents";
@@ -65,6 +66,9 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`dark ${GeistSans.variable} ${GeistMono.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: ANALYTICS_GATE }} />
+      </head>
       <body
         className={cn(
           "min-h-screen bg-background antialiased w-full mx-auto scroll-smooth font-sans"
@@ -86,7 +90,7 @@ export default function RootLayout({
         >
           {children}
           <AtxCommandPalette />
-          <AtxCookieConsent />
+          <AtxAnalytics />
           <SentryInit />
           <TailwindIndicator />
         </RootProvider>

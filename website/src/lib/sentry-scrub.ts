@@ -1,4 +1,4 @@
-// Error monitoring only: no replay, no PII, no cookies.
+// Error monitoring only: no replay, no visit counts, no click trail, no PII, no cookies.
 import type { ErrorEvent } from "@sentry/browser";
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;

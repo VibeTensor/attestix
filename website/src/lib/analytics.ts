@@ -1,44 +1,68 @@
-// Consent-gated product analytics. Amplitude is bundled but only fetched via
-// dynamic import() after the visitor allows analytics; with no key every call
-// is a no-op. Never pass personal data or typed text into events.
+// Page views and a few button clicks go to Amplitude over plain HTTP. There is no SDK, so there are no
+// cookies, browser storage, session replay or user identity, and no IP address is attached to an event.
+// With no key every call is a no-op. Never pass personal data or typed text into events.
 
 const KEY = process.env.NEXT_PUBLIC_AMPLITUDE_API_KEY || "";
-const ZONE = process.env.NEXT_PUBLIC_AMPLITUDE_SERVER_ZONE === "EU" ? "EU" : "US";
-const REPLAY_RATE = Number(process.env.NEXT_PUBLIC_AMPLITUDE_REPLAY_SAMPLE_RATE || "0.5");
 
-export const CONSENT_KEY = "analytics-consent";
-export const analyticsEnabled = KEY !== "";
-
-type Amp = typeof import("@amplitude/analytics-browser");
-let amp: Amp | null = null;
-let loading: Promise<void> | null = null;
-
-export type Consent = "granted" | "denied" | null;
-
-export function getConsent(): Consent {
-  try {
-    const v = window.localStorage.getItem(CONSENT_KEY);
-    return v === "granted" || v === "denied" ? v : null;
-  } catch {
-    return null;
+declare global {
+  interface Window {
+    __analyticsOff?: "choice" | "browser";
   }
 }
 
-export function setConsent(v: "granted" | "denied") {
+// Runs in <head> before anything loads. It turns every analytics tool off, Cloudflare included, for
+// visitors who opted out (or once clicked "No thanks") and for Global Privacy Control or Do Not Track.
+export const ANALYTICS_GATE =
+  "(function(){var o=null,b=navigator.globalPrivacyControl===true||navigator.doNotTrack==='1';try{o=localStorage.getItem('analytics-opt-out');if(o===null&&localStorage.getItem('analytics-consent')==='denied')o='1'}catch(e){}if(b||o==='1'){window.__analyticsOff=b?'browser':'choice';window.__cfBeacon={load:'single'}}})()";
+
+const startedAt = Date.now();
+// Lives in memory only, so it is forgotten when the page closes.
+const visitId = `${startedAt}-${Math.random().toString(36).slice(2)}`;
+
+export function track(event: string, props?: Record<string, string | undefined>) {
+  if (!KEY || window.__analyticsOff) return;
+  void fetch("https://api2.amplitude.com/2/httpapi", {
+    method: "POST",
+    keepalive: true,
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      api_key: KEY,
+      events: [
+        { event_type: event, event_properties: props, device_id: visitId, session_id: startedAt, time: Date.now(), platform: "Web" },
+      ],
+    }),
+  }).catch(() => {
+    // Analytics must never break the site.
+  });
+}
+
+export function trackPage() {
+  const query = new URLSearchParams(window.location.search);
+  track("[Amplitude] Page Viewed", {
+    "[Amplitude] Page Path": window.location.pathname,
+    "[Amplitude] Page Domain": window.location.hostname,
+    referring_domain: document.referrer ? new URL(document.referrer).host : undefined,
+    utm_source: query.get("utm_source") ?? undefined,
+    utm_medium: query.get("utm_medium") ?? undefined,
+    utm_campaign: query.get("utm_campaign") ?? undefined,
+  });
+}
+
+// The page reloads so that every tool, Cloudflare included, starts again under the new choice.
+export function setAnalyticsAllowed(allowed: boolean) {
+  window.__analyticsOff = allowed ? undefined : "choice";
+  // Cloudflare's script reports once more as the page unloads; drop that report too.
+  if (!allowed) navigator.sendBeacon = () => true;
   try {
-    window.localStorage.setItem(CONSENT_KEY, v);
+    window.localStorage.setItem("analytics-opt-out", allowed ? "0" : "1");
+    window.location.reload();
   } catch {
-    // storage blocked: choice lasts for this page view only
+    // Storage is blocked: the choice holds until this page closes.
   }
-  if (v === "granted") void startAnalytics();
-  else stopAnalytics();
 }
 
-export function track(event: string, props?: Record<string, string>) {
-  amp?.track(event, props);
-}
-
-function onClick(e: MouseEvent) {
+export function trackClick(e: MouseEvent) {
   const t = e.target as Element | null;
   if (!t?.closest) return;
   const link = t.closest<HTMLAnchorElement>("a[href]");
@@ -54,65 +78,5 @@ function onClick(e: MouseEvent) {
     });
   } else if (host && host !== window.location.host) {
     track("outbound_click", { destination_host: host, page: window.location.pathname });
-  }
-}
-
-export function startAnalytics(): Promise<void> {
-  if (!KEY) return Promise.resolve();
-  if (amp) {
-    amp.setOptOut(false);
-    return Promise.resolve();
-  }
-  loading ??= (async () => {
-    const [a, { sessionReplayPlugin }] = await Promise.all([
-      import("@amplitude/analytics-browser"),
-      import("@amplitude/plugin-session-replay-browser"),
-    ]);
-    a.add(
-      sessionReplayPlugin({
-        sampleRate: REPLAY_RATE,
-        privacyConfig: { defaultMaskLevel: "medium", blockSelector: ["form"] },
-      }),
-    );
-    a.init(KEY, {
-      serverZone: ZONE,
-      identityStorage: "cookie",
-      trackingOptions: { ipAddress: false },
-      autocapture: {
-        attribution: true,
-        pageViews: true,
-        sessions: true,
-        formInteractions: false,
-        fileDownloads: true,
-        elementInteractions: true,
-      },
-    });
-    amp = a;
-    // Capture phase so components that stopPropagation still count.
-    document.addEventListener("click", onClick, true);
-  })();
-  return loading;
-}
-
-function stopAnalytics() {
-  amp?.setOptOut(true);
-  clearAmpStorage();
-  // setOptOut persists its flag asynchronously; clear again once it has.
-  window.setTimeout(clearAmpStorage, 1000);
-}
-
-function clearAmpStorage() {
-  const parts = window.location.hostname.split(".");
-  const domains = [""];
-  for (let i = 0; i < parts.length - 1; i++) domains.push(`; domain=.${parts.slice(i).join(".")}`);
-  for (const c of document.cookie.split(";")) {
-    const name = c.split("=")[0].trim();
-    if (!name.startsWith("AMP_")) continue;
-    for (const d of domains) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${d}`;
-  }
-  try {
-    for (const k of Object.keys(window.localStorage)) if (k.startsWith("AMP_")) window.localStorage.removeItem(k);
-  } catch {
-    // ignore
   }
 }
