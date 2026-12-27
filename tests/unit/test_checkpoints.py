@@ -45,11 +45,11 @@ def _edit(fn):
     save_provenance(data)
 
 
-def _legacy_log(svc, n):
+def _legacy_log(svc, n, agent=AGENT):
     """Write a log the way 0.5.1 did: no checkpoint, no checkpoint_required field."""
     prev, log = svc.GENESIS_HASH, []
     for i in range(n):
-        e = {"log_id": f"audit:{i}", "agent_id": AGENT, "action_type": "inference",
+        e = {"log_id": f"audit:{i}", "agent_id": agent, "action_type": "inference",
              "input_summary": "", "output_summary": "", "decision_rationale": "",
              "human_override": False, "timestamp": "2026-01-01T00:00:00+00:00",
              "logged_by": svc._server_did, "prev_hash": prev}
@@ -166,7 +166,7 @@ class TestProvenanceCheckpoints:
 
         def forge(d):
             d["audit_log"].pop()
-            c = d["checkpoints"][cp.provenance_log_id(AGENT)]
+            c = cp.find(d["checkpoints"], AGENT)
             c["tree_size"] = 3
             c["root_hash"] = attestix_core.merkle_root(cp.leaves(d["audit_log"])).hex()
         _edit(forge)
@@ -177,8 +177,8 @@ class TestProvenanceCheckpoints:
 
         def resign(d):
             d["audit_log"].pop()
-            d["checkpoints"][cp.provenance_log_id(AGENT)] = cp.sign_checkpoint(
-                _attacker(), cp.provenance_log_id(AGENT), d["audit_log"])
+            cp.put(d["checkpoints"], AGENT, cp.sign_checkpoint(
+                _attacker(), cp.log_id_for(d["audit_log"]), d["audit_log"]))
         _edit(resign)
         assert _status(provenance_service) == "bad_signature"
 
@@ -204,7 +204,7 @@ class TestProvenanceCheckpoints:
 
         def rollback(d):
             d["audit_log"].pop()
-            d["checkpoints"][cp.provenance_log_id(AGENT)] = old
+            cp.put(d["checkpoints"], AGENT, old)
         _edit(rollback)
         r = provenance_service.verify_audit_trail(AGENT, external_checkpoint=latest)
         assert r["checkpoint"]["status"] == "verified"
@@ -248,6 +248,21 @@ class TestProvenanceCheckpoints:
         _log(svc, 1)
         r = svc.verify_audit_trail(AGENT)
         assert r["valid"] and r["checkpoint"]["tree_size"] == 4
+
+    def test_deleting_first_entry_detected(self, provenance_service):
+        _log(provenance_service, 3)
+        _edit(lambda d: d["audit_log"].pop(0))
+        r = provenance_service.verify_audit_trail(AGENT)
+        assert r["checkpoint"]["status"] in cp.FAILED
+        assert not r["valid"]
+
+    def test_checkpoint_carries_no_agent_id(self, provenance_service):
+        _log(provenance_service, 2)
+        assert AGENT not in json.dumps(provenance_service.latest_checkpoint(AGENT))
+
+    def test_log_action_keeps_its_own_log_id_for_the_audit_event(self, provenance_service):
+        entry = provenance_service.log_action(AGENT, "inference")
+        assert entry["log_id"].startswith("audit:")
 
     def test_non_hex_chain_hash_is_a_mismatch(self, provenance_service):
         _log(provenance_service, 2)

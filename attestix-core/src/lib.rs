@@ -2,11 +2,12 @@
 //! maturin with `--features python` and imported as `attestix_core`.
 
 pub mod merkle;
+pub mod privacy;
 pub mod verify;
 
 #[cfg(feature = "python")]
 mod python {
-    use crate::{merkle, verify};
+    use crate::{merkle, privacy, verify};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
@@ -61,6 +62,37 @@ mod python {
         (status.as_str(), size, detail)
     }
 
+    /// Returns (tree_size, root_hash, log_id); raises ValueError if the signature fails.
+    #[pyfunction]
+    fn checkpoint_head(checkpoint_json: &str, public_key: &[u8]) -> PyResult<(u64, String, String)> {
+        verify::checkpoint_head(checkpoint_json, public_key).map_err(PyValueError::new_err)
+    }
+
+    /// Returns (redacted_text, number_of_matches).
+    #[pyfunction]
+    #[pyo3(signature = (text, extra_patterns=Vec::new()))]
+    fn redact(text: &str, extra_patterns: Vec<String>) -> PyResult<(String, usize)> {
+        privacy::redact(text, &extra_patterns).map_err(PyValueError::new_err)
+    }
+
+    #[pyfunction]
+    fn commit<'py>(py: Python<'py>, salt: &[u8], payload: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let h = privacy::commit(salt, payload).map_err(PyValueError::new_err)?;
+        Ok(PyBytes::new(py, &h))
+    }
+
+    #[pyfunction]
+    fn seal<'py>(py: Python<'py>, key: &[u8], plaintext: &[u8], aad: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let out = privacy::seal(key, plaintext, aad).map_err(PyValueError::new_err)?;
+        Ok(PyBytes::new(py, &out))
+    }
+
+    #[pyfunction]
+    fn open<'py>(py: Python<'py>, key: &[u8], sealed: &[u8], aad: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let out = privacy::open(key, sealed, aad).map_err(PyValueError::new_err)?;
+        Ok(PyBytes::new(py, &out))
+    }
+
     #[pyfunction]
     fn dsse_pae<'py>(py: Python<'py>, payload_type: &str, payload: &[u8]) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &verify::pae(payload_type, payload))
@@ -83,6 +115,11 @@ mod python {
         m.add_function(wrap_pyfunction!(consistency_proof, m)?)?;
         m.add_function(wrap_pyfunction!(verify_consistency, m)?)?;
         m.add_function(wrap_pyfunction!(check_checkpoint, m)?)?;
+        m.add_function(wrap_pyfunction!(checkpoint_head, m)?)?;
+        m.add_function(wrap_pyfunction!(redact, m)?)?;
+        m.add_function(wrap_pyfunction!(commit, m)?)?;
+        m.add_function(wrap_pyfunction!(seal, m)?)?;
+        m.add_function(wrap_pyfunction!(open, m)?)?;
         m.add_function(wrap_pyfunction!(dsse_pae, m)?)?;
         m.add_function(wrap_pyfunction!(dsse_verify, m)?)?;
         Ok(())

@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Security
 - Action log: every `log_action` signs a checkpoint (entry count and RFC 9162 Merkle root of the agent's log). `verify_audit_trail` and `attestix audit` now report a log cut short, or entries deleted or reordered, which the hash chain alone could not show. Logs written by earlier versions still verify and report checkpoint status `none`.
 - `attestix audit --export-checkpoint FILE` writes the latest checkpoint for keeping off the host; `--checkpoint FILE` verifies against such a copy.
+- Action log: secrets and personal data (keys, tokens, passwords, emails, phone, card, Aadhaar and PAN numbers, IP addresses) in `input_summary`, `output_summary` and `decision_rationale` are redacted before they are written. `ATTESTIX_LOG_REDACT_PATTERNS` adds patterns; `ATTESTIX_LOG_REDACT=0` turns it off.
+
+### Added (privacy)
+- Private action log (`ATTESTIX_LOG_PRIVATE=1`): the free text and exact time are encrypted at rest under a per-agent key; the entry keeps a salted commitment and a 15-minute time bucket. `erase_payloads(agent_id)` deletes the key and ciphertexts; the chain and checkpoints still verify.
+- `attestix anchor`: anchors a Merkle root of salted commitments to every current checkpoint, co-signed by witness keys; the public chain is optional (`--chain`). Meant to run on a fixed schedule.
+- `attestix disclose AGENT LOG_ID`: one entry with its inclusion proof for an auditor; `attestix audit --export-redacted FILE`: structure, commitments and chain hashes without free text.
 
 ### Added
 - `attestix attest FILES -o ENVELOPE`: an in-toto Statement v1 over exported evidence, signed with the instance key as a DSSE envelope; verifiable with cosign or securesystemslib.

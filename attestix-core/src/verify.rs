@@ -137,6 +137,18 @@ pub fn check_log(checkpoint_json: &str, public_key: &[u8], log_id: &str, leaves:
     (Status::Verified, size, format!("{} of {n} entries covered", size))
 }
 
+/// Signature-checked (tree_size, root_hash, log_id) of one checkpoint, for a
+/// verifier that holds a single disclosed entry rather than the whole log.
+pub fn checkpoint_head(checkpoint_json: &str, public_key: &[u8]) -> Result<(u64, String, String), String> {
+    let cp = parse_checkpoint(checkpoint_json)?;
+    let body = signed_body(&cp)?;
+    let sig = URL_SAFE.decode(&cp.signature).map_err(|_| "signature is not base64url".to_string())?;
+    if !verify_sig(public_key, &body, &sig)? {
+        return Err("checkpoint signature does not verify".into());
+    }
+    Ok((cp.tree_size, cp.root_hash, cp.log_id))
+}
+
 /// DSSE v1 pre-authentication encoding.
 pub fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     let mut out = format!("DSSEv1 {} {} {} ", payload_type.len(), payload_type, payload.len()).into_bytes();
@@ -243,6 +255,21 @@ mod tests {
         assert_eq!(check_log(&forged, &pk, "log", &full[..4]).0, Status::BadSignature);
         let bad_b64 = cp.replace("\"signature\":\"", "\"signature\":\"!");
         assert_eq!(check_log(&bad_b64, &pk, "log", &full).0, Status::BadSignature);
+    }
+
+    #[test]
+    fn checkpoint_head_checks_signature() {
+        let sk = signing_key();
+        let pk = sk.verifying_key().to_bytes();
+        let cp = checkpoint(&sk, "log", &log(3));
+        let (size, root, id) = checkpoint_head(&cp, &pk).unwrap();
+        assert_eq!((size, id.as_str()), (3, "log"));
+        assert_eq!(root, hex::encode(root_of(&leaf_hashes(&log(3)))));
+        assert!(checkpoint_head(&cp, &signing_key().verifying_key().to_bytes()).is_err());
+        assert!(checkpoint_head(&cp.replace("\"signature\":\"", "\"signature\":\"!"), &pk).is_err());
+        assert!(checkpoint_head("{}", &pk).is_err());
+        let nonascii = cp.replace("\"log_id\":\"log\"", "\"log_id\":\"l\\u00e9g\"");
+        assert!(checkpoint_head(&nonascii, &pk).is_err());
     }
 
     #[test]

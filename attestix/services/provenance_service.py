@@ -4,7 +4,7 @@ Manages training data provenance, model lineage tracking, and
 Article 12 EU AI Act automatic action logging (audit trail).
 """
 
-from attestix.config import storage_transactional
+from attestix.config import storage_transaction, storage_transactional
 
 import hashlib
 import json
@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.audit import checkpoint as cp
+from attestix.audit import privacy
 from attestix.config import load_provenance, save_provenance
 from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -35,6 +36,7 @@ class ProvenanceService:
         signer: Optional[Signer] = None,
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
+        privacy_policy: Optional[privacy.PrivacyPolicy] = None,
     ):
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0).
@@ -46,6 +48,7 @@ class ProvenanceService:
         # side channel and does not replace the existing provenance chain.
         self._emitter = resolve_emitter(emitter)
         self._tenant_id = tenant_id
+        self._privacy = privacy_policy or privacy.PrivacyPolicy.from_env()
 
     @staticmethod
     def _chain_hash(previous_hash: str, entry_data: dict) -> str:
@@ -224,18 +227,33 @@ class ProvenanceService:
             log_id = f"audit:{uuid.uuid4().hex[:12]}"
             now = datetime.now(timezone.utc).isoformat()
 
+            policy = self._privacy
+            text = policy.scrub({
+                "input_summary": input_summary,
+                "output_summary": output_summary,
+                "decision_rationale": decision_rationale,
+            })
             log_entry = {
                 "log_id": log_id,
                 "agent_id": agent_id,
                 "action_type": action_type,
-                "input_summary": input_summary,
-                "output_summary": output_summary,
-                "decision_rationale": decision_rationale,
                 "human_override": human_override,
                 "timestamp": now,
                 "logged_by": self._server_did,
                 cp.REQUIRED_FIELD: True,
             }
+            payload = sealed = None
+            if policy.private:
+                # Free text and exact time go to the encrypted store; the entry
+                # keeps a salted commitment and a coarse time bucket.
+                payload = {k: v for k, v in text.items() if k not in policy.clear_fields}
+                payload["timestamp"] = now
+                log_entry.update({k: v for k, v in text.items() if k in policy.clear_fields})
+                log_entry["timestamp"] = policy.bucket(now)
+                log_entry["commitment"], sealed = privacy.seal_payload(
+                    privacy.KeyStore(), agent_id, log_id, payload)
+            else:
+                log_entry.update(text)
 
             # Hash-chain: link this entry to the previous one for tamper evidence
             data = load_provenance()
@@ -247,11 +265,14 @@ class ProvenanceService:
             log_entry["signature"] = self._signer.sign(signable)
 
             data["audit_log"].append(log_entry)
+            if sealed is not None:
+                data.setdefault("payloads", []).append(
+                    {"log_id": log_id, "agent_id": agent_id, "sealed": sealed})
             # Sign a fresh checkpoint over the agent's whole log, so cutting the
             # newest entry off is detected (the chain alone cannot show it).
-            log_id = cp.provenance_log_id(agent_id)
             agent_log = [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
-            data.setdefault("checkpoints", {})[log_id] = cp.sign_checkpoint(self._signer, log_id, agent_log)
+            cp.put(data.setdefault("checkpoints", []), agent_id,
+                   cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log))
             save_provenance(data)
 
             safe_emit(
@@ -265,7 +286,7 @@ class ProvenanceService:
                        "action_type": action_type},
             )
 
-            return log_entry
+            return {**log_entry, "payload": payload} if payload is not None else log_entry
         except Exception as e:
             msg = log_and_format_error(
                 "log_action", e, ErrorCategory.PROVENANCE,
@@ -387,7 +408,73 @@ class ProvenanceService:
 
     def latest_checkpoint(self, agent_id: str) -> Optional[dict]:
         """The stored signed checkpoint for an agent's action log, if any."""
-        return load_provenance().get("checkpoints", {}).get(cp.provenance_log_id(agent_id))
+        return cp.find(load_provenance().get("checkpoints", []), agent_id)
+
+    def _entries(self, data: dict, agent_id: str) -> List[dict]:
+        return [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
+
+    def _openings(self, data: dict, agent_id: str) -> Dict[str, Optional[dict]]:
+        """log_id -> {"salt", "payload"} (None once the subject's key is erased)."""
+        keys = privacy.KeyStore()
+        commitments = {e["log_id"]: e.get("commitment") for e in self._entries(data, agent_id)}
+        out = {}
+        for row in data.get("payloads", []):
+            if row.get("agent_id") == agent_id and commitments.get(row.get("log_id")):
+                out[row["log_id"]] = privacy.open_payload(
+                    keys, agent_id, row["log_id"], commitments[row["log_id"]], row["sealed"])
+        return out
+
+    def erase_payloads(self, agent_id: str) -> dict:
+        """Crypto-shred an agent's private payloads (DPDP / GDPR erasure).
+
+        Deletes the agent's payload key and ciphertexts. Entries, chain and
+        checkpoints stay and still verify; only commitments remain.
+        """
+        with storage_transaction():
+            data = load_provenance()
+            before = len(data.get("payloads", []))
+            data["payloads"] = [r for r in data.get("payloads", []) if r.get("agent_id") != agent_id]
+            save_provenance(data)
+        return {"agent_id": agent_id, "key_deleted": privacy.KeyStore().shred(agent_id),
+                "payloads_deleted": before - len(data["payloads"])}
+
+    def disclose_entry(self, agent_id: str, log_id: str) -> dict:
+        """Selective disclosure of one entry for an auditor (see privacy.disclose)."""
+        data = load_provenance()
+        entries = self._entries(data, agent_id)
+        index = next((i for i, e in enumerate(entries) if e.get("log_id") == log_id), None)
+        checkpoint = cp.find(data.get("checkpoints", []), agent_id)
+        if index is None or checkpoint is None or index >= checkpoint["tree_size"]:
+            return {"error": f"{log_id} is not a checkpointed entry of {agent_id}"}
+        opening = self._openings(data, agent_id).get(log_id)
+        if "commitment" in entries[index] and opening is None:
+            return {"error": f"payload of {log_id} was erased"}
+        return privacy.disclose(entries, index, checkpoint, opening)
+
+    def export_redacted(self, agent_id: str, include_fields=()) -> dict:
+        data = load_provenance()
+        return privacy.redacted_export(self._entries(data, agent_id),
+                                       cp.find(data.get("checkpoints", []), agent_id),
+                                       self._privacy, include_fields)
+
+    def anchor_tick(self, witnesses=(), publish=None) -> dict:
+        """Anchor all current checkpoints; call on a fixed schedule (cron/timer).
+
+        Only the returned public record (a root of salted commitments, a
+        minute-precision time and signatures) leaves the machine, through
+        ``publish`` (a witness or transparency service, or the chain). The
+        openings stay in the private store for later proofs.
+        """
+        # ponytail: one tick record per run kept forever; prune with log retention.
+        with storage_transaction():
+            data = load_provenance()
+            checkpoints = [r["checkpoint"] for r in data.get("checkpoints", [])]
+            public, private = privacy.anchor_tick(self._signer, checkpoints, witnesses)
+            data.setdefault("anchor_ticks", []).append(private)
+            save_provenance(data)
+        if publish is not None:
+            publish(public)
+        return public
 
     def verify_audit_trail(self, agent_id: str, external_checkpoint=None) -> dict:
         """Verify every action-log entry for an agent: links, hashes, signatures,
@@ -403,7 +490,7 @@ class ProvenanceService:
         problems = []
         prev = self.GENESIS_HASH
         data = load_provenance()
-        entries = [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
+        entries = self._entries(data, agent_id)
         public_key = did_key_to_public_key(self._server_did)
         for i, entry in enumerate(entries):
             where = f"entry {i} ({entry.get('log_id', 'N/A')})"
@@ -421,9 +508,9 @@ class ProvenanceService:
             if not signed:
                 problems.append(f"Invalid signature at {where}")
             prev = entry.get("chain_hash")
-        log_id = cp.provenance_log_id(agent_id)
+        log_id = cp.log_id_for(entries)
         stored = cp.verify_checkpoint(
-            data.get("checkpoints", {}).get(log_id), self._server_did, log_id, entries
+            cp.find(data.get("checkpoints", []), agent_id), self._server_did, log_id, entries
         )
         result = {"checkpoint": stored}
         if external_checkpoint is not None:
@@ -434,6 +521,14 @@ class ProvenanceService:
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"
                 problems.append(f"{label} {report['status'].upper()}: {report['detail']}")
+        # Private payloads must still open their commitments; erased ones are fine.
+        erased = 0
+        try:
+            openings = self._openings(data, agent_id)
+            erased = sum(1 for e in entries if e.get("commitment") and openings.get(e["log_id"]) is None)
+        except ValueError as e:
+            problems.append(f"Private payload store: {e}")
+        result["payloads_erased"] = erased
         return {
             "valid": not problems,
             "entries_checked": len(entries),
@@ -450,9 +545,11 @@ class ProvenanceService:
         end_date: Optional[str] = None,
         limit: int = 50,
     ) -> List[dict]:
-        """Query audit trail with filters."""
+        """Query audit trail with filters. Private payloads are attached as
+        ``payload`` (None once erased)."""
         try:
             data = load_provenance()
+            openings = self._openings(data, agent_id) if data.get("payloads") else {}
             results = []
 
             for entry in data["audit_log"]:
@@ -466,6 +563,9 @@ class ProvenanceService:
                 if end_date:
                     if entry["timestamp"] > end_date:
                         continue
+                if "commitment" in entry:
+                    opened = openings.get(entry["log_id"])
+                    entry = {**entry, "payload": opened["payload"] if opened else None}
                 results.append(entry)
                 if len(results) >= limit:
                     break

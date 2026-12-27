@@ -269,7 +269,8 @@ def compliance(agent_id, create_profile, risk_category, provider_name, intended_
 @click.option("--limit", default=20, type=int, show_default=True, help="Maximum entries to return.")
 @click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere (detects truncation even if the stored checkpoint was removed).")
 @click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
-def audit(agent_id, action_type, limit, checkpoint_file, export_file):
+@click.option("--export-redacted", "redacted_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write a redacted export (structure, commitments, chain hashes, checkpoint; no free text).")
+def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file):
     """Show audit trail for an agent.
 
     Displays the tamper-evident, hash-chained action log recorded
@@ -294,6 +295,11 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file):
     click.echo()
 
     for entry in entries:
+        if "commitment" in entry:
+            if entry.get("payload") is None:
+                entry = {**entry, "input_summary": "(payload erased)"}
+            else:
+                entry = {**entry, **entry["payload"]}
         ts = entry.get("timestamp", "N/A")
         action = entry.get("action_type", "N/A")
         log_id = entry.get("log_id", "N/A")
@@ -333,6 +339,65 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file):
             _error("No checkpoint to export: this log has none yet.")
         Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
         click.echo(f"  Checkpoint written to {export_file}")
+    if redacted_file:
+        Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
+        click.echo(f"  Redacted export written to {redacted_file}")
+
+
+@cli.command()
+@click.argument("agent_id")
+@click.argument("log_id")
+@click.option("-o", "--output", required=True, type=click.Path(dir_okay=False, writable=True), help="Where to write the disclosure (JSON).")
+def disclose(agent_id, log_id, output):
+    """Disclose one action-log entry to an auditor.
+
+    Writes the entry, its payload and salt (private logs) and an inclusion
+    proof against the signed checkpoint. Other entries appear only as hashes.
+    Verify with ``attestix.audit.privacy.verify_disclosure``.
+    """
+    result = get_service(ProvenanceService).disclose_entry(agent_id, log_id)
+    if "error" in result:
+        _error(result["error"])
+    Path(output).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    _success(f"Disclosure of {log_id} written to {output}")
+
+
+@cli.command()
+@click.option("-o", "--output", required=True, type=click.Path(dir_okay=False, writable=True), help="Where to write the public anchor record (JSON).")
+@click.option("--witness-key", "witness_keys", multiple=True, type=click.Path(exists=True, dir_okay=False), help="PEM Ed25519 private key of a co-signing witness (repeatable).")
+@click.option("--chain", is_flag=True, help="Also anchor the root on the configured public chain (off by default).")
+def anchor(output, witness_keys, chain):
+    """Anchor every log's current checkpoint. Run on a fixed schedule.
+
+    Only a Merkle root over salted commitments, a minute-precision time and
+    signatures leave this host. Run it from a timer at a fixed interval whether
+    or not anything was logged, so its timing carries no activity signal.
+    """
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    from attestix.auth.crypto import public_key_to_did_key
+    from attestix.signing import InProcessSigner
+
+    witnesses = []
+    for path in witness_keys:
+        key = load_pem_private_key(Path(path).read_bytes(), password=None)
+        witnesses.append(InProcessSigner(private_key=key, did=public_key_to_did_key(key.public_key())))
+
+    def to_chain(record):
+        import uuid
+
+        from attestix.services.blockchain_service import BlockchainService
+
+        result = BlockchainService().anchor_artifact(
+            artifact_hash=record["root"], artifact_type="audit_batch",
+            artifact_id=f"tick:{uuid.uuid4().hex}")
+        if "error" in result:
+            _error(f"Chain anchoring failed: {result['error']}")
+
+    record = get_service(ProvenanceService).anchor_tick(witnesses, publish=to_chain if chain else None)
+    Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
+    _success(f"Anchor record written to {output}")
+    click.echo(f"  Root: {record['root']}  Witnesses: {len(record['witnesses'])}")
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,305 @@
+"""Privacy-preserving action log: redaction, salted commitments, encryption at
+rest with crypto-shredding, leak-free anchoring and selective disclosure.
+
+What changes in a log entry (``ProvenanceService.log_action``):
+
+- Redaction (on by default): secrets and personal data in the free-text fields
+  are replaced before anything is written (built-in patterns in the Rust core,
+  plus ``ATTESTIX_LOG_REDACT_PATTERNS``).
+- Private mode (``ATTESTIX_LOG_PRIVATE=1`` or ``PrivacyPolicy(private=True)``):
+  the free-text fields and the exact time leave the entry. The entry keeps a
+  salted commitment to them and a coarse time bucket; the payload and its salt
+  are encrypted under a per-subject key in the private store. Fields named in
+  ``clear_fields`` stay in the entry.
+- The hash chain, entry signatures and checkpoints cover the commitment, not
+  the payload, so deleting a subject's key (``erase_payloads``) makes its
+  payloads unreadable while every entry still verifies.
+
+What leaves the machine: ``anchor_tick`` publishes only a Merkle root over salted
+commitments to the current checkpoints plus one random leaf, signed by the
+instance and co-signed by witnesses. Run it on a fixed schedule so its timing
+says nothing about activity.
+"""
+
+import base64
+import json
+import os
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, List, Optional, Tuple
+
+import attestix_core
+
+from attestix import config
+from attestix.auth.crypto import (
+    _get_key_encryption_key,
+    canonicalize_json,
+    did_key_to_public_key,
+    public_key_to_bytes,
+    verify_json_signature,
+)
+
+TEXT_FIELDS = ("input_summary", "output_summary", "decision_rationale")
+#: Entry fields a redacted export may show. Free text never, unless asked.
+PUBLIC_FIELDS = ("log_id", "action_type", "human_override", "timestamp", "commitment",
+                 "prev_hash", "chain_hash", "checkpoint_required", "logged_by")
+DISCLOSURE_TYPE = "attestix.disclosure/v1"
+EXPORT_TYPE = "attestix.redacted-log/v1"
+ANCHOR_TYPE = "attestix.anchor/v1"
+_PAD = 512  # sealed payloads are padded to this, so their size says little
+
+
+@dataclass(frozen=True)
+class PrivacyPolicy:
+    redact: bool = True
+    private: bool = False
+    clear_fields: frozenset = frozenset()
+    patterns: Tuple[str, ...] = ()
+    time_bucket: int = 900
+
+    @classmethod
+    def from_env(cls) -> "PrivacyPolicy":
+        env = os.environ.get
+        clear = frozenset(f.strip() for f in env("ATTESTIX_LOG_CLEAR_FIELDS", "").split(",") if f.strip())
+        unknown = clear - set(TEXT_FIELDS)
+        if unknown:
+            raise ValueError(f"ATTESTIX_LOG_CLEAR_FIELDS has unknown fields: {sorted(unknown)}")
+        return cls(
+            redact=env("ATTESTIX_LOG_REDACT", "1") != "0",
+            private=env("ATTESTIX_LOG_PRIVATE", "0") == "1",
+            clear_fields=clear,
+            patterns=tuple(json.loads(env("ATTESTIX_LOG_REDACT_PATTERNS", "[]"))),
+            time_bucket=int(env("ATTESTIX_LOG_TIME_BUCKET", "900")),
+        )
+
+    def scrub(self, fields: dict) -> dict:
+        if not self.redact:
+            return dict(fields)
+        return {k: attestix_core.redact(str(v), list(self.patterns))[0] for k, v in fields.items()}
+
+    def bucket(self, iso: str) -> str:
+        t = datetime.fromisoformat(iso)
+        if self.time_bucket <= 0:
+            return iso
+        floored = int(t.timestamp()) // self.time_bucket * self.time_bucket
+        return datetime.fromtimestamp(floored, timezone.utc).isoformat()
+
+
+class KeyStore:
+    """Per-subject payload keys, in an owner-only file next to the data.
+
+    Keys are wrapped with ATTESTIX_KEY_PASSWORD when it is set. Deleting a key
+    (``shred``) is the erasure: the sealed payloads become unreadable.
+    """
+    # ponytail: local key file; move to KMS envelope keys for shared or defence deployments.
+
+    def __init__(self, path: Optional[Path] = None):
+        self.path = path or Path(config.DATA_DIR) / ".log_keys.json"
+
+    def _load(self) -> dict:
+        if not self.path.exists():
+            return {"keys": {}}
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _save(self, doc: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        config._atomic_write_json(self.path, doc)
+
+    def key(self, subject: str, create: bool = False) -> Optional[bytes]:
+        doc = self._load()
+        wrapped = doc["keys"].get(subject)
+        kek = _get_key_encryption_key()
+        if wrapped is None:
+            if not create:
+                return None
+            raw = secrets.token_bytes(32)
+            if kek:
+                from cryptography.fernet import Fernet
+                wrapped = "fernet:" + Fernet(kek).encrypt(raw).decode("ascii")
+            else:
+                wrapped = "raw:" + base64.b64encode(raw).decode("ascii")
+            doc["keys"][subject] = wrapped
+            self._save(doc)
+            return raw
+        kind, _, value = wrapped.partition(":")
+        if kind == "fernet":
+            if not kek:
+                raise ValueError("log keys are password-protected; set ATTESTIX_KEY_PASSWORD")
+            from cryptography.fernet import Fernet
+            return Fernet(kek).decrypt(value.encode("ascii"))
+        return base64.b64decode(value)
+
+    def shred(self, subject: str) -> bool:
+        doc = self._load()
+        if doc["keys"].pop(subject, None) is None:
+            return False
+        self._save(doc)
+        return True
+
+
+def _commit_hex(salt: bytes, payload: dict) -> str:
+    return attestix_core.commit(salt, canonicalize_json(payload)).hex()
+
+
+def seal_payload(keys: KeyStore, subject: str, log_id: str, payload: dict) -> Tuple[str, str]:
+    """Return (commitment_hex, sealed_b64). The salt travels inside the ciphertext."""
+    salt = secrets.token_bytes(32)
+    commitment = _commit_hex(salt, payload)
+    inner = canonicalize_json({"salt": salt.hex(), "payload": payload})
+    inner += b" " * (-len(inner) % _PAD)
+    sealed = attestix_core.seal(keys.key(subject, create=True), inner, log_id.encode() + bytes.fromhex(commitment))
+    return commitment, base64.b64encode(sealed).decode("ascii")
+
+
+def open_payload(keys: KeyStore, subject: str, log_id: str, commitment: str, sealed_b64: str) -> Optional[dict]:
+    """``{"salt", "payload"}``, or None when the subject's key was erased.
+
+    Raises ValueError if the ciphertext or its commitment was tampered with.
+    """
+    key = keys.key(subject)
+    if key is None:
+        return None
+    inner = json.loads(attestix_core.open(key, base64.b64decode(sealed_b64), log_id.encode() + bytes.fromhex(commitment)))
+    if _commit_hex(bytes.fromhex(inner["salt"]), inner["payload"]) != commitment:
+        raise ValueError(f"payload of {log_id} does not match its commitment")
+    return inner
+
+
+def _pk(did: str) -> bytes:
+    return public_key_to_bytes(did_key_to_public_key(did))
+
+
+# --- selective disclosure ---------------------------------------------------
+
+def disclose(entries: List[dict], index: int, checkpoint: dict, opening: Optional[dict]) -> dict:
+    """One entry, its payload and salt (if private), and its inclusion proof.
+
+    The other entries appear only as sibling hashes in the proof.
+    """
+    from attestix.audit.checkpoint import leaves
+
+    proof = attestix_core.inclusion_proof(leaves(entries[: checkpoint["tree_size"]]), index)
+    return {
+        "type": DISCLOSURE_TYPE,
+        "entry": entries[index],
+        "index": index,
+        "proof": [p.hex() for p in proof],
+        "checkpoint": checkpoint,
+        "salt": opening["salt"] if opening else None,
+        "payload": opening["payload"] if opening else None,
+    }
+
+
+def verify_disclosure(disclosure: dict, signer_did: str) -> dict:
+    """Check entry hash and signature, payload commitment, inclusion, checkpoint signature."""
+    from attestix.services.provenance_service import ProvenanceService
+
+    problems = []
+    entry = disclosure["entry"]
+    body = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
+    if ProvenanceService._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
+        problems.append("entry does not match its chain_hash")
+    try:
+        signed = verify_json_signature(did_key_to_public_key(signer_did),
+                                       {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"])
+    except Exception:
+        signed = False
+    if not signed:
+        problems.append("entry signature does not verify")
+    if "commitment" in entry:
+        try:
+            ok = _commit_hex(bytes.fromhex(disclosure["salt"]), disclosure["payload"]) == entry["commitment"]
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            problems.append("payload does not open the commitment")
+    try:
+        size, root, _ = attestix_core.checkpoint_head(json.dumps(disclosure["checkpoint"]), _pk(signer_did))
+        included = attestix_core.verify_inclusion(
+            bytes.fromhex(entry["chain_hash"]), disclosure["index"], size,
+            [bytes.fromhex(p) for p in disclosure["proof"]], bytes.fromhex(root))
+        if not included:
+            problems.append("entry is not in the checkpointed log")
+    except ValueError as e:
+        problems.append(f"checkpoint: {e}")
+    return {"valid": not problems, "problems": problems}
+
+
+# --- redacted export --------------------------------------------------------
+
+def redacted_export(entries: List[dict], checkpoint: Optional[dict], policy: PrivacyPolicy,
+                    include_fields: Iterable[str] = ()) -> dict:
+    """Public view of a log: structure, commitments and chain hashes, no free text.
+
+    Timestamps are coarsened to the policy bucket. The checkpoint lets the
+    recipient verify that the export is the whole log, in order.
+    """
+    keep = set(PUBLIC_FIELDS) | set(include_fields)
+    rows = []
+    for e in entries:
+        row = {k: v for k, v in e.items() if k in keep}
+        if "timestamp" in row and "timestamp" not in include_fields:
+            row["timestamp"] = policy.bucket(row["timestamp"])
+        rows.append(row)
+    return {"type": EXPORT_TYPE, "checkpoint": checkpoint,
+            "leaves": [e["chain_hash"] for e in entries], "entries": rows}
+
+
+def verify_redacted_export(export: dict, signer_did: str) -> str:
+    """Checkpoint status of the exported leaves (``verified`` when complete and in order)."""
+    c = export.get("checkpoint")
+    if c is None:
+        return "none"
+    if [e.get("chain_hash") for e in export["entries"]] != export["leaves"]:
+        return "mismatch"
+    status, _, _ = attestix_core.check_checkpoint(
+        json.dumps(c), _pk(signer_did), c.get("log_id", ""), [bytes.fromhex(h) for h in export["leaves"]])
+    return status
+
+
+# --- anchoring --------------------------------------------------------------
+
+def anchor_tick(signer, checkpoints: List[dict], witnesses=(), now: Optional[str] = None) -> Tuple[dict, dict]:
+    """Return (public_record, private_record).
+
+    Leaves are salted commitments to each current checkpoint plus one random
+    leaf, so the root is fresh every tick and reveals neither count nor content.
+    Only ``public_record`` (root, time, signatures) should leave the machine.
+    """
+    openings = [{"salt": secrets.token_hex(32), "checkpoint": c} for c in checkpoints]
+    leaf_data = [bytes.fromhex(_commit_hex(bytes.fromhex(o["salt"]), o["checkpoint"])) for o in openings]
+    leaf_data.append(secrets.token_bytes(32))
+    root = attestix_core.merkle_root(leaf_data)
+    when = now or datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat()
+    body = {"type": ANCHOR_TYPE, "root": root.hex(), "time": when, "signer": signer.did}
+    public = {**body, "signature": signer.sign(body),
+              "witnesses": [{"did": w.did, "signature": w.sign(body)} for w in witnesses]}
+    for i, o in enumerate(openings):
+        o.update(index=i, tree_size=len(leaf_data),
+                 proof=[p.hex() for p in attestix_core.inclusion_proof(leaf_data, i)])
+    return public, {"anchor": public, "openings": openings}
+
+
+def verify_anchor(record: dict, signer_did: str, witness_dids: Iterable[str] = ()) -> bool:
+    body = {k: record[k] for k in ("type", "root", "time", "signer")}
+    if record.get("type") != ANCHOR_TYPE or record.get("signer") != signer_did:
+        return False
+    sigs = {signer_did: record.get("signature")}
+    sigs.update({w.get("did"): w.get("signature") for w in record.get("witnesses", [])})
+    for did in [signer_did, *witness_dids]:
+        try:
+            if not sigs.get(did) or not verify_json_signature(did_key_to_public_key(did), body, sigs[did]):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def verify_anchor_opening(record: dict, opening: dict) -> bool:
+    """True if ``opening["checkpoint"]`` was committed to in ``record``'s root."""
+    leaf = bytes.fromhex(_commit_hex(bytes.fromhex(opening["salt"]), opening["checkpoint"]))
+    return attestix_core.verify_inclusion(leaf, opening["index"], opening["tree_size"],
+                                          [bytes.fromhex(p) for p in opening["proof"]],
+                                          bytes.fromhex(record["root"]))

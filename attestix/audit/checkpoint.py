@@ -43,9 +43,29 @@ FAILED = frozenset({"truncated", "mismatch", "bad_signature", "wrong_log", "malf
 REQUIRED_FIELD = "checkpoint_required"
 
 
-def provenance_log_id(agent_id: str) -> str:
-    """Log id of one agent's action log. Always printable ASCII."""
-    return "provenance/audit_log/" + quote(agent_id, safe=":@._-")
+def log_id_for(entries: List[dict]) -> Optional[str]:
+    """Log id of an action log, named after its first entry, not the agent.
+
+    Exported checkpoints and anchors then carry no agent identifier. Printable
+    ASCII. None for an empty log (verification then uses the checkpoint's own).
+    """
+    if not entries:
+        return None
+    return "provenance/audit_log/" + quote(str(entries[0].get("log_id", "")), safe=":@._-")
+
+
+def find(rows: List[dict], agent_id: str) -> Optional[dict]:
+    """Stored checkpoint for ``agent_id``. Rows are a list so ``purge_agent_data``
+    removes them with the rest of the agent's records."""
+    for row in rows:
+        if row.get("agent_id") == agent_id:
+            return row.get("checkpoint")
+    return None
+
+
+def put(rows: List[dict], agent_id: str, checkpoint: dict) -> None:
+    rows[:] = [r for r in rows if r.get("agent_id") != agent_id]
+    rows.append({"agent_id": agent_id, "checkpoint": checkpoint})
 
 
 def _leaf(entry: dict) -> bytes:
@@ -76,7 +96,7 @@ def sign_checkpoint(signer, log_id: str, entries: List[dict]) -> dict:
 def verify_checkpoint(
     checkpoint: Optional[Union[dict, str]],
     signer_did: str,
-    log_id: str,
+    log_id: Optional[str],
     entries: List[dict],
 ) -> dict:
     """Check ``entries`` against ``checkpoint``.
@@ -96,6 +116,11 @@ def verify_checkpoint(
         )
         return {"status": status, "tree_size": 0, "entries": n, "uncovered_entries": n, "detail": detail}
     text = checkpoint if isinstance(checkpoint, str) else json.dumps(checkpoint)
+    if log_id is None:
+        try:
+            log_id = str(json.loads(text).get("log_id", ""))
+        except (ValueError, AttributeError):
+            log_id = ""
     public_key = public_key_to_bytes(did_key_to_public_key(signer_did))
     status, size, detail = attestix_core.check_checkpoint(text, public_key, log_id, leaves(entries))
     uncovered = n - size if status == VERIFIED else 0
