@@ -1,6 +1,6 @@
 [package]
 name = "attestix-py"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "The attestix-core Python wheel: one extension module over the Attestix Rust crates."
