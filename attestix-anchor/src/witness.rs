@@ -1,35 +1,39 @@
-//! Customer-run witness: a small service that checks the instance signature
-//! against its allowlist and co-signs `{record, witnessed_at, witness}` with its
-//! own key, on its own host, keeping an append-only list of what it signed.
+//! Witnesses over the C2SP tlog-witness protocol: the client sends the old
+//! size, an RFC 6962 consistency proof and the new signed checkpoint to
+//! `<prefix>/add-checkpoint`; the witness checks the log signature, that the
+//! old size is the one it last cosigned, and the proof, persists the new size,
+//! and returns a `cosignature/v1` line. Any C2SP witness (OmniWitness,
+//! litewitness) works the same way once it knows the origin and log key.
 //!
-//! Ceiling: each tick is a fresh salted tree, so a witness proves "seen at this
-//! time", not "nothing was removed". C2SP checkpoint cosigning is a later opt-in.
+//! Because the log is one append-only tree per deployment, a witness detects
+//! rollback and forks across ticks, not only "seen at this time".
 
-use std::fs::{File, OpenOptions};
+use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::journal::Journal;
+use crate::journal::{Entry, Journal, State};
 use crate::net::Http;
+use crate::note;
 use crate::provider::*;
 use crate::receipt::*;
 use crate::trust::{valid_at, Trust};
 
-pub const COSIGN_TYPE: &str = "attestix.witness-cosignature/v1";
-const MAX_SKEW: i64 = 300;
-
-pub fn signed_body(record: &PublicRecord, witnessed_at: &str, witness: &str) -> Value {
-    json!({"record": serde_json::to_value(record).unwrap(), "witnessed_at": witnessed_at, "witness": witness})
-}
+const MAX_BODY: usize = 64 * 1024;
+const SIG_PREFIX: &str = "\u{2014} ";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WitnessConfig {
+    /// URL prefix; the client POSTs to `<url>/add-checkpoint`.
     pub url: String,
     #[serde(default)]
     pub allow_private: bool,
@@ -43,7 +47,7 @@ pub(crate) fn thirty() -> u64 {
 
 pub struct WitnessPublisher {
     name: String,
-    cfg: WitnessConfig,
+    url: String,
     http: Http,
 }
 
@@ -53,20 +57,37 @@ impl WitnessPublisher {
         let http = Http::new(cfg.allow_private, Duration::from_secs(cfg.timeout_secs));
         Ok(WitnessPublisher {
             name: name.into(),
-            cfg,
+            url: format!("{}/add-checkpoint", cfg.url.trim_end_matches('/')),
             http,
         })
     }
+
+    /// The size this witness last cosigned for us, from the journal.
+    fn last_size(&self, journal: &dyn Journal) -> u64 {
+        journal
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.instance == self.name && e.state == State::Final)
+            .and_then(|e| e.data.get("size")?.as_u64())
+            .unwrap_or(0)
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cosign {
-    #[serde(rename = "type")]
-    kind: String,
-    witness: String,
-    witnessed_at: String,
-    signature: String,
+/// Signature lines from a witness reply; each must be a well-formed note signature.
+fn lines(note: &str, reply: &[u8]) -> Result<Vec<String>, String> {
+    let text = std::str::from_utf8(reply).map_err(|_| "witness reply is not UTF-8")?;
+    let out: Vec<String> = text
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if out.is_empty() || out.len() > 8 || out.iter().any(|l| !l.starts_with(SIG_PREFIX)) {
+        return Err("witness reply is not cosignature lines".into());
+    }
+    signed_note::Note::from_bytes(format!("{note}{}\n", out.join("\n")).as_bytes())
+        .map_err(|_| "witness reply is not a valid note signature")?;
+    Ok(out)
 }
 
 impl AnchorPublisher for WitnessPublisher {
@@ -86,162 +107,275 @@ impl AnchorPublisher for WitnessPublisher {
 
     fn publish(
         &self,
-        record: &PublicRecord,
-        _journal: &mut dyn Journal,
+        cp: &PublicCheckpoint,
+        journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
-        // A co-signature is idempotent: resending the same record is harmless, so no journal state.
-        let body = serde_json::to_vec(record).unwrap();
-        let url = format!("{}/cosign", self.cfg.url.trim_end_matches('/'));
-        let out = self
-            .http
-            .post(&url, "application/json", &body, 64 * 1024)
-            .map_err(|e| match e {
-                crate::net::NetError::Status(c) if (400..500).contains(&c) => {
-                    AnchorError::Permanent(format!("witness refused the record (HTTP {c})"))
-                }
-                e => AnchorError::Retryable(format!("witness {}", e.text())),
-            })?;
-        let text = std::str::from_utf8(&out)
-            .map_err(|_| AnchorError::Permanent("witness reply is not UTF-8".into()))?;
-        check_strict(text).map_err(AnchorError::Permanent)?;
-        let c: Cosign = serde_json::from_str(text)
-            .map_err(|e| AnchorError::Permanent(format!("witness reply: {}", clean(&e))))?;
-        if c.kind != COSIGN_TYPE
-            || parse_time(&c.witnessed_at).is_err()
-            || !verify_json(
-                &c.witness,
-                &signed_body(record, &c.witnessed_at, &c.witness),
-                &c.signature,
-            )
+        let key = cp.key();
+        if let Some(e) = journal
+            .latest(&self.name, &key)
+            .filter(|e| e.state == State::Final)
         {
-            return Err(AnchorError::Permanent(
-                "witness reply does not verify".into(),
-            ));
+            return serde_json::from_value(e.data["receipt"].clone())
+                .map(Outcome::Final)
+                .map_err(|_| AnchorError::Permanent("journal receipt is corrupt".into()));
         }
-        let mut proof = Map::new();
-        proof.insert("witness".into(), json!(c.witness));
-        proof.insert("witnessed_at".into(), json!(c.witnessed_at));
-        proof.insert("signature".into(), json!(c.signature));
-        Ok(Outcome::Final(Receipt::new(
-            "witness", &self.name, record, true, proof,
-        )))
+        let mut old = self.last_size(journal);
+        // A 409 tells us the size the witness holds; retry once from there.
+        for _ in 0..2 {
+            if old > cp.parsed_size {
+                return Err(AnchorError::Permanent(format!("witness has cosigned size {old}, larger than this checkpoint: rollback or fork")));
+            }
+            let proof = note::consistency_proof(&cp.leaves, old as usize).ok_or_else(|| {
+                AnchorError::Permanent("no consistency proof for that size".into())
+            })?;
+            let mut body = format!("old {old}\n");
+            for h in proof {
+                body.push_str(&STANDARD.encode(h));
+                body.push('\n');
+            }
+            body.push('\n');
+            body.push_str(&cp.note);
+            let (code, out) = self
+                .http
+                .post_any(
+                    &self.url,
+                    "text/plain; charset=utf-8",
+                    body.as_bytes(),
+                    64 * 1024,
+                )
+                .map_err(|e| AnchorError::Retryable(format!("witness {}", e.text())))?;
+            let permanent = |m: &str| Err(AnchorError::Permanent(m.into()));
+            match code {
+                200 => {
+                    let ls = lines(&cp.note, &out).map_err(AnchorError::Permanent)?;
+                    let mut proof = Map::new();
+                    proof.insert("cosignatures".into(), json!(ls));
+                    let receipt = Receipt::new("witness", &self.name, cp, true, proof);
+                    let mut d = Map::new();
+                    d.insert("size".into(), json!(cp.parsed_size));
+                    d.insert("receipt".into(), serde_json::to_value(&receipt).unwrap());
+                    journal
+                        .record(Entry {
+                            instance: self.name.clone(),
+                            root: key,
+                            state: State::Final,
+                            at: now(),
+                            data: d,
+                        })
+                        .map_err(AnchorError::Retryable)?;
+                    return Ok(Outcome::Final(receipt));
+                }
+                409 => {
+                    old = std::str::from_utf8(&out)
+                        .ok()
+                        .and_then(|s| s.trim().parse().ok())
+                        .ok_or_else(|| {
+                            AnchorError::Permanent("witness 409 without a size".into())
+                        })?;
+                }
+                403 => return permanent(
+                    "witness rejected the log signature (is this origin and key registered there?)",
+                ),
+                404 => return permanent("witness does not know this origin"),
+                422 => return permanent("witness rejected the consistency proof"),
+                400 => return permanent("witness rejected the request as malformed"),
+                c => return Err(AnchorError::Retryable(format!("witness HTTP status {c}"))),
+            }
+        }
+        Err(AnchorError::Retryable(
+            "witness size kept changing; try next tick".into(),
+        ))
     }
 }
 
-pub fn verify(r: &Receipt, trust: &Trust) -> Verification {
+pub fn verify(r: &Receipt, note_text: &str, trust: &Trust) -> Verification {
     let v = |s, d: &str| Verification::of(r, Mode::Offline, s, d);
-    let Some(record) = &r.record else {
-        return v(Status::Invalid, "witness receipt has no record");
+    let Some(ls) = r.proof.get("cosignatures").and_then(Value::as_array) else {
+        return v(Status::Invalid, "witness proof has no cosignatures");
     };
-    let (Ok(did), Ok(at), Ok(sig)) = (
-        r.proof_str("witness"),
-        r.proof_str("witnessed_at"),
-        r.proof_str("signature"),
-    ) else {
-        return v(Status::Invalid, "witness proof is incomplete");
-    };
-    if r.proof.len() != 3 {
+    if r.proof.len() != 1 {
         return v(Status::Invalid, "witness proof has unknown fields");
     }
-    let Ok(t) = parse_time(at) else {
-        return v(Status::Invalid, "witnessed_at is not a time");
-    };
-    if !verify_json(did, &signed_body(record, at, did), sig) {
-        return v(Status::Invalid, "witness signature does not verify");
+    let ls: Vec<&str> = ls.iter().filter_map(Value::as_str).collect();
+    if ls.is_empty()
+        || ls.len() > 8
+        || ls
+            .iter()
+            .any(|l| !l.starts_with(SIG_PREFIX) || l.contains('\n'))
+    {
+        return v(Status::Invalid, "cosignatures are not signature lines");
     }
-    if !record.signature_valid() {
-        return v(
-            Status::Invalid,
-            "instance signature on the record does not verify",
-        );
+    let vkeys: Vec<String> = trust.witness.iter().map(|w| w.vkey.clone()).collect();
+    match note::cosigned_by(&format!("{note_text}{}\n", ls.join("\n")), &vkeys) {
+        Err((s, m)) => v(s, &m),
+        Ok(signed) => {
+            let ok = signed.iter().find(|(name, ts)| {
+                trust.witness.iter().any(|w| {
+                    note::parse_vkey(&w.vkey).is_ok_and(|k| &k.0 == name)
+                        && valid_at(&w.valid_from, &w.valid_to, *ts as i64).unwrap_or(false)
+                })
+            });
+            match ok {
+                Some((name, ts)) => v(Status::Verified, "witness cosignature (cosignature/v1)")
+                    .at(rfc3339(*ts as i64), format!("witness {name}")),
+                None => v(
+                    Status::Untrusted,
+                    "witness key is not trusted for that time",
+                ),
+            }
+        }
     }
-    let trusted = trust
-        .witness
-        .iter()
-        .any(|w| w.did == did && valid_at(&w.valid_from, &w.valid_to, t).unwrap_or(false));
-    if !trusted {
-        return v(
-            Status::Untrusted,
-            "witness is not in the trust file for that time",
-        );
-    }
-    v(Status::Verified, "independent witness co-signature").at(rfc3339(t), format!("witness {did}"))
 }
 
 // --- the service ---------------------------------------------------------------
 
 pub struct WitnessService {
     key: SigningKey,
-    did: String,
-    allow: Vec<String>,
-    log: Mutex<File>,
+    name: String,
+    logs: Vec<String>,
+    state: Mutex<BTreeMap<String, (u64, [u8; 32])>>,
+    state_path: String,
+    log_path: String,
+}
+
+fn reply(code: u16, ct: &str, body: impl Into<Vec<u8>>) -> (u16, String, Vec<u8>) {
+    (code, ct.into(), body.into())
 }
 
 impl WitnessService {
+    /// `logs`: C2SP verifier keys of the logs it witnesses (key name = origin).
     pub fn new(
         seed: [u8; 32],
-        allow: Vec<String>,
+        name: &str,
+        logs: Vec<String>,
+        state_path: &str,
         log_path: &str,
     ) -> Result<WitnessService, String> {
-        let key = SigningKey::from_bytes(&seed);
-        let did = ed25519_did_key(&key.verifying_key().to_bytes());
-        let mut opts = OpenOptions::new();
-        opts.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let log = opts.open(log_path).map_err(|_| "cannot open witness log")?;
+        if !signed_note::is_key_name_valid(name) {
+            return Err("witness name must not contain spaces or +".into());
+        }
+        let mut state = BTreeMap::new();
+        if let Ok(text) = std::fs::read_to_string(state_path) {
+            let v: Value =
+                serde_json::from_str(&text).map_err(|_| "witness state file is corrupt")?;
+            for (origin, s) in v.as_object().ok_or("witness state file is corrupt")? {
+                let size = s["size"].as_u64().ok_or("witness state file is corrupt")?;
+                let root = Root::from_hex(s["root"].as_str().unwrap_or(""))
+                    .map_err(|_| "witness state file is corrupt")?;
+                state.insert(origin.clone(), (size, root.0));
+            }
+        }
         Ok(WitnessService {
-            key,
-            did,
-            allow,
-            log: Mutex::new(log),
+            key: SigningKey::from_bytes(&seed),
+            name: name.into(),
+            logs,
+            state: Mutex::new(state),
+            state_path: state_path.into(),
+            log_path: log_path.into(),
         })
     }
 
-    pub fn did(&self) -> &str {
-        &self.did
+    pub fn vkey(&self) -> String {
+        note::vkey(
+            &self.name,
+            note::ALG_COSIGNATURE_V1,
+            &self.key.verifying_key().to_bytes(),
+        )
     }
 
-    /// One `POST /v1/cosign` body to a status code and reply body.
-    pub fn handle(&self, body: &[u8]) -> (u16, Vec<u8>) {
-        let err = |code: u16, m: &str| (code, json!({"error": m}).to_string().into_bytes());
-        if body.len() > 64 * 1024 {
-            return err(413, "record too large");
+    fn persist(&self, state: &BTreeMap<String, (u64, [u8; 32])>) -> Result<(), String> {
+        let v: Map<String, Value> = state
+            .iter()
+            .map(|(o, (s, r))| (o.clone(), json!({"size": s, "root": hex::encode(r)})))
+            .collect();
+        let tmp = format!("{}.tmp", self.state_path);
+        std::fs::write(&tmp, Value::Object(v).to_string()).map_err(|_| "state write failed")?;
+        std::fs::File::open(&tmp)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| "state write failed")?;
+        std::fs::rename(&tmp, &self.state_path).map_err(|_| "state write failed".into())
+    }
+
+    /// One `add-checkpoint` request body to (status, content type, body).
+    pub fn handle(&self, body: &[u8]) -> (u16, String, Vec<u8>) {
+        let bad = |m: &str| reply(400, "text/plain", format!("{m}\n"));
+        if body.len() > MAX_BODY {
+            return bad("request too large");
         }
         let Ok(text) = std::str::from_utf8(body) else {
-            return err(400, "not UTF-8");
+            return bad("not UTF-8");
         };
-        let record = match PublicRecord::parse(text) {
-            Ok(r) => r,
-            Err(e) => return err(400, &e),
+        let Some((head, note_text)) = text.split_once("\n\n") else {
+            return bad("missing blank line");
         };
-        if !self.allow.contains(&record.signer) {
-            return err(403, "signer is not on this witness's allowlist");
+        let mut it = head.split('\n');
+        let size_text = it
+            .next()
+            .and_then(|l| l.strip_prefix("old "))
+            .filter(|n| n.len() == 1 || !n.starts_with('0'));
+        let Some(old) = size_text.and_then(|n| n.parse::<u64>().ok()) else {
+            return bad("first line must be old <size>");
+        };
+        let mut proof = Vec::new();
+        for l in it {
+            match STANDARD
+                .decode(l)
+                .ok()
+                .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            {
+                Some(h) if proof.len() < 64 => proof.push(h),
+                _ => return bad("bad consistency proof line"),
+            }
         }
-        if !record.signature_valid() {
-            return err(400, "instance signature does not verify");
+        let parsed = match note::parse(note_text) {
+            Ok((_, p)) => p,
+            Err(_) => return bad("malformed checkpoint"),
+        };
+        if !self
+            .logs
+            .iter()
+            .any(|v| note::parse_vkey(v).is_ok_and(|k| k.0 == parsed.origin))
+        {
+            return reply(404, "text/plain", "unknown log\n");
         }
-        let now = now();
-        if parse_time(&record.time).map_or(true, |t| t > now + MAX_SKEW) {
-            return err(400, "record time is in the future");
+        if note::check(note_text, &self.logs).is_err() {
+            return reply(403, "text/plain", "log signature does not verify\n");
         }
-        let at = rfc3339(now);
-        let signature = sign_json(&self.key, &signed_body(&record, &at, &self.did));
-        // Log before replying: a co-signature that was handed out is always on the list.
-        let line = json!({"witnessed_at": at, "root": record.root, "signer": record.signer, "time": record.time, "signature": signature}).to_string();
-        let logged = self
-            .log
-            .lock()
-            .map(|mut f| {
-                f.write_all(format!("{line}\n").as_bytes())
+        let Ok(mut state) = self.state.lock() else {
+            return reply(500, "text/plain", "state lock\n");
+        };
+        let (size, root) = state.get(&parsed.origin).copied().unwrap_or((0, [0u8; 32]));
+        if old != size {
+            return reply(409, "text/x.tlog.size", format!("{size}\n"));
+        }
+        if parsed.size < old {
+            return bad("checkpoint is smaller than the old size");
+        }
+        if !note::consistent(old, &root, parsed.size, &parsed.root, &proof) {
+            return reply(422, "text/plain", "consistency proof does not verify\n");
+        }
+        // Persist the new size before handing out a cosignature for it.
+        let mut next = state.clone();
+        next.insert(parsed.origin.clone(), (parsed.size, parsed.root));
+        let ts = now().max(0) as u64;
+        let line = match note::cosign(&self.key, &self.name, &parsed.text, ts) {
+            Ok(l) => l,
+            Err(_) => return reply(500, "text/plain", "signing failed\n"),
+        };
+        let entry = json!({"origin": parsed.origin, "size": parsed.size, "root": hex::encode(parsed.root), "time": ts}).to_string();
+        let logged = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log_path)
+            .and_then(|mut f| {
+                f.write_all(format!("{entry}\n").as_bytes())
                     .and_then(|_| f.sync_all())
-                    .is_ok()
-            })
-            .unwrap_or(false);
-        if !logged {
-            return err(500, "witness log write failed");
+            });
+        if logged.is_err() || self.persist(&next).is_err() {
+            return reply(500, "text/plain", "state write failed\n");
         }
-        (200, json!({"type": COSIGN_TYPE, "witness": self.did, "witnessed_at": at, "signature": signature}).to_string().into_bytes())
+        *state = next;
+        reply(200, "text/x.tlog.cosignature", line)
     }
 
     /// Serve on `addr` until the process ends. Returns the bound address.
@@ -254,19 +388,21 @@ impl WitnessService {
             .unwrap_or_default();
         std::thread::spawn(move || {
             for mut req in server.incoming_requests() {
-                let (code, body) = match (req.method(), req.url()) {
-                    (tiny_http::Method::Post, "/v1/cosign") => {
+                let (code, ct, body) = match (req.method(), req.url()) {
+                    (tiny_http::Method::Post, u) if u.ends_with("/add-checkpoint") => {
                         let mut buf = Vec::new();
-                        let _ = req.as_reader().take(64 * 1024 + 1).read_to_end(&mut buf);
+                        let _ = req
+                            .as_reader()
+                            .take(MAX_BODY as u64 + 1)
+                            .read_to_end(&mut buf);
                         self.handle(&buf)
                     }
-                    (tiny_http::Method::Get, "/v1/health") => {
-                        (200, json!({"witness": self.did}).to_string().into_bytes())
+                    (tiny_http::Method::Get, u) if u.ends_with("/health") => {
+                        reply(200, "text/plain", format!("{}\n", self.vkey()))
                     }
-                    _ => (404, b"{\"error\":\"not found\"}".to_vec()),
+                    _ => reply(404, "text/plain", "not found\n"),
                 };
-                let header =
-                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let header = tiny_http::Header::from_bytes("Content-Type", ct.as_bytes()).unwrap();
                 let _ = req.respond(
                     tiny_http::Response::from_data(body)
                         .with_status_code(code)

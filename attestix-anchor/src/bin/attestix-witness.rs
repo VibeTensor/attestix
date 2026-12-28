@@ -1,10 +1,11 @@
-//! attestix-witness: a customer-run co-signing witness for Attestix tick records.
+//! attestix-witness: a small C2SP tlog-witness for Attestix deployment logs.
 //!
-//!   attestix-witness keygen KEYFILE
-//!   attestix-witness serve --key KEYFILE --allow DID[,DID] --log FILE [--listen 127.0.0.1:8088]
+//!   attestix-witness keygen KEYFILE NAME
+//!   attestix-witness serve --key KEYFILE --name NAME --log-key VKEY[,VKEY] \
+//!       --state FILE --log FILE [--listen 127.0.0.1:8088]
 //!
-//! Serves POST /v1/cosign and GET /v1/health. Put TLS in front of it. Prints
-//! the witness DID, never the key.
+//! Serves POST <prefix>/add-checkpoint (any prefix) and GET /health. Put TLS
+//! in front of it. Prints the witness verifier key, never the private key.
 
 use std::sync::Arc;
 
@@ -26,31 +27,30 @@ fn main() {
     };
     match args.first().map(String::as_str) {
         Some("keygen") => {
-            let path = args.get(1).unwrap_or_else(|| die("usage: keygen KEYFILE"));
+            let (Some(path), Some(name)) = (args.get(1), args.get(2)) else { die("usage: keygen KEYFILE NAME") };
             let mut seed = [0u8; 32];
             getrandom::getrandom(&mut seed).unwrap_or_else(|_| die("no OS randomness"));
+            let svc = WitnessService::new(seed, name, vec![], "/dev/null", "/dev/null").unwrap_or_else(|e| die(&e));
             let mut o = std::fs::OpenOptions::new();
             o.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
             let mut f = o.open(path).unwrap_or_else(|_| die("cannot create key file (exists?)"));
             std::io::Write::write_all(&mut f, hex::encode(seed).as_bytes()).unwrap_or_else(|_| die("cannot write key file"));
-            let did = WitnessService::new(seed, vec![], "/dev/null").map(|s| s.did().to_string()).unwrap_or_default();
-            println!("{did}");
+            println!("{}", svc.vkey());
         }
         Some("serve") => {
-            let key = opt("--key").unwrap_or_else(|| die("--key is required"));
-            let allow: Vec<String> = opt("--allow").unwrap_or_else(|| die("--allow is required")).split(',').map(str::to_string).collect();
-            let log = opt("--log").unwrap_or_else(|| die("--log is required"));
-            let listen = opt("--listen").unwrap_or_else(|| "127.0.0.1:8088".into());
-            let svc = Arc::new(WitnessService::new(read_seed(&key).unwrap_or_else(|e| die(&e)), allow, &log).unwrap_or_else(|e| die(&e)));
-            let did = svc.did().to_string();
-            let addr = svc.spawn(&listen).unwrap_or_else(|e| die(&e));
-            println!("witness {did} listening on {addr}");
+            let need = |k: &str| opt(k).unwrap_or_else(|| die(&format!("{k} is required")));
+            let logs: Vec<String> = need("--log-key").split(',').map(str::to_string).collect();
+            let svc = WitnessService::new(read_seed(&need("--key")).unwrap_or_else(|e| die(&e)), &need("--name"), logs, &need("--state"), &need("--log")).unwrap_or_else(|e| die(&e));
+            let svc = Arc::new(svc);
+            let vkey = svc.vkey();
+            let addr = svc.spawn(&opt("--listen").unwrap_or_else(|| "127.0.0.1:8088".into())).unwrap_or_else(|e| die(&e));
+            println!("witness {vkey} listening on {addr}");
             loop {
                 std::thread::park();
             }
         }
-        _ => die("usage: attestix-witness keygen KEYFILE | serve --key KEYFILE --allow DID[,DID] --log FILE [--listen ADDR]"),
+        _ => die("usage: attestix-witness keygen KEYFILE NAME | serve --key KEYFILE --name NAME --log-key VKEY --state FILE --log FILE [--listen ADDR]"),
     }
 }

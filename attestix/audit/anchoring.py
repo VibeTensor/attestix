@@ -6,11 +6,16 @@ through the ``attestix.anchor_providers`` entry point and are loaded only when
 a config names their type. With no config the provider is ``none``: nothing
 leaves the host.
 
-Only the public tick record (root, minute time, signatures) is published.
-Verification uses the receipt and the verifier's own trust file, never the
-writer's config, keys or RPC. Config files hold references, never secrets.
+What is published is one C2SP signed-note checkpoint (c2sp.org/tlog-checkpoint)
+of the deployment log: an RFC 6962 tree whose leaves are the salted tick roots,
+one per tick. Per-agent checkpoints stay private inside each tick, and the
+checkpoint size counts ticks on a fixed schedule, not log activity. Successive
+checkpoints are prefix-consistent, so C2SP witnesses can check them against each
+other. Verification uses the receipt and the verifier's own trust file, never
+the writer's config, keys or RPC. Config files hold references, never secrets.
 """
 
+import hashlib
 import json
 import os
 import tomllib
@@ -27,7 +32,8 @@ BUILTIN = ("none", "witness", "rfc3161", "evm")
 CONFIG_ENV = "ATTESTIX_ANCHORING_CONFIG"
 ENTRY_POINT_GROUP = "attestix.anchor_providers"
 _CONFIG_KEYS = {"anchoring", "provider", "verify"}
-_TRUST_KEYS = ("witness", "rfc3161", "evm")
+_TRUST_KEYS = ("log", "witness", "rfc3161", "evm")
+CHECKPOINT_TYPE = "attestix.anchor-checkpoint/v1"
 STATES = ("VERIFIED", "PENDING", "STALE", "UNVERIFIED", "NOT ANCHORED", "NOT CONFIGURED", "INVALID")
 
 
@@ -105,8 +111,61 @@ def _fail(name, kind, detail, error="permanent") -> dict:
     return {"ok": False, "instance": name, "provider": kind, "error": error, "detail": str(detail)[:300]}
 
 
-def publish(record: dict, cfg: Optional[dict] = None) -> List[dict]:
-    """Publish one public record to every configured provider, independently.
+def native_available() -> bool:
+    try:
+        _native()
+    except RuntimeError:
+        return False
+    return True
+
+
+def origin(signer, cfg: Optional[dict] = None) -> str:
+    """The log's origin line (also its key name). Set ``[anchoring] origin`` to a
+    stable URL-like name before registering with witnesses."""
+    return (cfg or {}).get("anchoring", {}).get("origin") or f"attestix/{signer.did}"
+
+
+def log_vkey(signer, cfg: Optional[dict] = None) -> str:
+    """C2SP verifier key of the deployment log, for witnesses and trust files."""
+    from attestix.auth.crypto import public_key_to_bytes
+
+    return _native().log_vkey(origin(signer, cfg), public_key_to_bytes(signer.public_key()))
+
+
+def tick_roots(data: dict) -> List[str]:
+    # ponytail: the deployment log is the list of stored ticks; pruning ticks
+    # would break it, so log retention must keep tick roots (they are 32 bytes).
+    return [t["anchor"]["root"] for t in data.get("anchor_ticks", [])]
+
+
+def deployment_checkpoint(data: dict, signer, cfg: Optional[dict] = None) -> dict:
+    """Sign the deployment checkpoint over every stored tick root. Returns the
+    publish input ``{"checkpoint", "index", "leaves"}`` for the newest tick."""
+    from attestix.auth.crypto import public_key_to_bytes
+
+    leaves = tick_roots(data)
+    body = _native().checkpoint_body(origin(signer, cfg), leaves)
+    note = _native().checkpoint_note(body, public_key_to_bytes(signer.public_key()), signer.sign_bytes(body))
+    return {"checkpoint": note, "index": len(leaves) - 1, "leaves": leaves}
+
+
+def public_bundle(bundle: dict) -> dict:
+    """What `attestix anchor -o` writes: the checkpoint and the newest tick's inclusion proof."""
+    import attestix_core
+
+    leaves = [bytes.fromhex(x) for x in bundle["leaves"]]
+    proof = attestix_core.inclusion_proof(leaves, bundle["index"])
+    return {"type": CHECKPOINT_TYPE, "checkpoint": bundle["checkpoint"], "leaf": bundle["leaves"][bundle["index"]],
+            "index": bundle["index"], "inclusion": [p.hex() for p in proof]}
+
+
+def checkpoint_digest(note: str) -> bytes:
+    """SHA-256 of the checkpoint body: the value providers anchor."""
+    return hashlib.sha256(note.split("\n\n", 1)[0].encode() + b"\n").digest()
+
+
+def publish(bundle: dict, cfg: Optional[dict] = None) -> List[dict]:
+    """Publish the deployment checkpoint to every configured provider, independently.
 
     Returns one result per provider: ``{"ok", "instance", "provider", "status",
     "receipt"}`` or ``{"ok": False, ..., "error", "detail"}``. One failure never
@@ -119,10 +178,10 @@ def publish(record: dict, cfg: Optional[dict] = None) -> List[dict]:
         kind = table.get("type")
         try:
             if kind in BUILTIN:
-                out = _native().publish(name, _dumps(table), json.dumps(record), journal_path(cfg))
+                out = _native().publish(name, _dumps(table), json.dumps(bundle), journal_path(cfg))
                 results.append(json.loads(out))
             else:
-                receipt = _plugin(kind)(name, table).publish(bytes.fromhex(record["root"]), record)
+                receipt = _plugin(kind)(name, table).publish(checkpoint_digest(bundle["checkpoint"]), bundle)
                 results.append({"ok": True, "instance": name, "provider": kind,
                                 "status": receipt.get("status", "final"), "receipt": receipt})
         except Exception as e:  # a broken provider must not stop the others
@@ -228,11 +287,27 @@ def refresh_pending(data: dict, cfg: Optional[dict] = None) -> List[tuple]:
     return out
 
 
+def _prefix_matches(data: dict, note: str) -> bool:
+    """The anchored checkpoint is a prefix of the local deployment log."""
+    import attestix_core
+
+    info = json.loads(_native().checkpoint_info(note))
+    leaves = [bytes.fromhex(x) for x in tick_roots(data)[: info["size"]]]
+    return len(leaves) == info["size"] and attestix_core.merkle_root(leaves).hex() == info["root"]
+
+
 def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dict] = None,
                  offline: bool = False, policy: Optional[dict] = None, interval_s: int = 3600,
-                 configured: bool = False, now: Optional[datetime] = None) -> dict:
+                 configured: bool = False, now: Optional[datetime] = None, log_key: Optional[str] = None) -> dict:
     """Anchoring section of ``attestix audit``: find tick openings for this
-    agent's log, verify each opening and each receipt, apply the verify policy."""
+    agent's log, verify each opening and each receipt, apply the verify policy.
+
+    ``log_key`` (this deployment's log vkey) is trusted when the trust file
+    names no log. Every anchored checkpoint must be a prefix of the local
+    deployment log, so a rewritten tick history is reported as INVALID."""
+    trust = dict(trust or {})
+    if log_key and not trust.get("log"):
+        trust["log"] = [{"vkey": log_key}]
     entries = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
     log_id = cp.log_id_for(entries)
     now = now or datetime.now(timezone.utc)
@@ -248,7 +323,15 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
               and cp.verify_checkpoint(opening["checkpoint"], server_did, log_id, entries)["status"] not in cp.FAILED)
         if not ok:
             problems.append(f"tick {record.get('time')}: opening, record or checkpoint does not verify")
-        ticks.append((record, opening["checkpoint"].get("tree_size", 0), ok, _latest_per_instance(tick.get("receipts", []))))
+        receipts = _latest_per_instance(tick.get("receipts", []))
+        try:
+            forked = [r for r in receipts if r.get("checkpoint") and not _prefix_matches(data, r["checkpoint"])]
+        except (RuntimeError, ValueError):
+            forked = []
+        if forked:
+            ok = False
+            problems.append(f"tick {record.get('time')}: anchored checkpoint is not a prefix of the local deployment log")
+        ticks.append((record, opening["checkpoint"].get("tree_size", 0), ok, receipts))
 
     report = {"state": "NOT ANCHORED" if configured else "NOT CONFIGURED", "policy": policy.get("policy", "any"),
               "entries": len(entries), "covered": 0, "newest_anchored": None, "receipts": [],

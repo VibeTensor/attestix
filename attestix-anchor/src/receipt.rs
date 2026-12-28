@@ -1,6 +1,6 @@
-//! Public tick record, anchor receipts and strict parsing.
+//! Public deployment checkpoint, anchor receipts and strict parsing.
 //!
-//! The record is the only data any provider sees. A receipt carries the record
+//! The checkpoint is the only data any provider sees. A receipt carries it
 //! and a provider proof; it never carries its own trust (keys, attesters, roots
 //! come from the verifier's trust file).
 
@@ -8,15 +8,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::engine::general_purpose::URL_SAFE;
-use base64::Engine;
-use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 pub const RECEIPT_TYPE: &str = "attestix.anchor-receipt/v1";
-pub const RECORD_TYPE: &str = "attestix.anchor/v1";
 pub const MAX_INPUT: usize = 256 * 1024;
 pub const MAX_STRING: usize = 64 * 1024;
 
@@ -42,57 +38,87 @@ impl Root {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Cosignature {
-    pub did: String,
-    pub signature: String,
+/// What a provider may see: the deployment log's signed C2SP checkpoint, and
+/// the tick roots it covers (salted, so they reveal nothing). Per-agent
+/// checkpoints stay private inside each tick.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PublicCheckpoint {
+    pub note: String,
+    /// The tick root this publish is for, and its index in the deployment log.
+    pub leaf: Root,
+    pub index: u64,
+    pub leaves: Vec<[u8; 32]>,
+    pub parsed_size: u64,
+    pub digest: [u8; 32],
 }
 
-/// The public tick record (`attestix.anchor/v1`). Nothing else leaves the host.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PublicRecord {
-    #[serde(rename = "type")]
-    pub record_type: String,
-    pub root: String,
-    pub time: String,
-    pub signer: String,
-    pub signature: String,
-    #[serde(default)]
-    pub witnesses: Vec<Cosignature>,
+struct CheckpointIn {
+    checkpoint: String,
+    index: u64,
+    leaves: Vec<String>,
 }
 
-impl PublicRecord {
-    pub fn parse(text: &str) -> Result<PublicRecord, String> {
+impl PublicCheckpoint {
+    /// From `{"checkpoint": note, "index": n, "leaves": [hex...]}`; the note
+    /// must cover exactly these leaves.
+    pub fn parse(text: &str) -> Result<PublicCheckpoint, String> {
         check_strict(text)?;
-        let r: PublicRecord =
-            serde_json::from_str(text).map_err(|e| format!("record: {}", clean(&e)))?;
-        r.check()?;
-        Ok(r)
+        let c: CheckpointIn =
+            serde_json::from_str(text).map_err(|e| format!("checkpoint: {}", clean(&e)))?;
+        let leaves = c
+            .leaves
+            .iter()
+            .map(|l| Root::from_hex(l).map(|r| r.0))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(c.checkpoint, c.index, leaves)
     }
 
-    pub fn check(&self) -> Result<(), String> {
-        if self.record_type != RECORD_TYPE {
-            return Err(format!("record type must be {RECORD_TYPE}"));
+    pub fn new(
+        note: String,
+        index: u64,
+        leaves: Vec<[u8; 32]>,
+    ) -> Result<PublicCheckpoint, String> {
+        let (_, p) = crate::note::parse(&note).map_err(|(_, m)| m)?;
+        if p.size != leaves.len() as u64 || p.root != crate::note::root_of(&leaves) {
+            return Err("checkpoint does not cover the given leaves".into());
         }
-        Root::from_hex(&self.root)?;
-        parse_time(&self.time)?;
-        Ok(())
+        let leaf = Root(
+            *leaves
+                .get(index as usize)
+                .ok_or("index is outside the log")?,
+        );
+        Ok(PublicCheckpoint {
+            note,
+            leaf,
+            index,
+            parsed_size: p.size,
+            digest: p.digest(),
+            leaves,
+        })
     }
 
-    pub fn root(&self) -> Result<Root, String> {
-        Root::from_hex(&self.root)
+    /// Hex of the anchored value, SHA-256 of the checkpoint body; journal key.
+    pub fn key(&self) -> String {
+        hex::encode(self.digest)
     }
 
-    /// The signed part, exactly as `attestix.audit.privacy.anchor_tick` signs it.
-    pub fn body(&self) -> Value {
-        json!({"type": self.record_type, "root": self.root, "time": self.time, "signer": self.signer})
+    pub fn inclusion(&self) -> Inclusion {
+        let proof =
+            crate::note::inclusion_proof(&self.leaves, self.index as usize).unwrap_or_default();
+        Inclusion {
+            index: self.index,
+            proof: proof.iter().map(hex::encode).collect(),
+        }
     }
+}
 
-    pub fn signature_valid(&self) -> bool {
-        verify_json(&self.signer, &self.body(), &self.signature)
-    }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Inclusion {
+    pub index: u64,
+    pub proof: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -105,8 +131,10 @@ pub struct Receipt {
     pub instance: String,
     pub root: String,
     pub hash_alg: String,
-    /// None only for legacy EAS anchors, which predate tick records.
-    pub record: Option<PublicRecord>,
+    /// The signed deployment checkpoint and the tick root's inclusion proof.
+    /// None only for legacy EAS anchors, which predate the deployment log.
+    pub checkpoint: Option<String>,
+    pub inclusion: Option<Inclusion>,
     pub status: String,
     pub created: String,
     pub proof: Map<String, Value>,
@@ -116,7 +144,7 @@ impl Receipt {
     pub fn new(
         provider: &str,
         instance: &str,
-        record: &PublicRecord,
+        cp: &PublicCheckpoint,
         final_: bool,
         proof: Map<String, Value>,
     ) -> Receipt {
@@ -125,9 +153,10 @@ impl Receipt {
             provider: provider.into(),
             provider_version: 1,
             instance: instance.into(),
-            root: record.root.clone(),
+            root: cp.leaf.hex(),
             hash_alg: "sha-256".into(),
-            record: Some(record.clone()),
+            checkpoint: Some(cp.note.clone()),
+            inclusion: Some(cp.inclusion()),
             status: if final_ { "final" } else { "pending" }.into(),
             created: rfc3339(now()),
             proof,
@@ -155,10 +184,12 @@ impl Receipt {
             return Err("status must be final or pending".into());
         }
         Root::from_hex(&r.root)?;
-        if let Some(rec) = &r.record {
-            rec.check()?;
-            if rec.root != r.root {
-                return Err("receipt root does not match its record".into());
+        if r.checkpoint.is_some() != r.inclusion.is_some() {
+            return Err("checkpoint and inclusion come together".into());
+        }
+        if let Some(inc) = &r.inclusion {
+            if inc.proof.len() > 64 || inc.proof.iter().any(|h| Root::from_hex(h).is_err()) {
+                return Err("inclusion proof must be at most 64 hashes of 32 bytes".into());
             }
         }
         Ok(r)
@@ -267,52 +298,6 @@ pub fn check_strict(text: &str) -> Result<(), String> {
         }
     })?;
     de.end().map_err(|_| "trailing data after JSON".to_string())
-}
-
-// --- signatures (Attestix canonical JSON, Ed25519, base64url) ----------------
-
-/// Sorted keys, no whitespace, raw UTF-8: `auth.crypto.canonicalize_json` for ASCII content.
-pub fn canonical(v: &Value) -> Vec<u8> {
-    serde_json::to_vec(v).expect("value serialises")
-}
-
-pub fn did_key_ed25519(did: &str) -> Result<[u8; 32], String> {
-    let rest = did
-        .strip_prefix("did:key:z")
-        .ok_or("not an Ed25519 did:key")?;
-    let b = bs58::decode(rest)
-        .into_vec()
-        .map_err(|_| "did:key is not base58")?;
-    if b.len() != 34 || b[0] != 0xed || b[1] != 0x01 {
-        return Err("not an Ed25519 did:key".into());
-    }
-    Ok(b[2..].try_into().unwrap())
-}
-
-pub fn ed25519_did_key(pk: &[u8; 32]) -> String {
-    let mut b = vec![0xed, 0x01];
-    b.extend_from_slice(pk);
-    format!("did:key:z{}", bs58::encode(b).into_string())
-}
-
-pub fn sign_json(key: &SigningKey, body: &Value) -> String {
-    URL_SAFE.encode(key.sign(&canonical(body)).to_bytes())
-}
-
-pub fn verify_json(did: &str, body: &Value, sig_b64: &str) -> bool {
-    let Ok(pk) = did_key_ed25519(did) else {
-        return false;
-    };
-    let Ok(vk) = VerifyingKey::from_bytes(&pk) else {
-        return false;
-    };
-    let Ok(sig) = URL_SAFE.decode(sig_b64) else {
-        return false;
-    };
-    let Ok(sig) = Signature::from_slice(&sig) else {
-        return false;
-    };
-    vk.verify(&canonical(body), &sig).is_ok()
 }
 
 // --- time --------------------------------------------------------------------
@@ -454,13 +439,5 @@ mod tests {
         assert!(check_strict(&format!(r#"{{"a":"{}"}}"#, "x".repeat(MAX_STRING + 1))).is_err());
         assert!(check_strict(&" ".repeat(MAX_INPUT + 1)).is_err());
         assert!(check_strict(r#"{"a":1} {"#).is_err());
-    }
-
-    #[test]
-    fn did_key_round_trips() {
-        let pk = [7u8; 32];
-        assert_eq!(did_key_ed25519(&ed25519_did_key(&pk)).unwrap(), pk);
-        assert!(did_key_ed25519("did:key:zQ3s").is_err());
-        assert!(did_key_ed25519("did:web:x").is_err());
     }
 }

@@ -435,7 +435,7 @@ impl EvmPublisher {
         Ok(if v.is_null() { None } else { Some(v) })
     }
 
-    fn call_data(&self, root: &Root, record: &PublicRecord) -> ([u8; 20], Vec<u8>) {
+    fn call_data(&self, root: &Root) -> ([u8; 20], Vec<u8>) {
         match self.mode {
             EvmMode::Calldata => (self.signer.address(), [&MAGIC[..], &root.0].concat()),
             EvmMode::Contract => (
@@ -443,7 +443,8 @@ impl EvmPublisher {
                 [&selector("anchor(bytes32)")[..], &root.0].concat(),
             ),
             EvmMode::Eas => {
-                let data = eas_data(&root.0, "anchor_tick", "", &record.signer);
+                // Only the checkpoint digest; the legacy id and DID fields stay empty.
+                let data = eas_data(&root.0, "attestix_checkpoint", "", "");
                 (
                     self.contract.unwrap(),
                     eas_attest_call(&self.schema_uid.unwrap(), &self.signer.address(), &data),
@@ -472,7 +473,7 @@ impl EvmPublisher {
 
     fn receipt(
         &self,
-        record: &PublicRecord,
+        base: &Receipt,
         d: &Map<String, Value>,
         extra: Map<String, Value>,
         final_: bool,
@@ -492,7 +493,11 @@ impl EvmPublisher {
             p.insert("schema_uid".into(), json!(ahex(&s)));
         }
         p.extend(extra);
-        Receipt::new("evm", &self.name, record, final_, p)
+        let mut r = base.clone();
+        r.proof = p;
+        r.status = if final_ { "final" } else { "pending" }.into();
+        r.created = rfc3339(now());
+        r
     }
 
     fn is_final(&self, block: u64) -> Result<bool, AnchorError> {
@@ -510,13 +515,14 @@ impl EvmPublisher {
 
     fn finish(
         &self,
-        record: &PublicRecord,
+        base: &Receipt,
+        key: &str,
         d: &Map<String, Value>,
         rcpt: &Value,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
         if qty(&rcpt["status"]).ok() != Some(1) {
-            let _ = journal.record(self.entry(&record.root, State::Failed, d));
+            let _ = journal.record(self.entry(key, State::Failed, d));
             return Err(AnchorError::Permanent("anchor transaction reverted".into()));
         }
         let block = qty(&rcpt["blockNumber"]).map_err(AnchorError::Retryable)? as u64;
@@ -546,15 +552,11 @@ impl EvmPublisher {
             }
         }
         let fin = self.is_final(block)?;
-        let receipt = self.receipt(record, d, extra, fin);
+        let receipt = self.receipt(base, d, extra, fin);
         let mut d2 = d.clone();
         d2.insert("receipt".into(), serde_json::to_value(&receipt).unwrap());
         journal
-            .record(self.entry(
-                &record.root,
-                if fin { State::Final } else { State::Pending },
-                &d2,
-            ))
+            .record(self.entry(key, if fin { State::Final } else { State::Pending }, &d2))
             .map_err(AnchorError::Retryable)?;
         Ok(if fin {
             Outcome::Final(receipt)
@@ -566,7 +568,8 @@ impl EvmPublisher {
     /// Send the journalled bytes. Safe to repeat: same bytes, same nonce, same hash.
     fn send(
         &self,
-        record: &PublicRecord,
+        base: &Receipt,
+        key: &str,
         d: &Map<String, Value>,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
@@ -585,9 +588,9 @@ impl EvmPublisher {
                 .any(|k| m.contains(k));
                 if !known {
                     if let Some(r) = self.tx_receipt(&hash)? {
-                        return self.finish(record, d, &r, journal);
+                        return self.finish(base, key, d, &r, journal);
                     }
-                    let _ = journal.record(self.entry(&record.root, State::Failed, d));
+                    let _ = journal.record(self.entry(key, State::Failed, d));
                     return Err(AnchorError::Permanent(format!(
                         "node rejected the anchor transaction: {m}"
                     )));
@@ -600,7 +603,7 @@ impl EvmPublisher {
             }
             Err(e) => {
                 journal
-                    .record(self.entry(&record.root, State::Submitted, d))
+                    .record(self.entry(key, State::Submitted, d))
                     .map_err(AnchorError::Retryable)?;
                 return Err(AnchorError::Unknown(format!(
                     "{}; will look the transaction up before any resend",
@@ -609,15 +612,15 @@ impl EvmPublisher {
             }
         }
         journal
-            .record(self.entry(&record.root, State::Submitted, d))
+            .record(self.entry(key, State::Submitted, d))
             .map_err(AnchorError::Retryable)?;
         let deadline = Instant::now() + self.receipt_wait;
         loop {
             if let Some(r) = self.tx_receipt(&hash)? {
-                return self.finish(record, d, &r, journal);
+                return self.finish(base, key, d, &r, journal);
             }
             if Instant::now() >= deadline {
-                return Ok(Outcome::Pending(self.receipt(record, d, Map::new(), false)));
+                return Ok(Outcome::Pending(self.receipt(base, d, Map::new(), false)));
             }
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -653,12 +656,15 @@ impl AnchorPublisher for EvmPublisher {
 
     fn publish(
         &self,
-        record: &PublicRecord,
+        cp: &PublicCheckpoint,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
-        let root = record.root().map_err(AnchorError::Permanent)?;
+        // Anchor SHA-256 of the checkpoint body (origin, size, root).
+        let root = Root(cp.digest);
+        let key = cp.key();
+        let tmpl = Receipt::new("evm", &self.name, cp, false, Map::new());
         self.check_chain()?;
-        if let Some(e) = journal.latest(&self.name, &record.root) {
+        if let Some(e) = journal.latest(&self.name, &key) {
             match e.state {
                 State::Final => return journal_receipt(&e).map(Outcome::Final),
                 State::Failed => {}
@@ -667,9 +673,9 @@ impl AnchorPublisher for EvmPublisher {
                     if let Some(r) =
                         self.tx_receipt(e.data["tx_hash"].as_str().unwrap_or_default())?
                     {
-                        return self.finish(record, &e.data, &r, journal);
+                        return self.finish(&tmpl, &key, &e.data, &r, journal);
                     }
-                    return self.send(record, &e.data, journal);
+                    return self.send(&tmpl, &key, &e.data, journal);
                 }
             }
         }
@@ -680,7 +686,7 @@ impl AnchorPublisher for EvmPublisher {
             )));
         }
         let from = self.signer.address();
-        let (to, data) = self.call_data(&root, record);
+        let (to, data) = self.call_data(&root);
         let nonce = qty(&self.call("eth_getTransactionCount", json!([ahex(&from), "pending"]))?)
             .map_err(AnchorError::Retryable)? as u64;
         let base =
@@ -727,9 +733,9 @@ impl AnchorPublisher for EvmPublisher {
         d.insert("nonce".into(), json!(nonce));
         d.insert("max_cost_wei".into(), json!(cost.to_string()));
         journal
-            .record(self.entry(&record.root, State::Prepared, &d))
+            .record(self.entry(&key, State::Prepared, &d))
             .map_err(AnchorError::Retryable)?;
-        self.send(record, &d, journal)
+        self.send(&tmpl, &key, &d, journal)
     }
 
     fn refresh(
@@ -737,16 +743,22 @@ impl AnchorPublisher for EvmPublisher {
         pending: &Receipt,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
-        let record = pending
-            .record
-            .as_ref()
-            .ok_or_else(|| AnchorError::Permanent("receipt has no record".into()))?;
+        let note = pending
+            .checkpoint
+            .as_deref()
+            .ok_or_else(|| AnchorError::Permanent("receipt has no checkpoint".into()))?;
+        let key = hex::encode(
+            crate::note::parse(note)
+                .map_err(|(_, m)| AnchorError::Permanent(m))?
+                .1
+                .digest(),
+        );
         self.check_chain()?;
         let hash = pending
             .proof_str("tx_hash")
             .map_err(AnchorError::Permanent)?;
         let d = journal
-            .latest(&self.name, &record.root)
+            .latest(&self.name, &key)
             .map(|e| e.data)
             .unwrap_or_else(|| {
                 let mut m = Map::new();
@@ -754,7 +766,7 @@ impl AnchorPublisher for EvmPublisher {
                 m
             });
         match self.tx_receipt(hash)? {
-            Some(r) => self.finish(record, &d, &r, journal),
+            Some(r) => self.finish(pending, &key, &d, &r, journal),
             None => Err(AnchorError::Retryable("transaction not found (dropped or reorged); the next publish resends the same bytes".into())),
         }
     }
@@ -806,7 +818,9 @@ const EAS_KEYS: &[&str] = &[
     "attestation_uid",
 ];
 
-pub fn verify(r: &Receipt, trust: &Trust, offline: bool) -> Verification {
+/// `digest` is the anchored value: SHA-256 of the checkpoint body, or the
+/// artifact hash for legacy anchors.
+pub fn verify(r: &Receipt, digest: &[u8; 32], trust: &Trust, offline: bool) -> Verification {
     let Ok(chain_id) = r.proof_u64("chain_id") else {
         return Verification::of(r, Mode::Online, Status::Invalid, "proof.chain_id missing");
     };
@@ -843,7 +857,7 @@ pub fn verify(r: &Receipt, trust: &Trust, offline: bool) -> Verification {
         Ok(rpc) => rpc,
         Err(e) => return on(Status::Unavailable, &e),
     };
-    match verify_online(r, chain, &rpc) {
+    match verify_online(r, digest, chain, &rpc) {
         Ok(v) => v,
         Err(VErr::Down(m)) => on(Status::Unavailable, &m),
         Err(VErr::Fail(s, m)) => on(s, &m),
@@ -951,7 +965,12 @@ fn trusted_attester(chain: &TrustedChain, who: &str, t: i64) -> bool {
     })
 }
 
-fn verify_online(r: &Receipt, chain: &TrustedChain, rpc: &Rpc) -> Result<Verification, VErr> {
+fn verify_online(
+    r: &Receipt,
+    digest: &[u8; 32],
+    chain: &TrustedChain,
+    rpc: &Rpc,
+) -> Result<Verification, VErr> {
     let id = qty(&rpc.call("eth_chainId", json!([])).map_err(down)?).map_err(VErr::Down)?;
     if id != u128::from(chain.chain_id) {
         return Err(VErr::Down(format!(
@@ -959,7 +978,7 @@ fn verify_online(r: &Receipt, chain: &TrustedChain, rpc: &Rpc) -> Result<Verific
             chain.chain_id
         )));
     }
-    let root = Root::from_hex(&r.root).map_err(|e| fail(Status::Invalid, &e))?;
+    let root = Root(*digest);
     let mode = r.proof_str("mode").map_err(|e| fail(Status::Invalid, &e))?;
     let keys = match mode {
         "calldata" => CALLDATA_KEYS,
@@ -1204,7 +1223,8 @@ pub fn legacy_receipt(entry: &Value) -> Result<Receipt, String> {
         instance: "legacy".into(),
         root,
         hash_alg: "sha-256".into(),
-        record: None,
+        checkpoint: None,
+        inclusion: None,
         status: "final".into(),
         created: s("anchored_at").unwrap_or("").chars().take(64).collect(),
         proof: p,

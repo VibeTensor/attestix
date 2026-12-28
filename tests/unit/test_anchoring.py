@@ -43,12 +43,13 @@ def _log(n=3):
 
 @pytest.fixture
 def witness(tmp_path):
-    """The real witness service, in process, allowing this instance's DID."""
+    """The real C2SP witness service, in process, knowing this deployment's log key."""
     svc = get_service(ProvenanceService)
     key = tmp_path / "witness.key"
     key.write_text(os.urandom(32).hex())
-    addr, did = attestix_anchor.witness_serve("127.0.0.1:0", str(key), [svc._server_did], str(tmp_path / "witness.log"))
-    return f"http://{addr}/v1", did
+    addr, vkey = attestix_anchor.witness_serve("127.0.0.1:0", str(key), "witness.test", [anchoring.log_vkey(svc._signer)],
+                                               str(tmp_path / "witness.state"), str(tmp_path / "witness.log"))
+    return f"http://{addr}/v1", vkey
 
 
 def _config(tmp_path, providers, extra=""):
@@ -87,16 +88,17 @@ class TestTickWiring:
         r = _run(["anchor", "-o", str(out)])
         assert r.exit_code == 1, "a failed provider is reported"
         record = json.loads(out.read_text())
-        assert record["type"] == "attestix.anchor/v1"
+        assert record["type"] == "attestix.anchor-checkpoint/v1"
         tick = load_provenance()["anchor_ticks"][-1]
         assert [x["instance"] for x in tick["receipts"]] == ["office"], "one failure never blocks another"
-        assert tick["receipts"][0]["root"] == record["root"]
+        assert tick["receipts"][0]["root"] == record["leaf"] == tick["anchor"]["root"]
 
     def test_service_publish_callable_stores_receipts(self, tmp_path, witness):
         url, _ = witness
         cfg = anchoring.load_config(_config(tmp_path, {"office": {"type": "witness", "url": url, "allow_private": True}}))
         svc = _log(1)
-        record = svc.anchor_tick(publish=lambda rec: anchoring.publish(rec, cfg))
+        record = svc.anchor_tick(publish=lambda rec: anchoring.publish(
+            anchoring.deployment_checkpoint(load_provenance(), svc._signer), cfg))
         assert load_provenance()["anchor_ticks"][-1]["receipts"][0]["root"] == record["root"]
 
     def test_bad_config_is_an_error_not_a_fallback(self, tmp_path):
@@ -107,7 +109,7 @@ class TestTickWiring:
         with pytest.raises(ValueError):
             anchoring.load_config(path)
         cfg = anchoring.load_config(_config(tmp_path, {"p": {"type": "witness", "url": "https://w/v1", "typo": 1}}))
-        res = anchoring.publish({"type": "attestix.anchor/v1"}, cfg)
+        res = anchoring.publish({"checkpoint": "x", "index": 0, "leaves": []}, cfg)
         assert res[0]["ok"] is False
 
 
@@ -122,7 +124,7 @@ class TestAudit:
 
     def test_verified_with_trust_file(self, tmp_path, witness):
         wdid = self._anchored(tmp_path, witness)
-        _trust(tmp_path, f'[[witness]]\ndid = "{wdid}"\n')
+        _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n')
         r = _run(["audit", AGENT, "--require-anchor"])
         assert r.exit_code == 0, r.output
         assert "Anchoring: VERIFIED (policy any)" in r.output
@@ -134,7 +136,7 @@ class TestAudit:
 
     def test_new_entries_show_as_not_anchored(self, tmp_path, witness):
         wdid = self._anchored(tmp_path, witness)
-        _trust(tmp_path, f'[[witness]]\ndid = "{wdid}"\n')
+        _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n')
         _log(2)
         r = _run(["audit", AGENT])
         assert "Covers 3 of 5 entries" in r.output and "2 entries not yet anchored" in r.output
@@ -149,12 +151,13 @@ class TestAudit:
 
     def test_invalid_receipt_shown_and_strict_fails(self, tmp_path, witness):
         wdid = self._anchored(tmp_path, witness)
-        _trust(tmp_path, f'[[witness]]\ndid = "{wdid}"\n')
+        _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n')
         data = load_provenance()
         tick = data["anchor_ticks"][-1]
         forged = json.loads(json.dumps(tick["receipts"][0]))
         forged["instance"] = "forged"
-        forged["proof"]["witnessed_at"] = "2020-01-01T00:00:00Z"
+        line = forged["proof"]["cosignatures"][0]
+        forged["proof"]["cosignatures"][0] = line[:-8] + ("A" if line[-8] != "A" else "B") + line[-7:]
         tick["receipts"].append(forged)
         config.save_provenance(data)
         r = _run(["audit", AGENT])
@@ -162,12 +165,31 @@ class TestAudit:
         r = _run(["audit", AGENT, "--strict"])
         assert r.exit_code == 1 and "Anchoring: INVALID" in r.output
 
+    def test_output_is_the_c2sp_checkpoint_only(self, tmp_path, witness):
+        self._anchored(tmp_path, witness)
+        out = json.loads((tmp_path / "a.json").read_text())
+        assert set(out) == {"type", "checkpoint", "leaf", "index", "inclusion"}
+        body = out["checkpoint"].split("\n\n")[0].split("\n")
+        assert body[0].startswith("attestix/did:key:") and body[1] == "1" and len(body) == 3
+        assert AGENT not in json.dumps(out) and "log_id" not in json.dumps(out)
+
+    def test_rewritten_tick_history_is_invalid(self, tmp_path, witness):
+        wdid = self._anchored(tmp_path, witness)
+        _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n')
+        assert _run(["anchor", "-o", str(tmp_path / "b.json")]).exit_code == 0
+        data = load_provenance()
+        data["anchor_ticks"][0]["anchor"]["root"] = "00" * 32
+        config.save_provenance(data)
+        r = _run(["audit", AGENT, "--strict"])
+        assert r.exit_code == 1 and "not a prefix of the local deployment log" in r.output, r.output
+
     def test_stale_and_not_configured_states(self, tmp_path, witness):
         wdid = self._anchored(tmp_path, witness)
         svc = get_service(ProvenanceService)
-        trust = {"witness": [{"did": wdid}]}
+        trust = {"witness": [{"vkey": wdid}]}
         later = datetime.now(timezone.utc) + timedelta(hours=3)
-        rep = anchoring.audit_report(load_provenance(), AGENT, svc._server_did, trust, now=later, configured=True)
+        rep = anchoring.audit_report(load_provenance(), AGENT, svc._server_did, trust, now=later, configured=True,
+                                     log_key=anchoring.log_vkey(svc._signer))
         assert rep["state"] == "STALE"
         rep = anchoring.audit_report(load_provenance(), "attestix:other", svc._server_did, trust)
         assert rep["state"] == "NOT CONFIGURED"
@@ -186,14 +208,15 @@ class TestVerification:
         cfg = anchoring.load_config(_config(tmp_path, {"office": {"type": "witness", "url": url, "allow_private": True}}))
         svc = _log(1)
         record = svc.anchor_tick()
-        receipt = anchoring.publish(record, cfg)[0]["receipt"]
+        receipt = anchoring.publish(anchoring.deployment_checkpoint(load_provenance(), svc._signer), cfg)[0]["receipt"]
         (tmp_path / "r.json").write_text(json.dumps(receipt))
+        (tmp_path / "t.json").write_text(json.dumps({"log": [{"vkey": anchoring.log_vkey(svc._signer)}], "witness": [{"vkey": wdid}]}))
         code = ("import json,sys,attestix_anchor as a; r=open(sys.argv[1]).read(); "
-                "print(json.loads(a.verify(r, sys.argv[2], json.dumps({'witness': [{'did': sys.argv[3]}]}), True))['status'])")
+                "print(json.loads(a.verify(r, sys.argv[2], open(sys.argv[3]).read(), True))['status'])")
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path / "empty")}
         if "SYSTEMROOT" in os.environ:
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-        out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path / "r.json"), record["root"], wdid],
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path / "r.json"), record["root"], str(tmp_path / "t.json")],
                              env=env, capture_output=True, text=True, check=True, cwd=str(tmp_path))
         assert out.stdout.strip() == "verified"
 
@@ -231,12 +254,15 @@ class TestVerification:
 
         monkeypatch.setattr(anchoring.metadata, "entry_points", lambda group: [EP()] if group == anchoring.ENTRY_POINT_GROUP else [])
         cfg = anchoring.load_config(_config(tmp_path, {"s": {"type": "stamp", "x": 1}}))
-        res = anchoring.publish({"root": "ab" * 32}, cfg)
+        svc = _log(1)
+        svc.anchor_tick()
+        bundle = anchoring.deployment_checkpoint(load_provenance(), svc._signer)
+        res = anchoring.publish(bundle, cfg)
         assert res[0]["ok"] and calls == [("s", {"type": "stamp", "x": 1})]
         assert anchoring.verify(res[0]["receipt"], "ab" * 32, {"stamp": "yes"})["status"] == "verified"
         assert calls[-1] == ("s", {}), "verify never gets writer config"
         assert anchoring.verify({"provider": "nope", "instance": "n"}, "ab" * 32, {})["status"] == "unsupported"
-        res = anchoring.publish({"root": "ab" * 32}, anchoring.load_config(_config(tmp_path, {"n": {"type": "nope"}})))
+        res = anchoring.publish(bundle, anchoring.load_config(_config(tmp_path, {"n": {"type": "nope"}})))
         assert res[0]["ok"] is False and "entry point" in res[0]["detail"]
 
 
@@ -262,7 +288,7 @@ def test_multi_anchor_tsa_and_evm_end_to_end(tmp_path, witness):
                   "allow_private": True, "confirmations": 1000, "receipt_wait_secs": 5},
     }, '\n[verify]\npolicy = "all"\ntrust_file = "anchor-trust.toml"\n')
     os.environ["ATX_TEST_RPC"] = os.environ["ANVIL_URL"]
-    _trust(tmp_path, f'[[witness]]\ndid = "{wdid}"\n\n[[rfc3161]]\nroots = ["{os.environ["TSA_ROOT"]}"]\n\n'
+    _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n\n[[rfc3161]]\nroots = ["{os.environ["TSA_ROOT"]}"]\n\n'
                      f'[[evm]]\nchain_id = 31337\nrpc_url = "{os.environ["ANVIL_URL"]}"\nallow_private = true\nconfirmations = 1000\n'
                      f'attesters = [{{address = "{acct.address}", valid_from = 2026-01-01}}]\n')
     _log(2)

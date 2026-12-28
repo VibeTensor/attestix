@@ -81,6 +81,22 @@ impl ureq::Resolver for Guard {
     }
 }
 
+fn classify(t: &ureq::Transport) -> NetError {
+    use ureq::ErrorKind::*;
+    let kind = format!("{:?}", t.kind()).to_lowercase();
+    match t.kind() {
+        InvalidUrl
+        | UnknownScheme
+        | Dns
+        | InsecureRequestHttpsOnly
+        | ConnectionFailed
+        | ProxyConnect
+        | InvalidProxyUrl
+        | ProxyUnauthorized => NetError::NotSent(kind),
+        _ => NetError::Ambiguous(kind),
+    }
+}
+
 pub struct Http {
     agent: ureq::Agent,
 }
@@ -136,21 +152,34 @@ impl Http {
                 Ok(out)
             }
             Err(ureq::Error::Status(code, _)) => Err(NetError::Status(code)),
-            Err(ureq::Error::Transport(t)) => {
-                use ureq::ErrorKind::*;
-                let kind = format!("{:?}", t.kind()).to_lowercase();
-                Err(match t.kind() {
-                    InvalidUrl
-                    | UnknownScheme
-                    | Dns
-                    | InsecureRequestHttpsOnly
-                    | ConnectionFailed
-                    | ProxyConnect
-                    | InvalidProxyUrl
-                    | ProxyUnauthorized => NetError::NotSent(kind),
-                    _ => NetError::Ambiguous(kind),
-                })
+            Err(ureq::Error::Transport(t)) => Err(classify(&t)),
+        }
+    }
+
+    /// Like `post`, but any HTTP status comes back with its (bounded) body.
+    pub fn post_any(
+        &self,
+        url: &str,
+        content_type: &str,
+        body: &[u8],
+        limit: u64,
+    ) -> Result<(u16, Vec<u8>), NetError> {
+        match self
+            .agent
+            .post(url)
+            .set("Content-Type", content_type)
+            .send_bytes(body)
+        {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => {
+                let code = r.status();
+                let mut out = Vec::new();
+                r.into_reader()
+                    .take(limit)
+                    .read_to_end(&mut out)
+                    .map_err(|_| NetError::Ambiguous("read".into()))?;
+                Ok((code, out))
             }
+            Err(ureq::Error::Transport(t)) => Err(classify(&t)),
         }
     }
 

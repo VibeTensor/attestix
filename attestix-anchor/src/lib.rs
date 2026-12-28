@@ -1,13 +1,14 @@
 //! Attestix portable anchoring (optional; the default provider is `none`).
 //!
-//! Only the public tick record (`type, root, time, signer, signature,
-//! witnesses`) reaches a provider. Receipts verify from the receipt and the
+//! Only the deployment log's signed C2SP checkpoint (origin, size, root over
+//! salted tick roots) reaches a provider. Receipts verify from the receipt and the
 //! verifier's own trust file: never the writer's keys, config, RPC or vendor.
 //! Python bindings are built by maturin with `--features python`.
 
 pub mod evm;
 pub mod journal;
 pub mod net;
+pub mod note;
 pub mod provider;
 pub mod receipt;
 pub mod rfc3161;
@@ -19,7 +20,7 @@ use serde_json::{json, Map, Value};
 
 use journal::Journal;
 use provider::*;
-use receipt::{PublicRecord, Receipt, Root};
+use receipt::{PublicCheckpoint, Receipt, Root};
 use trust::Trust;
 
 /// Provider `none`: anchoring off. Its receipt verifies as "not anchored", never Verified.
@@ -43,13 +44,13 @@ impl AnchorPublisher for NonePublisher {
     }
     fn publish(
         &self,
-        record: &PublicRecord,
+        cp: &PublicCheckpoint,
         _journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
         Ok(Outcome::Final(Receipt::new(
             "none",
             &self.name,
-            record,
+            cp,
             true,
             Map::new(),
         )))
@@ -94,34 +95,51 @@ pub fn build(name: &str, table: &Value) -> Result<Box<dyn AnchorPublisher>, Stri
 
 /// Verify one receipt for `root` against the verifier's trust. Never fails open.
 pub fn verify(r: &Receipt, root: &Root, trust: &Trust, offline: bool) -> Verification {
+    let v = |s, d: &str| Verification::of(r, Mode::Offline, s, d);
     if r.root != root.hex() {
-        return Verification::of(
-            r,
-            Mode::Offline,
-            Status::Invalid,
-            "receipt is for a different root",
-        );
+        return v(Status::Invalid, "receipt is for a different root");
     }
-    // Proofs bind the root; the instance signature binds the rest of the record.
-    if r.record.as_ref().is_some_and(|rec| !rec.signature_valid()) {
-        return Verification::of(
-            r,
-            Mode::Offline,
-            Status::Invalid,
-            "record signature does not verify",
-        );
+    if r.provider == "none" {
+        return v(Status::Unsupported, "not anchored");
     }
+    // The tick root must be in the deployment checkpoint, signed by a trusted
+    // log key; providers then attest to SHA-256 of that checkpoint body.
+    let (digest, note_text) = match (&r.checkpoint, &r.inclusion, r.provider.as_str()) {
+        (None, None, "legacy_eas") => (root.0, String::new()),
+        (Some(cp), Some(inc), p) if p != "legacy_eas" => {
+            let logs: Vec<String> = trust.log.iter().map(|l| l.vkey.clone()).collect();
+            let parsed = match note::check(cp, &logs) {
+                Ok(p) => p,
+                Err((s, m)) => return v(s, &m),
+            };
+            let proof: Result<Vec<[u8; 32]>, _> = inc
+                .proof
+                .iter()
+                .map(|h| Root::from_hex(h).map(|r| r.0))
+                .collect();
+            if !proof
+                .is_ok_and(|p| note::included(&root.0, inc.index, parsed.size, &parsed.root, &p))
+            {
+                return v(
+                    Status::Invalid,
+                    "tick root is not in the checkpointed deployment log",
+                );
+            }
+            // The witness checks its cosignature lines against the full signed note.
+            (parsed.digest(), cp.clone())
+        }
+        _ => {
+            return v(
+                Status::Invalid,
+                "receipt has no checkpoint and inclusion proof",
+            )
+        }
+    };
     match r.provider.as_str() {
-        "none" => Verification::of(r, Mode::Offline, Status::Unsupported, "not anchored"),
-        "witness" => witness::verify(r, trust),
-        "rfc3161" => rfc3161::verify(r, trust),
-        "evm" | "legacy_eas" => evm::verify(r, trust, offline),
-        _ => Verification::of(
-            r,
-            Mode::Offline,
-            Status::Unsupported,
-            "no verifier for this provider",
-        ),
+        "witness" => witness::verify(r, &note_text, trust),
+        "rfc3161" => rfc3161::verify(r, &digest, trust),
+        "evm" | "legacy_eas" => evm::verify(r, &digest, trust, offline),
+        _ => v(Status::Unsupported, "no verifier for this provider"),
     }
 }
 
@@ -151,7 +169,7 @@ pub fn verify_text(receipt: &str, root_hex: &str, trust: &Trust, offline: bool) 
 pub fn publish_json(
     name: &str,
     table: &Value,
-    record: &PublicRecord,
+    cp: &PublicCheckpoint,
     journal: &mut dyn Journal,
 ) -> Value {
     let kind = table
@@ -163,7 +181,7 @@ pub fn publish_json(
         .collect::<String>();
     let result = build(name, table)
         .map_err(AnchorError::Permanent)
-        .and_then(|p| p.publish(record, journal));
+        .and_then(|p| p.publish(cp, journal));
     outcome_json(name, &kind, result)
 }
 
@@ -199,10 +217,16 @@ fn outcome_json(name: &str, kind: &str, r: Result<Outcome, AnchorError>) -> Valu
 
 #[cfg(feature = "python")]
 mod python {
-    use super::{build, evm, journal, publish_json, read_seed, receipt, refresh_json, trust, verify_text, witness};
-    use super::{Mode, PublicRecord, Receipt, Status, Trust, Value, Verification, BUILTIN};
+    use super::{
+        build, evm, journal, note, publish_json, read_seed, receipt, refresh_json, trust,
+        verify_text, witness,
+    };
+    use super::{
+        Mode, PublicCheckpoint, Receipt, Root, Status, Trust, Value, Verification, BUILTIN,
+    };
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
+    use pyo3::types::PyBytes;
 
     fn val(e: String) -> PyErr {
         PyValueError::new_err(e)
@@ -213,20 +237,21 @@ mod python {
         serde_json::from_str(s).map_err(|_| val(format!("{what} is not JSON")))
     }
 
-    /// Publish `record_json` to one provider; returns a JSON result (receipt or error).
+    /// Publish a checkpoint (`{"checkpoint", "index", "leaves"}` JSON) to one
+    /// provider; returns a JSON result (receipt or error).
     #[pyfunction]
     fn publish(
         py: Python<'_>,
         name: &str,
         provider_json: &str,
-        record_json: &str,
+        checkpoint_json: &str,
         journal_path: &str,
     ) -> PyResult<String> {
         let table = json_arg(provider_json, "provider config")?;
-        let record = PublicRecord::parse(record_json).map_err(val)?;
+        let cp = PublicCheckpoint::parse(checkpoint_json).map_err(val)?;
         py.allow_threads(|| {
             let mut j = journal::FileJournal::open(journal_path).map_err(val)?;
-            Ok(publish_json(name, &table, &record, &mut j).to_string())
+            Ok(publish_json(name, &table, &cp, &mut j).to_string())
         })
     }
 
@@ -325,15 +350,69 @@ mod python {
     fn witness_serve(
         addr: &str,
         key_path: &str,
-        allow: Vec<String>,
+        name: &str,
+        log_vkeys: Vec<String>,
+        state_path: &str,
         log_path: &str,
     ) -> PyResult<(String, String)> {
         let svc = std::sync::Arc::new(
-            witness::WitnessService::new(read_seed(key_path).map_err(val)?, allow, log_path)
-                .map_err(val)?,
+            witness::WitnessService::new(
+                read_seed(key_path).map_err(val)?,
+                name,
+                log_vkeys,
+                state_path,
+                log_path,
+            )
+            .map_err(val)?,
         );
-        let did = svc.did().to_string();
-        Ok((svc.spawn(addr).map_err(val)?, did))
+        let vkey = svc.vkey();
+        Ok((svc.spawn(addr).map_err(val)?, vkey))
+    }
+
+    /// Unsigned C2SP checkpoint body for the deployment log over these tick roots.
+    #[pyfunction]
+    fn checkpoint_body<'py>(
+        py: Python<'py>,
+        origin: &str,
+        leaves: Vec<String>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let ls = leaves
+            .iter()
+            .map(|l| Root::from_hex(l).map(|r| r.0))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(val)?;
+        Ok(PyBytes::new(
+            py,
+            &note::body(origin, ls.len() as u64, note::root_of(&ls)).map_err(val)?,
+        ))
+    }
+
+    /// The signed note, given the log key's Ed25519 signature over the body.
+    #[pyfunction]
+    fn checkpoint_note(body: &[u8], public_key: &[u8], signature: &[u8]) -> PyResult<String> {
+        let pk: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| val("public key must be 32 bytes".into()))?;
+        note::signed(body, &pk, signature).map_err(val)
+    }
+
+    /// C2SP verifier key of the log (`origin+id+key`), for trust files and witnesses.
+    #[pyfunction]
+    fn log_vkey(origin: &str, public_key: &[u8]) -> PyResult<String> {
+        let pk: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| val("public key must be 32 bytes".into()))?;
+        Ok(note::vkey(origin, note::ALG_ED25519, &pk))
+    }
+
+    /// `{"origin", "size", "root"}` of a checkpoint note (no signature check).
+    #[pyfunction]
+    fn checkpoint_info(checkpoint: &str) -> PyResult<String> {
+        let (_, p) = note::parse(checkpoint).map_err(|(_, m)| val(m))?;
+        Ok(
+            serde_json::json!({"origin": p.origin, "size": p.size, "root": hex::encode(p.root)})
+                .to_string(),
+        )
     }
 
     #[pymodule]
@@ -347,6 +426,10 @@ mod python {
         m.add_function(wrap_pyfunction!(journal_status, m)?)?;
         m.add_function(wrap_pyfunction!(legacy_schema_uid, m)?)?;
         m.add_function(wrap_pyfunction!(witness_serve, m)?)?;
+        m.add_function(wrap_pyfunction!(checkpoint_body, m)?)?;
+        m.add_function(wrap_pyfunction!(checkpoint_note, m)?)?;
+        m.add_function(wrap_pyfunction!(log_vkey, m)?)?;
+        m.add_function(wrap_pyfunction!(checkpoint_info, m)?)?;
         m.add("BUILTIN", BUILTIN.to_vec())?;
         Ok(())
     }

@@ -9,6 +9,9 @@ use crate::receipt::parse_time;
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trust {
+    /// Deployment logs whose checkpoints count: C2SP verifier keys (`origin+id+key`).
+    #[serde(default)]
+    pub log: Vec<TrustedLog>,
     #[serde(default)]
     pub witness: Vec<TrustedWitness>,
     #[serde(default)]
@@ -19,8 +22,15 @@ pub struct Trust {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TrustedLog {
+    pub vkey: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustedWitness {
-    pub did: String,
+    /// C2SP cosignature/v1 verifier key (`name+id+base64(0x04 || key)`).
+    pub vkey: String,
     #[serde(default)]
     pub valid_from: Option<String>,
     #[serde(default)]

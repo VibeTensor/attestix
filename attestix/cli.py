@@ -377,7 +377,8 @@ def _anchoring_report(svc, agent_id, trust_file, offline, strict):
     return anchoring.audit_report(
         load_provenance(), agent_id, svc._server_did, trust, offline, policy,
         anchoring.parse_interval(cfg.get("anchoring", {}).get("interval", "1h")),
-        configured=bool(cfg.get("anchoring", {}).get("providers")))
+        configured=bool(cfg.get("anchoring", {}).get("providers")),
+        log_key=anchoring.log_vkey(svc._signer, cfg) if anchoring.native_available() else None)
 
 
 def _audit_exit(report, anchoring_report, require_anchor, strict):
@@ -448,11 +449,13 @@ def disclose(agent_id, log_id, output):
 def anchor(output, witness_keys, chain, config_file, show_status):
     """Anchor every log's current checkpoint. Run on a fixed schedule.
 
-    Only a Merkle root over salted commitments, a minute-precision time and
-    signatures leave this host. Run it from a timer at a fixed interval whether
-    or not anything was logged, so its timing carries no activity signal.
-    Publishes to every provider in anchoring.toml; one failure never blocks
-    another, and the record file is written before anything is published.
+    Appends this tick's salted root to the deployment log and publishes only
+    its signed C2SP checkpoint (origin, tick count, root). Per-agent
+    checkpoints stay on this host. Run it from a timer at a fixed interval
+    whether or not anything was logged, so neither its timing nor its size
+    carries an activity signal. Publishes to every provider in anchoring.toml;
+    one failure never blocks another, and the checkpoint file is written
+    before anything is published.
     """
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
@@ -477,22 +480,32 @@ def anchor(output, witness_keys, chain, config_file, show_status):
 
     svc = get_service(ProvenanceService)
     record = svc.anchor_tick(witnesses)
-    # The tick is already stored: write the public record before any publish,
-    # so a provider failure never loses it.
-    Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
-    _success(f"Anchor record written to {output}")
-    click.echo(f"  Root: {record['root']}  Witnesses: {len(record['witnesses'])}")
+    # The tick is stored. Publish only the deployment checkpoint (C2SP), and
+    # write it before any provider runs, so a failure never loses it.
+    bundle = None
+    if anchoring.native_available():
+        bundle = anchoring.deployment_checkpoint(load_provenance(), svc._signer, cfg)
+        Path(output).write_text(json.dumps(anchoring.public_bundle(bundle), indent=2), encoding="utf-8")
+        anchored = anchoring.checkpoint_digest(bundle["checkpoint"]).hex()
+        _success(f"Checkpoint written to {output}")
+        click.echo(f"  Tick {bundle['index']}: {record['root']}  Log key: {anchoring.log_vkey(svc._signer, cfg)}")
+    else:
+        if cfg.get("anchoring", {}).get("providers"):
+            _error("anchoring providers need the optional package: pip install attestix[anchor]")
+        Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
+        anchored = record["root"]
+        _success(f"Anchor record written to {output} (install attestix[anchor] for a C2SP checkpoint)")
 
     for root, result in anchoring.refresh_pending(load_provenance(), cfg):
         svc.attach_receipts({"root": root}, [result])
-    results = anchoring.publish(record, cfg)
+    results = anchoring.publish(bundle, cfg) if bundle else []
     if chain:
         import uuid
 
         from attestix.services.blockchain_service import BlockchainService
 
         legacy = BlockchainService().anchor_artifact(
-            artifact_hash=record["root"], artifact_type="audit_batch",
+            artifact_hash=anchored, artifact_type="audit_batch",
             artifact_id=f"tick:{uuid.uuid4().hex}")
         results.append({"ok": "error" not in legacy, "instance": "chain", "provider": "legacy_eas",
                         "status": "final", "error": "permanent", "detail": legacy.get("error", "")})

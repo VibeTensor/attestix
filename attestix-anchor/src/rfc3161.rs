@@ -403,11 +403,13 @@ impl AnchorPublisher for TsaPublisher {
 
     fn publish(
         &self,
-        record: &PublicRecord,
+        cp: &PublicCheckpoint,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
-        let root = record.root().map_err(AnchorError::Permanent)?;
-        let prev = journal.latest(&self.name, &record.root);
+        // The imprint is SHA-256 of the checkpoint body (origin, size, root).
+        let root = Root(cp.digest);
+        let key = cp.key();
+        let prev = journal.latest(&self.name, &key);
         if let Some(e) = prev.as_ref().filter(|e| e.state == State::Final) {
             let r: Receipt = serde_json::from_value(e.data["receipt"].clone())
                 .map_err(|_| AnchorError::Permanent("journal receipt is corrupt".into()))?;
@@ -426,7 +428,7 @@ impl AnchorPublisher for TsaPublisher {
                 let mut d = Map::new();
                 d.insert("nonce".into(), json!(hex::encode(&n)));
                 journal
-                    .record(entry(&self.name, &record.root, State::Prepared, d))
+                    .record(entry(&self.name, &key, State::Prepared, d))
                     .map_err(AnchorError::Retryable)?;
                 n
             }
@@ -442,7 +444,7 @@ impl AnchorPublisher for TsaPublisher {
             )
             .map_err(|e| AnchorError::Retryable(format!("TSA {}", e.text())))?;
         let fail = |journal: &mut dyn Journal, m: String| {
-            let _ = journal.record(entry(&self.name, &record.root, State::Failed, Map::new()));
+            let _ = journal.record(entry(&self.name, &key, State::Failed, Map::new()));
             AnchorError::Permanent(m)
         };
         let token = token_from_reply(&out).map_err(|m| fail(journal, m))?;
@@ -453,17 +455,18 @@ impl AnchorPublisher for TsaPublisher {
         proof.insert("nonce".into(), json!(hex::encode(&nonce)));
         proof.insert("policy".into(), json!(c.policy));
         proof.insert("gen_time".into(), json!(rfc3339(c.gen_time)));
-        let receipt = Receipt::new("rfc3161", &self.name, record, true, proof);
+        let receipt = Receipt::new("rfc3161", &self.name, cp, true, proof);
         let mut d = Map::new();
         d.insert("receipt".into(), serde_json::to_value(&receipt).unwrap());
         journal
-            .record(entry(&self.name, &record.root, State::Final, d))
+            .record(entry(&self.name, &key, State::Final, d))
             .map_err(AnchorError::Retryable)?;
         Ok(Outcome::Final(receipt))
     }
 }
 
-pub fn verify(r: &Receipt, trust: &Trust) -> Verification {
+/// `digest` is the anchored value (SHA-256 of the checkpoint body).
+pub fn verify(r: &Receipt, digest: &[u8; 32], trust: &Trust) -> Verification {
     let v = |s, d: &str| Verification::of(r, Mode::Offline, s, d);
     let (Ok(token), Ok(nonce), Ok(policy), Ok(gen)) = (
         r.proof_str("token"),
@@ -476,11 +479,8 @@ pub fn verify(r: &Receipt, trust: &Trust) -> Verification {
     if r.proof.len() != 4 {
         return v(Status::Invalid, "rfc3161 proof has unknown fields");
     }
-    let (Ok(token), Ok(nonce), Ok(root)) = (
-        STANDARD.decode(token),
-        hex::decode(nonce),
-        Root::from_hex(&r.root),
-    ) else {
+    let root = Root(*digest);
+    let (Ok(token), Ok(nonce)) = (STANDARD.decode(token), hex::decode(nonce)) else {
         return v(Status::Invalid, "rfc3161 proof is not well encoded");
     };
     let mut roots = Vec::new();

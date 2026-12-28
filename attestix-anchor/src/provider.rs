@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::journal::Journal;
-use crate::receipt::{PublicRecord, Receipt};
+use crate::receipt::{PublicCheckpoint, Receipt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,7 +122,7 @@ pub trait AnchorPublisher: Send + Sync {
     fn describe(&self) -> Description;
     fn publish(
         &self,
-        record: &PublicRecord,
+        cp: &PublicCheckpoint,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError>;
     /// Finish a pending receipt (chain finality). Never resubmits.

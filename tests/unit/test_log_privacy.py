@@ -23,6 +23,11 @@ from attestix.services.provenance_service import ProvenanceService
 from attestix.signing import InProcessSigner
 
 AGENT = "attestix:agent-p"
+
+
+def anchoring_digest(bundle):
+    from attestix.audit.anchoring import checkpoint_digest
+    return checkpoint_digest(bundle["checkpoint"]).hex()
 PRIVATE = privacy.PrivacyPolicy(private=True)
 SECRET_TEXT = "user ravi.k@example.co.in password=hunter2 card 4111 1111 1111 1111"
 
@@ -277,9 +282,13 @@ class TestAnchoring:
         r = _run(["anchor", "-o", str(out), "--witness-key", str(pem), "--chain"])
         assert r.exit_code == 0, r.output
         rec = json.loads(out.read_text())
-        assert len(rec["witnesses"]) == 1
-        assert sent[0]["artifact_hash"] == rec["root"]
-        assert sent[0]["artifact_id"].startswith("tick:") and AGENT not in json.dumps(sent)
+        tick = load_provenance()["anchor_ticks"][-1]
+        assert len(tick["anchor"]["witnesses"]) == 1
+        # With attestix[anchor] the public output is the deployment checkpoint and
+        # the chain gets its digest; without it, the tick record and its root.
+        anchored = anchoring_digest(rec) if "checkpoint" in rec else rec["root"]
+        assert sent[0]["artifact_hash"] == anchored
+        assert sent[0]["artifact_id"].startswith("tick:") and AGENT not in json.dumps(sent) + out.read_text()
 
     def test_cli_anchor_chain_failure_exits(self, tmp_path, monkeypatch):
         from attestix.services import blockchain_service
@@ -289,7 +298,8 @@ class TestAnchoring:
         out = tmp_path / "a.json"
         assert _run(["anchor", "-o", str(out), "--chain"]).exit_code == 1
         # The tick is stored before publishing, so its public record is never lost.
-        assert json.loads(out.read_text())["root"] == load_provenance()["anchor_ticks"][-1]["anchor"]["root"]
+        rec = json.loads(out.read_text())
+        assert rec.get("leaf", rec.get("root")) == load_provenance()["anchor_ticks"][-1]["anchor"]["root"]
 
 
 class TestDisclosure:
