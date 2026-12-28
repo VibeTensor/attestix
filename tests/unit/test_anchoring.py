@@ -268,11 +268,12 @@ class TestVerification:
         monkeypatch.setattr(anchoring.metadata, "entry_points", lambda group: [EP()] if group == anchoring.ENTRY_POINT_GROUP else [])
         cfg = anchoring.load_config(_config(tmp_path, {"s": {"type": "stamp", "x": 1}}))
         svc = _log(1)
-        svc.anchor_tick()
+        rec = svc.anchor_tick()
         bundle = anchoring.deployment_checkpoint(load_provenance(), svc._signer)
         res = anchoring.publish(bundle, cfg)
         assert res[0]["ok"] and calls == [("s", {"type": "stamp", "x": 1})]
-        assert anchoring.verify(res[0]["receipt"], "ab" * 32, {"stamp": "yes"})["status"] == "verified"
+        log = [{"vkey": anchoring.log_vkey(svc._signer)}]
+        assert anchoring.verify(res[0]["receipt"], rec["root"], {"log": log, "stamp": "yes"})["status"] == "verified"
         assert calls[-1] == ("s", {}), "verify never gets writer config"
         assert anchoring.verify({"provider": "nope", "instance": "n"}, "ab" * 32, {})["status"] == "unsupported"
         res = anchoring.publish(bundle, anchoring.load_config(_config(tmp_path, {"n": {"type": "nope"}})))

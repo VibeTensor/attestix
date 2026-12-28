@@ -19,7 +19,7 @@ import hashlib
 import json
 import os
 import tomllib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib import metadata
 from pathlib import Path
 from typing import Iterable, List, Optional, Protocol
@@ -35,13 +35,28 @@ _CONFIG_KEYS = {"anchoring", "provider", "verify"}
 _TRUST_KEYS = ("log", "witness", "rfc3161", "evm")
 _TRUST_VERIFY_KEYS = ("policy", "at_least", "require", "interval")
 CHECKPOINT_TYPE = "attestix.anchor-checkpoint/v1"
+RECEIPT_TYPE = "attestix.anchor-receipt/v1"
+#: Plugin names that would shadow a built-in, the legacy reader or a native trust section.
+_RESERVED = set(BUILTIN) | set(_TRUST_KEYS) | {"legacy_eas"}
+#: Same caps as the native strict parser (attestix-anchor receipt.rs MAX_INPUT).
+MAX_RECEIPT = 256 * 1024
+#: The native verifier's answer once strict parse, root, log key and inclusion
+#: all pass for a provider it has no verifier for: the plugin is asked next.
+_NATIVE_LEFT_TO_PLUGIN = ("unsupported", "no verifier for this provider")
+_CLOCK_SKEW = timedelta(minutes=5)
 STATES = ("VERIFIED", "PENDING", "STALE", "UNVERIFIED", "NOT ANCHORED", "NOT CONFIGURED", "INVALID")
 
 
 class AnchorProvider(Protocol):
     """Third-party provider, built by its entry point as ``factory(name, table)``.
 
-    ``verify`` must work with ``table == {}``: verifying never needs writer config.
+    ``publish`` and ``verify`` both get ``root`` = SHA-256 of the checkpoint
+    body (:func:`checkpoint_digest`). ``publish`` returns ``{"proof": {...},
+    "status": "final"|"pending"}``; the framework writes the rest of the
+    receipt (tick root, checkpoint, inclusion proof). ``verify`` runs only after
+    the native checks pass, only when the verifier's trust file has a top-level
+    key named after the plugin type, and must work with ``table == {}``:
+    verifying never needs writer config.
     """
 
     def describe(self) -> dict: ...
@@ -58,10 +73,30 @@ def _native():
 
 
 def _plugin(kind: str):
-    for ep in metadata.entry_points(group=ENTRY_POINT_GROUP):
-        if ep.name == kind:
-            return ep.load()
-    raise ValueError(f"unknown anchor provider type {kind!r} (no {ENTRY_POINT_GROUP} entry point)")
+    if kind in _RESERVED:
+        raise ValueError(f"anchor provider type {kind!r} is reserved (no {ENTRY_POINT_GROUP} entry point may use it)")
+    eps = [ep for ep in metadata.entry_points(group=ENTRY_POINT_GROUP) if ep.name == kind]
+    if len(eps) > 1:
+        raise ValueError(f"{len(eps)} {ENTRY_POINT_GROUP} entry points are named {kind!r}: refusing to pick one")
+    if not eps:
+        raise ValueError(f"unknown anchor provider type {kind!r} (no {ENTRY_POINT_GROUP} entry point)")
+    return eps[0].load()
+
+
+def _plugin_receipt(name: str, kind: str, bundle: dict, out) -> dict:
+    """The framework's receipt around a plugin's ``proof``, in the native v1 shape."""
+    proof = out.get("proof", {}) if isinstance(out, dict) else None
+    status = out.get("status", "final") if isinstance(out, dict) else None
+    if not isinstance(proof, dict) or status not in ("final", "pending"):
+        raise ValueError("plugin publish must return {'proof': {...}, 'status': 'final'|'pending'}")
+    pb = public_bundle(bundle)
+    receipt = {"type": RECEIPT_TYPE, "provider": kind, "provider_version": 1, "instance": name,
+               "root": pb["leaf"], "hash_alg": "sha-256", "checkpoint": pb["checkpoint"],
+               "inclusion": {"index": pb["index"], "proof": pb["inclusion"]}, "status": status,
+               "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "proof": proof}
+    if len(json.dumps(receipt)) > MAX_RECEIPT:
+        raise ValueError(f"plugin receipt is larger than {MAX_RECEIPT} bytes")
+    return receipt
 
 
 def _dumps(obj) -> str:
@@ -198,9 +233,10 @@ def publish(bundle: dict, cfg: Optional[dict] = None) -> List[dict]:
                 out = _native().publish(name, _dumps(table), json.dumps(bundle), journal_path(cfg))
                 results.append(json.loads(out))
             else:
-                receipt = _plugin(kind)(name, table).publish(checkpoint_digest(bundle["checkpoint"]), bundle)
+                out = _plugin(kind)(name, table).publish(checkpoint_digest(bundle["checkpoint"]), bundle)
+                receipt = _plugin_receipt(name, kind, bundle, out)
                 results.append({"ok": True, "instance": name, "provider": kind,
-                                "status": receipt.get("status", "final"), "receipt": receipt})
+                                "status": receipt["status"], "receipt": receipt})
         except Exception as e:  # a broken provider must not stop the others
             results.append(_fail(name, kind, f"{type(e).__name__}: {e}"))
     return results
@@ -220,18 +256,33 @@ def refresh(receipt: dict, cfg: Optional[dict] = None) -> dict:
 
 
 def verify(receipt: dict, root_hex: str, trust: Optional[dict] = None, offline: bool = False) -> dict:
-    """Verify one receipt for ``root_hex`` with the verifier's trust. Never raises."""
+    """Verify one receipt for ``root_hex`` with the verifier's trust. Never raises.
+
+    Every receipt, built-in or plugin, first goes through the native verifier:
+    strict parse (size caps, unknown fields), receipt root equal to the tick
+    root, the checkpoint signed by a trusted log key, the inclusion proof. A
+    plugin is asked only after that, and only if the trust file names it."""
     trust = trust or {}
     kind = receipt.get("provider") if isinstance(receipt, dict) else None
     try:
-        if kind in BUILTIN or kind == "legacy_eas":
-            native_trust = {k: trust[k] for k in _TRUST_KEYS if k in trust}
-            return json.loads(_native().verify(json.dumps(receipt), root_hex, _dumps(native_trust), offline))
-        v = _plugin(kind)(receipt.get("instance", ""), {}).verify(receipt, bytes.fromhex(root_hex), trust)
+        native_trust = {k: trust[k] for k in _TRUST_KEYS if k in trust}
+        if kind not in BUILTIN and kind != "legacy_eas" and kind not in trust:
+            return {"provider": str(kind), "instance": str(receipt.get("instance", "")), "status": "unsupported",
+                    "mode": "offline", "proven_time": None, "time_source": None,
+                    "detail": f"provider {str(kind)[:40]!r} is not named in the verifier's trust file"}
+        n = json.loads(_native().verify(json.dumps(receipt), root_hex, _dumps(native_trust), offline))
+        if kind in BUILTIN or kind == "legacy_eas" or (n["status"], n["detail"]) != _NATIVE_LEFT_TO_PLUGIN:
+            return n
+        # ponytail: the pass signal is the native detail text; a core with a
+        # dedicated binding check (or a plugin hook) should replace this match.
+        v = _plugin(kind)(receipt["instance"], {}).verify(receipt, checkpoint_digest(receipt["checkpoint"]), trust)
         status = v.get("status") if v.get("status") in ("verified", "pending", "invalid", "untrusted", "unavailable") else "unsupported"
-        return {"provider": kind, "instance": receipt.get("instance", ""), "mode": v.get("mode", "online"),
-                "proven_time": v.get("proven_time"), "time_source": v.get("time_source"),
-                "status": status, "detail": str(v.get("detail", ""))[:300]}
+        detail, when = str(v.get("detail", ""))[:300], v.get("proven_time")
+        t = _parse(when) if isinstance(when, str) else None
+        if when is not None and (t is None or t.tzinfo is None or t > datetime.now(timezone.utc) + _CLOCK_SKEW):
+            status, detail = "invalid", "proven_time is unreadable or in the future"
+        return {"provider": kind, "instance": receipt["instance"], "mode": v.get("mode", "online"),
+                "proven_time": when, "time_source": v.get("time_source"), "status": status, "detail": detail}
     except Exception as e:
         missing = isinstance(e, RuntimeError) or (isinstance(e, ValueError) and "entry point" in str(e))
         return {"provider": kind or "unknown", "instance": receipt.get("instance", "unknown") if isinstance(receipt, dict) else "unknown",
@@ -349,10 +400,11 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
         if not ok:
             problems.append(f"tick {record.get('time')}: opening, record or checkpoint does not verify")
         receipts = _latest_per_instance(tick.get("receipts", []))
-        forked = [r for r in receipts if r.get("checkpoint") and not _is_prefix(data, r["checkpoint"])]
+        # Every tick receipt carries the checkpoint; one without it counts as forked.
+        forked = [r for r in receipts if not _is_prefix(data, r.get("checkpoint"))]
         if forked:
             ok = False
-            problems.append(f"tick {record.get('time')}: anchored checkpoint is not a prefix of the local deployment log")
+            problems.append(f"tick {record.get('time')}: anchored checkpoint is missing or not a prefix of the local deployment log")
         ticks.append((record, opening["checkpoint"].get("tree_size", 0), ok, receipts))
 
     # --require-anchor needs the current checkpoint itself: the deployment's newest tick.
