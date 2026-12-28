@@ -139,6 +139,26 @@ fn credential_status_is_signed() {
 }
 
 #[test]
+fn integers_beyond_2_53_are_refused() {
+    let issuer = Issuer::new(1);
+    let key = issuer.key.verifying_key().to_bytes();
+    for suite in [Suite::EddsaJcs2022, Suite::Ed25519Signature2020] {
+        let max = MAX_SAFE_INTEGER as i64;
+        let cred = issuer.sign(json!({"type": ["VerifiableCredential"], "n": [max, -max]}), suite);
+        assert!(verify_proof(&cred, &key).is_ok());
+        let (_, proof, _) = unsecure(&cred).unwrap();
+        for big in [json!(max + 1), json!(-max - 1), json!(u64::MAX), json!({"a": [i64::MIN]})] {
+            let doc = json!({"type": ["VerifiableCredential"], "n": big});
+            assert!(signing_input(doc.as_object().unwrap(), &proof).is_err());
+        }
+        // 2^53 + 1 writes the same JCS bytes as 2^53, so it must not verify.
+        let mut cred = issuer.sign(json!({"type": ["VerifiableCredential"], "n": 9007199254740992.0}), suite);
+        cred["n"] = json!(9007199254740993u64);
+        assert!(verify_proof(&cred, &key).is_err());
+    }
+}
+
+#[test]
 fn ed25519_signature_2020_padded_and_unpadded() {
     let issuer = Issuer::new(2);
     let key = issuer.key.verifying_key().to_bytes();
