@@ -5,11 +5,11 @@ read/write through an abstraction instead of calling ``config.load_*`` /
 ``config.save_*`` directly. The default install resolves to the file-backed
 :class:`FileRepository`, which reproduces v0.3.0 on-disk behavior exactly.
 
-Selecting a non-default backend is opt-in via the ``ATTESTIX_STORAGE`` environment
-variable (or the ``config`` argument to :func:`select_repository`); the optional
-Postgres adapter lives behind the ``[pg]`` extra and is imported lazily so a
-default ``pip install`` pulls no extra runtime dependency (FR-005, FR-026,
-SC-010).
+No Postgres adapter ships with Attestix: the ``[pg]`` extra installs the client
+library only. The services always use the file store; to use another backend,
+pass your own :class:`Repository` to them in code. ``attestix.config`` refuses
+``ATTESTIX_STORAGE`` values other than ``file`` at startup, because the services
+would otherwise ignore them silently.
 """
 
 import os

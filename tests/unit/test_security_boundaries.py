@@ -20,6 +20,8 @@ from attestix.auth.crypto import (
 from attestix.auth.ssrf import validate_and_pin_url
 from attestix.cli import cli
 
+pytestmark = pytest.mark.usefixtures("unregistered_delegators")
+
 
 def _issue(credential_service, agent_id="agent"):
     return credential_service.issue_credential(
@@ -51,7 +53,7 @@ def test_revoked_or_foreign_attestation_is_not_verified(blockchain_service_mock,
 # --- revocation -------------------------------------------------------------
 
 def test_erasing_an_agent_keeps_its_revocations(identity_service, credential_service, delegation_service):
-    agent = identity_service.create_identity("A", "mcp")["agent_id"]
+    agent = identity_service.create_identity("A", "mcp", capabilities=["read"])["agent_id"]
     credential = _issue(credential_service, agent)
     credential_service.revoke_credential(credential["id"], "r")
     delegation = delegation_service.create_delegation(agent, "B", ["read"])
@@ -229,7 +231,8 @@ def test_rest_rejects_duplicate_json_keys(credential_service):
     from attestix.api.main import app
     client = TestClient(app)
     good, bad = _with_duplicate_role(credential_service)
-    route = next(r.path for r in app.routes if r.name == "verify_credential_external")
+    # FastAPI 0.139 lists included routers in app.routes without a name.
+    route = app.url_path_for("verify_credential_external")
     assert client.post(route, content='{"credential": %s}' % good, headers={"content-type": "application/json"}).json()["valid"] is True
     assert client.post(route, content='{"credential": %s}' % bad, headers={"content-type": "application/json"}).status_code == 400
 
@@ -393,6 +396,23 @@ def test_shared_chain_vectors(delegation_service, name, chain, valid):
     delegation_service._server_did = CHAINS["issuer"]
     result = delegation_service.verify_delegation(chain[-1])
     assert result["valid"] is valid, result
+
+
+PRESENTATIONS = [v for v in json.loads(
+    (Path(__file__).parents[2] / "spec" / "verify" / "v1" / "vectors.json").read_text(encoding="utf-8")
+)["vectors"] if v["kind"] == "verify_presentation"]
+
+
+@pytest.mark.parametrize("vector", PRESENTATIONS, ids=[v["id"] for v in PRESENTATIONS])
+def test_shared_presentation_vectors(credential_service, vector):
+    """The JS verifier gives the same verdicts on these with trustedSigners."""
+    credential_service._server_did = vector["input"]["trusted_signers"][0]
+    result = credential_service.verify_presentation(
+        vector["input"]["presentation"],
+        expected_challenge=vector["input"].get("expected_challenge"),
+        expected_domain=vector["input"].get("expected_domain"),
+    )
+    assert result["valid"] is vector["expected"]["valid"], result
 
 
 @pytest.mark.parametrize("capabilities", [None, "read", ["read", 5], [None], {"read": 1}])

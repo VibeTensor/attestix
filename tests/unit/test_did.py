@@ -114,3 +114,14 @@ class TestResolveUniversal:
         # Falls through to universal resolver, which validates format
         # The universal resolver will get an invalid DID
         assert "error" in result or "didDocument" not in str(result)
+
+
+def test_did_web_document_must_name_the_did(did_service, monkeypatch):
+    import attestix.services.did_service as did_module
+
+    monkeypatch.setattr(did_module, "validate_url_host", lambda host: None)
+    served = {"id": "did:web:evil.example"}
+    monkeypatch.setattr(did_module, "fetch_json_pinned", lambda url, **kw: (None, served))
+    assert "error" in did_service.resolve_did("did:web:agent.example")
+    served["id"] = "did:web:agent.example"
+    assert did_service.resolve_did("did:web:agent.example") == served

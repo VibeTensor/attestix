@@ -176,7 +176,7 @@ delegation_svc = DelegationService()
 # Create identities for each agent in your system
 orchestrator = identity_svc.create_identity(
     display_name="Orchestrator",
-    capabilities=["task_routing", "delegation"],
+    capabilities=["task_routing", "delegation", "data_analysis"],
     description="Routes tasks to specialist agents",
     issuer_name="My Org",
 )

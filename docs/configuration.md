@@ -12,6 +12,9 @@ Attestix is configured via environment variables. No config file is needed for b
 | `EVM_PRIVATE_KEY` | For blockchain | - | Private key that pays for and signs anchors |
 | `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts new signing and DID keys at rest. `ATTESTIX_KEY_PASSPHRASE` is accepted as an alias |
 | `ATTESTIX_DURABILITY` | No | `safe` | `fast` skips flushing each write to disk |
+| `ATTESTIX_ALLOW_UNKNOWN_DELEGATORS` | No | off | `1` signs root delegations for agent ids that are not registered identities |
+| `ATTESTIX_STORAGE` | No | `file` | Only `file` is supported; any other value stops startup with an error |
+| `ATTESTIX_SIGNER` | No | `inprocess` | Only `inprocess` is supported; any other value stops startup with an error |
 | `DEFAULT_EXPIRY_DAYS` | No | `365` | Default lifetime of an identity |
 | `UNIVERSAL_RESOLVER_URL` | No | `https://dev.uniresolver.io/1.0/identifiers/` | Resolver for DID methods other than `did:key` and `did:web` |
 
@@ -165,19 +168,13 @@ The default REST surface is single-tenant. Non-default `X-Attestix-Tenant` heade
 
 ### Running Attestix
 
-```dockerfile
-FROM python:3.12-slim
-WORKDIR /app
-COPY . .
-RUN pip install --no-cache-dir -r requirements.txt
-ENV ATTESTIX_DATA_DIR=/data
-VOLUME /data
-CMD ["python", "main.py"]
-```
+The repository `Dockerfile` runs the REST API on port 8080 as UID 10001, with keys and records in `/data`. A fresh named volume at `/data` is writable without a manual `chown`.
 
 ```bash
 docker build -t attestix .
-docker run -v attestix-data:/data attestix
+docker run -p 8080:8080 -v attestix-data:/data -e ATTESTIX_API_KEY=... attestix
+# MCP server over stdio, same volume:
+docker run --rm -i -v attestix-data:/data attestix attestix mcp
 ```
 
 ### Running the Test Suite

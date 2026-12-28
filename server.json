@@ -7,12 +7,12 @@
     "url": "https://github.com/VibeTensor/attestix",
     "source": "github"
   },
-  "version": "0.5.1",
+  "version": "0.5.2",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "attestix",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "packageArguments": [
         {
           "type": "positional",

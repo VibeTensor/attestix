@@ -120,6 +120,7 @@ class TestPersona7_CybersecurityAnalyst:
             "create_agent_identity",
             display_name="SecTestAgent-B",
             source_protocol="mcp",
+            capabilities="read_only",
             issuer_name="SecurityLab",
         )
         delegation = call_tool(
@@ -664,7 +665,7 @@ class TestPersona11_AISafetyResearcher:
             "create_agent_identity",
             display_name="HonestBot",
             source_protocol="mcp",
-            capabilities="general",
+            capabilities="general,read_only",
             issuer_name="SafetyLab",
         )
         honest_id = honest_agent["agent_id"]
@@ -798,7 +799,7 @@ class TestPersona12_EnterpriseArchitect:
             "create_agent_identity",
             display_name="Internal-MCP-Agent",
             source_protocol="mcp",
-            capabilities="data_sync,etl,reporting",
+            capabilities="data_sync,etl,reporting,data_exchange",
             description="Internal data pipeline agent",
             issuer_name="EnterpriseCorp",
         )

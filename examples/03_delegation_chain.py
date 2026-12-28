@@ -28,7 +28,7 @@ def main():
     admin = identity_svc.create_identity(
         display_name="SystemAdmin",
         source_protocol="manual",
-        capabilities=["full_access", "user_management", "data_access", "delegation"],
+        capabilities=["full_access", "user_management", "data_access", "data_analysis", "delegation"],
         description="System administrator with full access",
         issuer_name="Acme Corp",
     )

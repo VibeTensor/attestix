@@ -1,12 +1,12 @@
 {
-  "attestix_version": "0.4.0",
+  "attestix_version": "0.5.2",
   "description": "Authoritative cross-language verifier conformance vectors, generated from the real attestix crypto. Every port (Go, Rust, Java, R, JS) MUST reproduce the 'expected' values. See README.md for the exact canonical-form rules and CONFORMANCE.md for the verifier surface.",
   "generator": "spec/verify/v1/generate_vectors.py",
   "issuer_did": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev",
   "issuer_pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b",
   "issuer_seed_hex": "9d61b19deffdeaf3ee2cd05c0fc7d1bbf2b6c5e4e6b3d2c1a0f9e8d7c6b5a4f3",
   "spec": "attestix-verify-conformance",
-  "vector_count": 7,
+  "vector_count": 10,
   "vectors": [
     {
       "canonical_bytes_hex": "7b22615f6669727374223a6e756c6c2c22617272223a5b312c2274776f222c66616c73652c6e756c6c2c7b226b223a2276227d5d2c226269675f696e74223a393030373139393235343734303939332c22656d7074795f617272223a5b5d2c22656d7074795f6f626a223a7b7d2c226e65675f696e74223a2d34322c226e6573746564223a7b2261223a312c2262223a322c2264656570223a7b2278223a227a222c2279223a5b332c322c315d7d7d2c226e66635f74657374223a22636166c3a9222c227265616c5f666c6f6174223a312e352c22756e69636f6465223a2268c3a96c6c6f20c3a920e2988320f09f9880222c2277686f6c655f666c6f6174223a312c227a5f6c617374223a747275657d",
@@ -297,6 +297,233 @@
       "pubkey_multibase": "z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev",
       "pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b",
       "signing_alg": "EdDSA"
+    },
+    {
+      "description": "Presentation made by the Python service: signed by the server did:key on behalf of holder 'attestix:vector-agent'. With the server DID as a trusted signer it verifies. Without it, a verifier that takes the key from holder must reject it.",
+      "expected": {
+        "valid": true,
+        "valid_without_trusted_signers": false
+      },
+      "id": "vp-python-valid-001",
+      "input": {
+        "expected_challenge": "vector-challenge-001",
+        "expected_domain": "did:web:verifier.example",
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://w3id.org/security/suites/ed25519-2020/v1"
+          ],
+          "challenge": "vector-challenge-001",
+          "domain": "did:web:verifier.example",
+          "holder": "attestix:vector-agent",
+          "id": "urn:uuid:88888888-7777-6666-5555-444444444444",
+          "proof": {
+            "challenge": "vector-challenge-001",
+            "created": "2026-01-01T00:00:00+00:00",
+            "domain": "did:web:verifier.example",
+            "proofPurpose": "authentication",
+            "proofValue": "nQJDnRPyrwY6LLH8onS6dqdIjhoV0yKCKLs8ELsq8f7oTZkp3CMB1B1jBPpJJvN0V3Dm80rrJgPZLP07eDG_AA==",
+            "type": "Ed25519Signature2020",
+            "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+          },
+          "type": [
+            "VerifiablePresentation"
+          ],
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://w3id.org/security/suites/ed25519-2020/v1"
+              ],
+              "credentialStatus": {
+                "id": "urn:uuid:77777777-6666-5555-4444-333333333333#status",
+                "revocation_reason": null,
+                "revoked": false,
+                "revoked_at": null,
+                "type": "RevocationList2021Status"
+              },
+              "credentialSubject": {
+                "conformityAssessed": true,
+                "id": "attestix:vector-agent",
+                "riskTier": "high"
+              },
+              "expirationDate": "2100-01-01T00:00:00+00:00",
+              "id": "urn:uuid:77777777-6666-5555-4444-333333333333",
+              "issuanceDate": "2026-01-01T00:00:00+00:00",
+              "issuer": {
+                "id": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev",
+                "name": "VibeTensor"
+              },
+              "proof": {
+                "created": "2026-01-01T00:00:00+00:00",
+                "proofPurpose": "assertionMethod",
+                "proofValue": "lA0NZ_mYQz78pQ4ETFlmFisuJOsyqUAeEJNTLYaeEINxQyunsSHGSlN9dFhIrYqSRWnqnb7hvtqE88p21UDgAg==",
+                "type": "Ed25519Signature2020",
+                "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+              },
+              "type": [
+                "VerifiableCredential",
+                "EUAIActComplianceCredential"
+              ]
+            }
+          ]
+        },
+        "trusted_signers": [
+          "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+        ]
+      },
+      "kind": "verify_presentation",
+      "pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b"
+    },
+    {
+      "description": "The valid presentation with holder changed after signing: signature invalid.",
+      "expected": {
+        "valid": false,
+        "valid_without_trusted_signers": false
+      },
+      "id": "vp-python-tampered-002",
+      "input": {
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://w3id.org/security/suites/ed25519-2020/v1"
+          ],
+          "challenge": "vector-challenge-001",
+          "domain": "did:web:verifier.example",
+          "holder": "attestix:another-agent",
+          "id": "urn:uuid:88888888-7777-6666-5555-444444444444",
+          "proof": {
+            "challenge": "vector-challenge-001",
+            "created": "2026-01-01T00:00:00+00:00",
+            "domain": "did:web:verifier.example",
+            "proofPurpose": "authentication",
+            "proofValue": "nQJDnRPyrwY6LLH8onS6dqdIjhoV0yKCKLs8ELsq8f7oTZkp3CMB1B1jBPpJJvN0V3Dm80rrJgPZLP07eDG_AA==",
+            "type": "Ed25519Signature2020",
+            "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+          },
+          "type": [
+            "VerifiablePresentation"
+          ],
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://w3id.org/security/suites/ed25519-2020/v1"
+              ],
+              "credentialStatus": {
+                "id": "urn:uuid:77777777-6666-5555-4444-333333333333#status",
+                "revocation_reason": null,
+                "revoked": false,
+                "revoked_at": null,
+                "type": "RevocationList2021Status"
+              },
+              "credentialSubject": {
+                "conformityAssessed": true,
+                "id": "attestix:vector-agent",
+                "riskTier": "high"
+              },
+              "expirationDate": "2100-01-01T00:00:00+00:00",
+              "id": "urn:uuid:77777777-6666-5555-4444-333333333333",
+              "issuanceDate": "2026-01-01T00:00:00+00:00",
+              "issuer": {
+                "id": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev",
+                "name": "VibeTensor"
+              },
+              "proof": {
+                "created": "2026-01-01T00:00:00+00:00",
+                "proofPurpose": "assertionMethod",
+                "proofValue": "lA0NZ_mYQz78pQ4ETFlmFisuJOsyqUAeEJNTLYaeEINxQyunsSHGSlN9dFhIrYqSRWnqnb7hvtqE88p21UDgAg==",
+                "type": "Ed25519Signature2020",
+                "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+              },
+              "type": [
+                "VerifiableCredential",
+                "EUAIActComplianceCredential"
+              ]
+            }
+          ]
+        },
+        "trusted_signers": [
+          "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+        ]
+      },
+      "kind": "verify_presentation",
+      "pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b"
+    },
+    {
+      "description": "Correctly signed by the server for holder 'attestix:another-agent', but the credential subject is another agent: invalid.",
+      "expected": {
+        "valid": false,
+        "valid_without_trusted_signers": false
+      },
+      "id": "vp-python-subject-003",
+      "input": {
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://w3id.org/security/suites/ed25519-2020/v1"
+          ],
+          "challenge": "vector-challenge-001",
+          "domain": "did:web:verifier.example",
+          "holder": "attestix:another-agent",
+          "id": "urn:uuid:88888888-7777-6666-5555-444444444444",
+          "proof": {
+            "challenge": "vector-challenge-001",
+            "created": "2026-01-01T00:00:00+00:00",
+            "domain": "did:web:verifier.example",
+            "proofPurpose": "authentication",
+            "proofValue": "2Gld_2ozb6eJkfoRLWXoLKZAnF-05y-TUo4BBgRNvgWNfvIHraEwOda3-WTJO8k7Y6yFoktjhPe6_6ool20UAQ==",
+            "type": "Ed25519Signature2020",
+            "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+          },
+          "type": [
+            "VerifiablePresentation"
+          ],
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://w3id.org/security/suites/ed25519-2020/v1"
+              ],
+              "credentialStatus": {
+                "id": "urn:uuid:77777777-6666-5555-4444-333333333333#status",
+                "revocation_reason": null,
+                "revoked": false,
+                "revoked_at": null,
+                "type": "RevocationList2021Status"
+              },
+              "credentialSubject": {
+                "conformityAssessed": true,
+                "id": "attestix:vector-agent",
+                "riskTier": "high"
+              },
+              "expirationDate": "2100-01-01T00:00:00+00:00",
+              "id": "urn:uuid:77777777-6666-5555-4444-333333333333",
+              "issuanceDate": "2026-01-01T00:00:00+00:00",
+              "issuer": {
+                "id": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev",
+                "name": "VibeTensor"
+              },
+              "proof": {
+                "created": "2026-01-01T00:00:00+00:00",
+                "proofPurpose": "assertionMethod",
+                "proofValue": "lA0NZ_mYQz78pQ4ETFlmFisuJOsyqUAeEJNTLYaeEINxQyunsSHGSlN9dFhIrYqSRWnqnb7hvtqE88p21UDgAg==",
+                "type": "Ed25519Signature2020",
+                "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+              },
+              "type": [
+                "VerifiableCredential",
+                "EUAIActComplianceCredential"
+              ]
+            }
+          ]
+        },
+        "trusted_signers": [
+          "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+        ]
+      },
+      "kind": "verify_presentation",
+      "pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b"
     }
   ],
   "version": "v1"

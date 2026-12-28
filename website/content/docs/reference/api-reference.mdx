@@ -160,6 +160,8 @@ Create a UCAN-style delegation JWT with EdDSA signature.
 | `expiry_hours` | int | No | `24` | Hours until delegation expires |
 | `parent_token` | string | No | `""` | Parent delegation token for chaining |
 
+A root delegation (no `parent_token`) is signed only when `issuer_agent_id` is a registered identity that is not revoked or expired and holds every requested capability. A child delegation is bounded by its parent; its issuer may be an agent unknown to this server, but a revoked or expired local identity is refused. Set `ATTESTIX_ALLOW_UNKNOWN_DELEGATORS=1` to sign root delegations for agent ids that are not registered (0.5.1 behaviour for those ids; registered identities are still checked).
+
 ### `verify_delegation`
 
 Verify a delegation JWT: signature, expiry, revocation, and structure.
@@ -315,7 +317,7 @@ Issue a W3C Verifiable Credential with Ed25519Signature2020 proof.
 
 ### `verify_credential`
 
-Check signature, expiry, and revocation status.
+Check signature, expiry, revocation status and `not_before`: a credential whose `issuanceDate` or `validFrom` is more than 60 seconds ahead of the verifier clock is not valid yet.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

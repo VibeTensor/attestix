@@ -42,7 +42,7 @@
 
 ## Source and verification status
 
-Python `attestix` 0.5.1 is published on PyPI and requires Python 3.11 or later. Confirm the release files on [PyPI](https://pypi.org/project/attestix/0.5.1/) before installing; source metadata alone is not proof of publication. Python 0.4.3 is a previously published release with the Filelock constraint described below. Language SDKs have independent release schedules; verify each registry and pin the version you reviewed.
+Python `attestix` 0.5.2 is published on PyPI and requires Python 3.11 or later. Confirm the release files on [PyPI](https://pypi.org/project/attestix/0.5.2/) before installing; source metadata alone is not proof of publication. Python 0.4.3 is a previously published release with the Filelock constraint described below. Language SDKs have independent release schedules; verify each registry and pin the version you reviewed.
 
 - Credential verification binds the stated issuer to the supported proof controller. Ambiguous NFC-normalized keys fail before signing or verification.
 - Presentation verification checks the challenge and domain only when the caller passes the expected values. A signature alone does not provide replay protection.
@@ -53,11 +53,13 @@ Python `attestix` 0.5.1 is published on PyPI and requires Python 3.11 or later. 
 
 ## Install
 
-Attestix 0.5.1 requires Python 3.11 or later for the patched file-locking dependency. Earlier releases retain their own Python requirements; check the registry files for the version you install.
+Attestix 0.5.x requires Python 3.11 or later for the patched file-locking dependency. On Python 3.10, an unpinned `pip install attestix` silently resolves the old 0.4.3 instead; pin the version so that pip refuses rather than installs an older release. Earlier releases retain their own Python requirements; check the registry files for the version you install.
+
+> **Upgrading from 0.5.0: re-revoke after a purge.** 0.5.0 erased the revoked identifiers of an agent when `purge_agent_data` ran. 0.5.1 and later keep them only for purges they perform themselves, so upgrading does not bring back revocations that a 0.5.0 purge erased: such a delegation or credential verifies as valid again. If you purged any agent under 0.5.0, revoke those credentials and delegations again from your own records, or restore the revoked identifiers from a backup taken before the purge.
 
 ```bash
 # Confirm this release is available on PyPI before installing:
-pip install attestix==0.5.1
+pip install attestix==0.5.2
 ```
 
 Version 0.4.3 requires `filelock<4.0.0` and cannot install patched Filelock 4.2.1. On Unix, keep the Attestix data directory private and prevent other users from replacing its lock path. This limits the conditional local file-truncation risk described in the [Filelock advisory](https://github.com/tox-dev/filelock/security/advisories/GHSA-69hj-f68j-2879). Moving from 0.4.3 to 0.5.0 requires Python 3.11 or later; review the release files before upgrading.
@@ -83,7 +85,7 @@ attestix credential --list               # List W3C Verifiable Credentials
 ### REST API
 
 ```bash
-pip install 'attestix[api]==0.5.1'
+pip install 'attestix[api]==0.5.2'
 # Configure ATTESTIX_API_KEY in your environment before starting the API.
 uvicorn attestix.api.main:app --reload   # Swagger docs at http://localhost:8000/docs
 ```
@@ -110,12 +112,12 @@ Cryptographic validity is separate from issuer trust, authorization, revocation 
 
 | Language | Install | Status |
 |----------|---------|--------|
-| **Python** | `pip install attestix==0.5.1` | PyPI 0.5.1 published; verify release files |
-| **JS / TS** | `npm install attestix@0.5.0` | npm 0.5.0; verifier source ([attestix-js](https://github.com/VibeTensor/attestix-js)) |
-| **Go** | `go get github.com/VibeTensor/attestix-go@v0.4.3` | Go module v0.4.3; verifier source ([attestix-go](https://github.com/VibeTensor/attestix-go)) |
-| **Rust** | `cargo add attestix` | crates.io 0.4.3; verifier source ([attestix-rs](https://github.com/VibeTensor/attestix-rs)) |
-| **Java** | Maven `com.vibetensor:attestix:0.4.3` | Maven 0.4.3; verifier source ([attestix-java](https://github.com/VibeTensor/attestix-java)) |
-| **R** | See repository installation instructions | GitHub 0.4.3 source; CRAN may lag behind ([attestix-r](https://github.com/VibeTensor/attestix-r)) |
+| **Python** | `pip install attestix==0.5.2` | PyPI 0.5.2 published; verify release files |
+| **JS / TS** | `npm install attestix@0.5.1` | npm 0.5.1; verifier source ([attestix-js](https://github.com/VibeTensor/attestix-js)) |
+| **Go** | `go get github.com/VibeTensor/attestix-go@v0.4.4` | Go module v0.4.4; verifier source ([attestix-go](https://github.com/VibeTensor/attestix-go)) |
+| **Rust** | `cargo add attestix` | crates.io 0.4.4; verifier source ([attestix-rs](https://github.com/VibeTensor/attestix-rs)) |
+| **Java** | Maven `com.vibetensor:attestix:0.4.4` | Maven 0.4.4; verifier source ([attestix-java](https://github.com/VibeTensor/attestix-java)) |
+| **R** | See repository installation instructions | GitHub 0.4.4 source; CRAN may lag behind ([attestix-r](https://github.com/VibeTensor/attestix-r)) |
 
 Every verifier targets the Attestix canonical-JSON profile, which differs from strict [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785),
 and Ed25519 signatures ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)) against

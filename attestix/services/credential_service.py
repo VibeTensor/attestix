@@ -20,7 +20,9 @@ from attestix.auth.crypto import (
     did_key_to_public_key,
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.config import append_credential, load_credentials, save_credentials
+from attestix.config import (
+    CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, save_credentials,
+)
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
@@ -44,6 +46,20 @@ CREDENTIAL_TYPES = {
 
 # Storage metadata on imported rows is not part of the signed VC.
 _STORAGE_FIELDS = ("_cloud_id", "_cloud_workspace_id", "tenant_id")
+
+
+def not_before_ok(credential: dict) -> bool:
+    """False when ``issuanceDate`` or ``validFrom`` is still in the future.
+
+    Same clock tolerance as the ``nbf`` of a delegation, in every Attestix SDK.
+    """
+    latest = datetime.now(timezone.utc) + timedelta(seconds=CLOCK_TOLERANCE_SECONDS)
+    # A date that is present but null or malformed raises, so verify fails closed.
+    return all(
+        datetime.fromisoformat(credential[key]) <= latest
+        for key in ("issuanceDate", "validFrom")
+        if key in credential
+    )
 
 
 def status_revoked(credential: dict) -> bool:
@@ -216,6 +232,8 @@ class CredentialService:
 
             # Check revocation
             checks["not_revoked"] = not status_revoked(cred)
+
+            checks["not_before"] = not_before_ok(cred)
 
             # Check expiry
             exp_str = cred.get("expirationDate")
@@ -546,6 +564,8 @@ class CredentialService:
                 isinstance(cred_id, str) and cred_id in known_revoked_ids(data)
             )
             checks["not_revoked"] = False if revoked else (True if known else None)
+
+            checks["not_before"] = not_before_ok(credential)
 
             # Check expiry
             exp_str = credential.get("expirationDate")

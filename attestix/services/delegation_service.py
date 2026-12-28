@@ -8,6 +8,7 @@ with capability attenuation.
 from attestix.config import storage_transactional
 
 import math
+import os
 import secrets
 import time
 from datetime import datetime, timezone
@@ -21,7 +22,9 @@ from attestix.auth.crypto import (
     load_or_create_signing_key,
     strict_json_loads,
 )
-from attestix.config import load_delegations, save_delegations
+from attestix.config import (
+    CLOCK_TOLERANCE_SECONDS, load_delegations, load_identities, save_delegations,
+)
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
 
@@ -65,6 +68,40 @@ def _malformed(token: str) -> Optional[str]:
         return "att is not a list of strings"
     if not _strings(claims.get("prf", [])) or "" in claims.get("prf", []):
         return "prf is not a list of tokens"
+    return None
+
+
+def _issuer_problem(agent_id: str, capabilities: List[str], root: bool) -> Optional[str]:
+    """Why this agent may not sign the delegation, or None.
+
+    A root delegation is authority of the issuer's own: the issuer must be a
+    known, unrevoked, unexpired agent holding every delegated capability. A
+    child draws its authority from the verified parent, so an issuer unknown
+    here is allowed, but a revoked or expired local identity is not.
+    """
+    rows = [a for a in load_identities()["agents"] if a.get("agent_id") == agent_id]
+    if not rows:
+        # ponytail: opt-in for deployments that keep their agents outside the
+        # identity store; drop it once they register their agents.
+        if not root or os.environ.get("ATTESTIX_ALLOW_UNKNOWN_DELEGATORS") == "1":
+            return None
+        return (
+            f"Issuer {agent_id} is not a known agent. Create its identity first, "
+            "or set ATTESTIX_ALLOW_UNKNOWN_DELEGATORS=1 to sign for unregistered agents"
+        )
+    # An import can add a second row for the same agent, so ask them all.
+    if any(row.get("revoked") for row in rows):
+        return f"Issuer {agent_id} is revoked"
+    expires_at = rows[0].get("expires_at")
+    if expires_at and datetime.fromisoformat(expires_at) <= datetime.now(timezone.utc):
+        return f"Issuer {agent_id} has expired"
+    if root:
+        missing = sorted(set(capabilities) - set(rows[0].get("capabilities") or []))
+        if missing:
+            return (
+                "Capability escalation denied: requested capabilities "
+                f"{missing} are not held by issuer {agent_id}"
+            )
     return None
 
 
@@ -155,6 +192,10 @@ class DelegationService:
                             f"{escalated} are not held by parent delegation"
                         )
                     }
+
+            problem = _issuer_problem(issuer_agent_id, list(capabilities), parent_token is None)
+            if problem:
+                return {"error": problem}
 
             now = int(time.time())
             exp = int(now + expiry_hours * 3600)
@@ -261,12 +302,17 @@ class DelegationService:
                 token,
                 public_key,
                 algorithms=["EdDSA"],
-                options={"verify_aud": False},
+                # nbf and iat are checked below with the shared tolerance.
+                options={"verify_aud": False, "verify_nbf": False, "verify_iat": False},
             )
 
             problem = _malformed(token)
             if problem:
                 return {"valid": False, "reason": f"Malformed token: {problem}"}
+
+            latest = time.time() + CLOCK_TOLERANCE_SECONDS
+            if any(claims.get(name, 0) > latest for name in ("nbf", "iat")):
+                return {"valid": False, "reason": "Token is not yet valid"}
 
             if expected_audience is not None and claims.get("aud") != expected_audience:
                 return {"valid": False, "reason": "Token was issued to a different audience"}

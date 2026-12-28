@@ -262,7 +262,7 @@ class TestPersona3_MultiAgentOrchestrator:
             "create_agent_identity",
             display_name="Orchestrator-Prime",
             source_protocol="mcp",
-            capabilities="orchestrate,delegate,monitor",
+            capabilities="orchestrate,delegate,monitor,web_search,api_calls,data_analysis,report_generation",
             description="Central orchestration agent",
             issuer_name="PlatformCorp",
         )

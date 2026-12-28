@@ -15,7 +15,7 @@ interface Dep {
   license: string;
 }
 
-// Runtime dependencies from the published 0.5.1 package metadata on PyPI.
+// Runtime dependencies from the published 0.5.2 package metadata on PyPI.
 // Authoritative SBOM is published with every GitHub release as CycloneDX.
 const RUNTIME: Dep[] = [
   {
@@ -26,7 +26,7 @@ const RUNTIME: Dep[] = [
   },
   {
     name: "cryptography",
-    version: ">= 50.0.0, < 51.0.0",
+    version: ">= 50.0.0, != 51.0.0, < 52.0.0",
     purpose: "Ed25519, PBKDF2, SHA-256",
     license: "Apache 2.0 / BSD",
   },

@@ -80,6 +80,16 @@ def credential_service():
 
 
 @pytest.fixture
+def unregistered_delegators(monkeypatch):
+    """Let tests about chain mechanics delegate from free-form agent ids.
+
+    Root delegations otherwise need a registered issuer that holds the
+    capabilities (tests/unit/test_delegation_issuer.py).
+    """
+    monkeypatch.setenv("ATTESTIX_ALLOW_UNKNOWN_DELEGATORS", "1")
+
+
+@pytest.fixture
 def delegation_service():
     """Fresh DelegationService instance using tmp storage."""
     from attestix.services.delegation_service import DelegationService

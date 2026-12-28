@@ -65,7 +65,7 @@ Optional MCP tools that anchor hashes on chain. Everything works offline without
 ## Released since the first roadmap
 
 - REST API server mode (the `api` extra), in addition to MCP stdio
-- JavaScript SDK (npm `attestix` 0.5.0) and Go, Rust, Java and R verifier SDKs (0.4.3) for offline credential and delegation checks
+- JavaScript SDK (npm `attestix` 0.5.1) and Go, Rust, Java and R verifier SDKs (0.4.4) for offline credential and delegation checks
 - LangChain, OpenAI Agents SDK and CrewAI integrations
 - Storage and signer interfaces. No database or KMS adapter ships yet
 - Evidence notes: Attestix records can feed parts of NIST AI RMF, ISO/IEC 42001 and ISO/IEC 27001 reviews. No control mapping, no certification
@@ -90,6 +90,7 @@ Align Attestix records with open standards instead of adding new formats. Regula
 | 0.4.1 | Released | Optional post-quantum signing and security hardening |
 | 0.5.0 | Released | Verification hardening and dependency updates |
 | 0.5.1 | Released | v0.5 released across six languages |
+| 0.5.2 | Released | Security patch release across six languages |
 | 1.0.0 | Stable | Stable API and verification profile, with an independent security review |
 
 Timeline reviewed October 11, 2026 against [Regulation (EU) 2026/1744, Article 1(40)](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601744). Chapter III Sections 1-3 apply to Annex III high-risk systems from December 2, 2027 and Annex I high-risk products from August 2, 2028. Article 50 transparency duties generally apply from August 2, 2026. Obligations depend on operator role, system classification, and transitional provisions. Signed evidence supports assessment; it does not establish legal conformity.

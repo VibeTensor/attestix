@@ -74,7 +74,7 @@ def main():
     agent1 = identity_svc.create_identity(
         display_name="LogiOptimize",
         source_protocol="manual",
-        capabilities=["demand_forecasting", "route_optimization", "inventory_management"],
+        capabilities=["demand_forecasting", "route_optimization", "inventory_management", "inventory_read"],
         description="Main supply chain orchestrator for global logistics optimization",
         issuer_name="GlobalSupply Ltd",
     )

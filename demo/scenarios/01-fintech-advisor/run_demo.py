@@ -99,6 +99,7 @@ identity = identity_svc.create_identity(
         "portfolio_optimization",
         "risk_assessment",
         "market_analysis",
+        "portfolio_read",
     ],
     description="AI-powered wealth management advisor for retail investors",
     issuer_name="FinanceAI Corp",

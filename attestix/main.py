@@ -30,14 +30,18 @@ builtins.print = _stderr_print
 import nest_asyncio
 from mcp.server.fastmcp import FastMCP
 
+from attestix import __version__
 from attestix.config import LOG_FILE
 from attestix.errors import setup_logging
 
 # Initialize logging
 setup_logging(log_file=str(LOG_FILE))
 
-# Create MCP server
+# Create MCP server. FastMCP takes no version argument, and without one
+# serverInfo.version reports the version of the mcp package instead of Attestix.
+# ponytail: pass version= once FastMCP accepts it.
 mcp = FastMCP("attestix")
+mcp._mcp_server.version = __version__
 
 # Register tool modules
 from attestix.tools import (

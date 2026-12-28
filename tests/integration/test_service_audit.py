@@ -16,6 +16,8 @@ import pytest
 from attestix.audit import AuditEvent, AuditEventEmitter, verify_chain
 from attestix.storage import MemoryRepository
 
+pytestmark = pytest.mark.usefixtures("unregistered_delegators")
+
 
 # --- helpers --------------------------------------------------------------
 

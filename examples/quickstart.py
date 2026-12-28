@@ -60,7 +60,7 @@ def main():
     agent = identity_svc.create_identity(
         display_name="FinanceBot",
         source_protocol="manual",
-        capabilities=["financial_analysis", "risk_assessment", "reporting"],
+        capabilities=["financial_analysis", "risk_assessment", "reporting", "report_writing", "data_read"],
         description="Automated financial risk analysis for loan applications",
         issuer_name="Acme Finance Ltd.",
         expiry_days=365,

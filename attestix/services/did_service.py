@@ -305,6 +305,9 @@ class DIDService:
             )
             if fetch_err:
                 return {"error": fetch_err, "did": did}
+            # A document served for one DID that names another is not this DID's.
+            if not isinstance(payload, dict) or payload.get("id") != did:
+                return {"error": f"DID document id does not match {did}", "did": did}
             return payload
         except Exception as e:
             return {

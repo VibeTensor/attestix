@@ -57,6 +57,11 @@ seed), `attestix_version`, `vector_count`.
 | `vc-expired-001` | verify_credential | past `expirationDate` ⇒ not_expired false ⇒ verify **false** (signature still valid) |
 | `ucan-chain-valid-001` | verify_delegation_chain | child att subset of parent ⇒ verify **true** |
 | `ucan-chain-escalation-002` | verify_delegation_chain | child att NOT a subset (`admin`) ⇒ verify **false** |
+| `vp-python-valid-001` | verify_presentation | presentation made by the Python service (server signs for holder `attestix:...`) ⇒ **true** with the server DID as trusted signer, **false** without |
+| `vp-python-tampered-002` | verify_presentation | holder changed after signing ⇒ **false** |
+| `vp-python-subject-003` | verify_presentation | signed for one holder, credential subject is another agent ⇒ **false** |
+
+Only the Python and JS packages verify presentations; the other SDKs skip `verify_presentation` vectors.
 
 ## How to run the vectors (port-side pattern)
 

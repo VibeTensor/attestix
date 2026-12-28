@@ -16,6 +16,15 @@ interface Release {
 
 const RELEASES: Release[] = [
   {
+    version: "0.5.2",
+    date: "2026-12-28",
+    headline: "Security patch release across six languages",
+    items: [
+      "Python core 0.5.2 on PyPI; JavaScript SDK 0.5.1 on npm; Go, Rust, Java and R SDKs 0.4.4",
+      "Release notes and security advisories on GitHub",
+    ],
+  },
+  {
     version: "0.5.1",
     date: "2026-12-27",
     headline: "v0.5 released across six languages",

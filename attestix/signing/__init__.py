@@ -5,11 +5,11 @@ through an abstraction instead of holding a raw Ed25519 private key. The default
 install resolves to the in-process :class:`InProcessSigner`, which reproduces
 v0.3.0 signatures byte-for-byte.
 
-Selecting a non-default backend is opt-in via the ``ATTESTIX_SIGNER`` environment
-variable (or the ``config`` argument to :func:`select_signer`); the optional
-KMS/HSM adapter lives behind the ``[kms]`` extra and is imported lazily so a
-default ``pip install`` pulls no extra runtime dependency (FR-007, FR-026,
-SC-010).
+No KMS or HSM adapter ships with Attestix: the ``[kms]`` extra installs the client
+library only. The services sign with the in-process key unless you pass your own
+:class:`Signer` to them in code. ``attestix.config`` refuses ``ATTESTIX_SIGNER``
+values other than ``inprocess`` at startup, because the services would otherwise
+ignore them silently.
 """
 
 import os

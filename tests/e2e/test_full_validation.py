@@ -500,7 +500,7 @@ class TestEdgeCases:
     def test_delegation_expiry(self, identity_service, delegation_service):
         """Delegation with minimal expiry should still create successfully."""
         id1 = identity_service.create_identity(
-            display_name="Delegator", source_protocol="mcp", capabilities=["admin"]
+            display_name="Delegator", source_protocol="mcp", capabilities=["admin", "read"]
         )
         id2 = identity_service.create_identity(
             display_name="Delegate", source_protocol="mcp", capabilities=["read"]

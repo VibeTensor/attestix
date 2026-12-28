@@ -13,6 +13,8 @@ import pytest
 
 from attestix.auth.crypto import did_key_to_public_key
 
+pytestmark = pytest.mark.usefixtures("unregistered_delegators")
+
 
 class TestUCANJWTHeader:
     """UCAN tokens must use EdDSA with JWT type and declare UCAN version."""

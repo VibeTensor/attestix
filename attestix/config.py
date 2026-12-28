@@ -44,6 +44,24 @@ SIGNING_KEY_FILE = DATA_DIR / ".signing_key.json"
 
 load_dotenv(ENV_FILE)
 
+# The services always use the file store and the in-process signing key, so any
+# other backend setting would be silently ignored. Refuse it at startup instead.
+# ponytail: drop an entry here once the services honour select_repository /
+# select_signer for that backend.
+_SUPPORTED_BACKENDS = {
+    "ATTESTIX_STORAGE": ("file",),
+    "ATTESTIX_SIGNER": ("inprocess", "in_process", "in-process", "ed25519"),
+}
+for _name, _allowed in _SUPPORTED_BACKENDS.items():
+    _value = (os.environ.get(_name) or "").strip()
+    if _value and _value.lower() not in _allowed:
+        raise RuntimeError(
+            f"{_name}={_value!r} is not supported: this Attestix release has no such "
+            f"backend and would ignore the setting. Unset {_name} or set it to "
+            f"{_allowed[0]!r}. Postgres storage and KMS signing are not available; "
+            "pass your own Repository or Signer to the services in code instead."
+        )
+
 
 def _get_env(key: str, default: Optional[str] = None) -> Optional[str]:
     return os.getenv(key, default)
@@ -58,6 +76,11 @@ UNIVERSAL_RESOLVER_URL = _get_env(
 # UAIT defaults
 UAIT_VERSION = "0.1.0"
 DEFAULT_EXPIRY_DAYS = int(_get_env("DEFAULT_EXPIRY_DAYS", default="365"))
+
+# Not-before checks (a delegation's ``nbf`` and ``iat``, a credential's
+# ``issuanceDate`` and ``validFrom``) allow this much clock drift, the same in
+# every Attestix SDK. Expiry has no tolerance.
+CLOCK_TOLERANCE_SECONDS = 60
 
 
 # --- Safe JSON storage helpers ---

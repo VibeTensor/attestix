@@ -50,7 +50,7 @@ A client may supply an idempotency key so a retried write returns the original r
 creating a duplicate. Keys expire after **24 hours** (Stripe-style) and are reclaimable so the
 store does not grow unbounded. Keys are scoped per tenant. The default file store is
 **first-writer-wins via the existing `filelock`**; multi-worker deployments need an external
-store (Postgres).
+store, which you supply as a `Repository` (none ships with Attestix).
 
 The store and the `run_idempotent` helper are surface-agnostic (usable from REST, MCP, or direct
 service calls). The REST `IdempotencyMiddleware` ships but is **not auto-mounted** in v0.4.0

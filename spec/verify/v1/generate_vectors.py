@@ -419,6 +419,74 @@ def vec_delegation_chain(priv, did, child_did):
     return valid_vec, bad_vec
 
 
+def vec_presentations(priv, did):
+    """A presentation in the form CredentialService.create_verifiable_presentation
+    makes: signed with the SERVER key on behalf of the holder, whose ``holder`` is
+    the agent id (not a did:key). A verifier must be told to trust the server DID
+    as a signer; the unsigned verificationMethod alone must never pick the key.
+    """
+    holder = "attestix:vector-agent"
+    cred = _base_credential(did)
+    cred["id"] = "urn:uuid:77777777-6666-5555-4444-333333333333"
+    cred["credentialStatus"]["id"] = cred["id"] + "#status"
+    cred["expirationDate"] = "2100-01-01T00:00:00+00:00"
+    cred["credentialSubject"]["id"] = holder
+    signed_vc, _, _ = _sign_vc(priv, did, cred)
+
+    def make(holder_id):
+        vp = {
+            "@context": _base_credential(did)["@context"],
+            "id": "urn:uuid:88888888-7777-6666-5555-444444444444",
+            "type": ["VerifiablePresentation"],
+            "holder": holder_id,
+            "verifiableCredential": [signed_vc],
+            "domain": "did:web:verifier.example",
+            "challenge": "vector-challenge-001",
+        }
+        sig = sign_json_payload(priv, vp)
+        vp["proof"] = {
+            "type": "Ed25519Signature2020",
+            "created": "2026-01-01T00:00:00+00:00",
+            "verificationMethod": f"{did}{did_key_fragment(did)}",
+            "proofPurpose": "authentication",
+            "proofValue": sig,
+            "challenge": vp["challenge"],
+            "domain": vp["domain"],
+        }
+        return vp
+
+    valid = make(holder)
+    tampered = copy.deepcopy(valid)
+    tampered["holder"] = "attestix:another-agent"
+    other_subject = make("attestix:another-agent")
+    common = {
+        "kind": "verify_presentation",
+        "pubkey_raw_hex": public_key_to_bytes(did_key_to_public_key(did)).hex(),
+    }
+    return [
+        {**common, "id": "vp-python-valid-001",
+         "description": (
+             "Presentation made by the Python service: signed by the server "
+             "did:key on behalf of holder 'attestix:vector-agent'. With the "
+             "server DID as a trusted signer it verifies. Without it, a "
+             "verifier that takes the key from holder must reject it."),
+         "input": {"presentation": valid, "trusted_signers": [did],
+                   "expected_challenge": "vector-challenge-001",
+                   "expected_domain": "did:web:verifier.example"},
+         "expected": {"valid": True, "valid_without_trusted_signers": False}},
+        {**common, "id": "vp-python-tampered-002",
+         "description": "The valid presentation with holder changed after signing: signature invalid.",
+         "input": {"presentation": tampered, "trusted_signers": [did]},
+         "expected": {"valid": False, "valid_without_trusted_signers": False}},
+        {**common, "id": "vp-python-subject-003",
+         "description": (
+             "Correctly signed by the server for holder 'attestix:another-agent', "
+             "but the credential subject is another agent: invalid."),
+         "input": {"presentation": other_subject, "trusted_signers": [did]},
+         "expected": {"valid": False, "valid_without_trusted_signers": False}},
+    ]
+
+
 def main():
     seed, priv, pub, did = build_issuer()
     child_priv = Ed25519PrivateKey.from_private_bytes(hexbytes(CHILD_SEED_HEX))
@@ -433,6 +501,7 @@ def main():
     valid_chain, bad_chain = vec_delegation_chain(priv, did, child_did)
     vectors.append(valid_chain)
     vectors.append(bad_chain)
+    vectors.extend(vec_presentations(priv, did))
 
     doc = {
         "spec": "attestix-verify-conformance",

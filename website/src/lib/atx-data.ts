@@ -362,7 +362,7 @@ export const ATX_CERT_SAMPLE: AtxCertSample = {
 // Release and license facts plus the release-check matrix, linked on the
 // homepage. This does not imply all optional integrations were exercised.
 export const ATX_HERO_STATS = [
-  { v: "0.5.1", k: "Current Python release" },
+  { v: "0.5.2", k: "Current Python release" },
   { v: "3.11-3.13", k: "Python checks on Linux and Windows" },
   { v: "6", k: "Verifier language implementations" },
   { v: "Apache 2.0", k: "Open-source license" },

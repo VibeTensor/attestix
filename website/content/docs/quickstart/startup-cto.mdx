@@ -12,7 +12,7 @@ You're a startup CTO doing a build-vs-buy on agent governance. Use the runnable 
 Requires Python 3.11 or later.
 
 ```bash
-pip install attestix==0.5.1
+pip install attestix==0.5.2
 ```
 
 ## First 30 lines that actually do something
@@ -30,7 +30,7 @@ from attestix.services.delegation_service import DelegationService
 orchestrator = IdentityService().create_identity(
     display_name="ops-orchestrator",
     source_protocol="manual",
-    capabilities=["task_routing", "delegation"],
+    capabilities=["task_routing", "delegation", "data_analysis"],
     issuer_name="VibeTensor",
 )["agent_id"]
 

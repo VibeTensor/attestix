@@ -25,6 +25,13 @@ RUN pip install --no-cache-dir --require-hashes -r requirements-runtime.txt
 # Copy application code
 COPY . .
 
+# The source copy is not pip-installed, so add the `attestix` command by hand.
+# ponytail: a wrapper instead of `pip install .`, which would need unpinned build
+# dependencies; switch once the image installs the hash-pinned wheel.
+ENV PYTHONPATH=/app
+RUN printf '#!/bin/sh\nexec python -m attestix.cli "$@"\n' > /usr/local/bin/attestix \
+    && chmod 0755 /usr/local/bin/attestix
+
 # Cloud Run default port
 ENV PORT=8080
 EXPOSE 8080
@@ -46,4 +53,4 @@ HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8080/health').status == 200 else sys.exit(1)" || exit 1
 
 # Run the API server
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "attestix.api.main:app", "--host", "0.0.0.0", "--port", "8080"]

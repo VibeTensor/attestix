@@ -7,7 +7,7 @@ SDK already speaks MCP natively, so the canonical wiring is::
     from agents import Agent
     from agents.mcp import MCPServerStdio
 
-    attestix_server = MCPServerStdio(params={"command": "attestix", "args": ["mcp-server"]})
+    attestix_server = MCPServerStdio(params={"command": "attestix", "args": ["mcp"]})
     agent = Agent(..., mcp_servers=[attestix_server])
 
 The :class:`AttestixAuditHook` complements that by emitting a structured

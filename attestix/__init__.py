@@ -19,8 +19,8 @@ Modules:
     - attestix.tools: MCP tool definitions (47 tools across 9 modules)
     - attestix.auth: Cryptographic utilities (Ed25519, SSRF protection)
     - attestix.blockchain: Merkle trees and EAS anchoring
-    - attestix.storage: Pluggable persistence (Repository seam, file / memory / pg)
-    - attestix.signing: Pluggable signing (Signer seam, in-process / kms)
+    - attestix.storage: Pluggable persistence (Repository seam, file / memory; no Postgres adapter ships)
+    - attestix.signing: Pluggable signing (Signer seam, in-process; no KMS adapter ships)
     - attestix.audit: Tamper-evident audit event chain
     - attestix.tenancy: Tenant context / DEFAULT_TENANT
     - attestix.idempotency: Stripe-style idempotency keys + middleware
@@ -29,7 +29,7 @@ Modules:
     - attestix.errors: Centralized error categories and structured logging
 """
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 # Re-export submodules for convenient access
 from attestix import services

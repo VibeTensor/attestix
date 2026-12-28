@@ -1,5 +1,9 @@
 """Tests for UCAN delegation token operations in services/delegation_service.py."""
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("unregistered_delegators")
+
 
 class TestCreateDelegation:
     """Tests for creating UCAN delegation tokens as signed JWTs."""

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "attestix"
-version = "0.5.1"
+version = "0.5.2"
 description = "Attestix - AI agent identity and signed evidence tooling. DID-based identity, W3C Verifiable Credentials, governance evidence, delegation chains, and reputation scoring."
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -53,7 +53,9 @@ dependencies = [
     # earlier CVE-2026-34073 name-constraints bypass and CVE-2026-39892
     # Hash.update buffer overflow closed in 46.0.7).
     # cryptography >=50.0.0 closes the 44.x-49.x advisory flagged by Dependabot.
-    "cryptography>=50.0.0,<51.0.0",
+    # 51.x is allowed because 51.0.0 is the first release with native Windows
+    # arm64 wheels; 51.0.0 itself broke Fernet key and token parsing (fixed 51.0.1).
+    "cryptography>=50.0.0,!=51.0.0,<52.0.0",
     # PyJWT >=2.12.0 closes CVE-2026-32597 (crit header validation bypass).
     # This directly impacts Attestix's JWT / Verifiable Credential / UCAN
     # verification paths and is the hard blocker for the v0.3.0 release.
