@@ -289,7 +289,8 @@ class FileRepository(Repository):
         """Fold ``collection``'s journal into its JSON file (backups, erasure)."""
         file_path, _, default = _resolve(collection)
         if _journal_path(file_path).exists():
-            self._write_document(file_path, self._cached_document(file_path, default))
+            # Straight to disk in either durability mode: erasure relies on it.
+            self._save_folded(file_path, self._cached_document(file_path, default))
 
     @config.storage_transactional
     def apply_ops(self, collection: str, ops: list) -> None:
@@ -340,6 +341,11 @@ class FileRepository(Repository):
             self._doc_cache[key] = (data, None)
             self._dirty.add(key)
             return
+        self._save_folded(file_path, data)
+
+    def _save_folded(self, file_path, data: dict) -> None:
+        """Save ``data`` whole, recording the journal lines it holds, then drop the journal."""
+        key = str(file_path)
         journal = _journal_path(file_path)
         if journal.exists() or key in self._seq and self._seq[key]:
             # Whole-document save: the file now holds every journal line, so
@@ -364,10 +370,10 @@ class FileRepository(Repository):
         if not self._dirty:
             return
         for key in list(self._dirty):
-            doc, _ = self._doc_cache[key]
-            file_path = Path(key)
-            config._safe_save(file_path, doc)
-            self._doc_cache[key] = (doc, self._stat_token(file_path))
+            # A fast-mode document was loaded with the journal replayed into it:
+            # save it with its journal sequence and drop the journal, or the
+            # next load would apply those lines a second time.
+            self._save_folded(Path(key), self._doc_cache[key][0])
         self._dirty.clear()
 
     # --- document API (public shims back FR-002 load_*/save_* helpers) --------
