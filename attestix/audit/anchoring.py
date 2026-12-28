@@ -296,6 +296,14 @@ def _prefix_matches(data: dict, note: str) -> bool:
     return len(leaves) == info["size"] and attestix_core.merkle_root(leaves).hex() == info["root"]
 
 
+def _is_prefix(data: dict, note) -> bool:
+    """Fail closed: a receipt whose checkpoint cannot be read counts as forked."""
+    try:
+        return _prefix_matches(data, note)
+    except (RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dict] = None,
                  offline: bool = False, policy: Optional[dict] = None, interval_s: int = 3600,
                  configured: bool = False, now: Optional[datetime] = None, log_key: Optional[str] = None) -> dict:
@@ -324,10 +332,7 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
         if not ok:
             problems.append(f"tick {record.get('time')}: opening, record or checkpoint does not verify")
         receipts = _latest_per_instance(tick.get("receipts", []))
-        try:
-            forked = [r for r in receipts if r.get("checkpoint") and not _prefix_matches(data, r["checkpoint"])]
-        except (RuntimeError, ValueError):
-            forked = []
+        forked = [r for r in receipts if r.get("checkpoint") and not _is_prefix(data, r["checkpoint"])]
         if forked:
             ok = False
             problems.append(f"tick {record.get('time')}: anchored checkpoint is not a prefix of the local deployment log")
