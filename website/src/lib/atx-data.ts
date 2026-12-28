@@ -86,7 +86,7 @@ export const ATX_MODULES: AtxModule[] = [
     name: "Compliance",
     tools: 7,
     icon: "check",
-    desc: "EU AI Act risk profiles, conformity assessment records (Article 43), signed Annex V declarations with auto-issued credentials.",
+    desc: "EU AI Act risk profiles, conformity assessment records (Article 43), draft Annex V declarations for the provider to complete, with auto-issued credentials.",
     pills: ["create_compliance_profile", "record_conformity_assessment", "generate_declaration_of_conformity", "+4"],
   },
   {
@@ -362,7 +362,7 @@ export const ATX_CERT_SAMPLE: AtxCertSample = {
 // Release and license facts plus the release-check matrix, linked on the
 // homepage. This does not imply all optional integrations were exercised.
 export const ATX_HERO_STATS = [
-  { v: "0.5.0", k: "Current core release" },
+  { v: "0.5.1", k: "Current Python release" },
   { v: "3.11-3.13", k: "Python checks on Linux and Windows" },
   { v: "6", k: "Verifier language implementations" },
   { v: "Apache 2.0", k: "Open-source license" },

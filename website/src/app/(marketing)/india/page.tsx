@@ -58,13 +58,13 @@ const INSTALL_SNIPPET = `# Install Attestix
 pip install attestix
 
 # Issue an agent identity
-attestix identity create --name research-bot --did-method key
+attestix init --name research-bot
 
-# Log a hash-chained audit event
-attestix audit log "tool_call planFlights"
+# List identities and copy the agent id
+attestix list
 
-# Check recorded chain continuity and signatures
-attestix audit verify-chain`;
+# Show the audit trail for that agent
+attestix audit <agent-id>`;
 
 export default function IndiaPage() {
   return (
@@ -149,8 +149,8 @@ export default function IndiaPage() {
                 U74909TS2025PTC197692
               </code>
               ), operating from Bengaluru. We model on India&apos;s DPI playbook  -
-              open standards, sovereign deployability, custom data residency on
-              the Enterprise tier when that conversation begins.
+              open standards and self-hosted deployment. Data residency for
+              Attestix Cloud (in development) is agreed when that conversation begins.
             </p>
           </div>
         </div>

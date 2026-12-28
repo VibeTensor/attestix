@@ -13,7 +13,7 @@ export default function PrivacyPolicy() {
     <>
       <h1>Privacy policy</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: December 25, 2026
+        Last updated: December 28, 2026
       </p>
 
       <h2>1. Introduction</h2>
@@ -25,7 +25,7 @@ export default function PrivacyPolicy() {
         your information when you visit our website or use our services.
       </p>
       <p>
-        This policy is drafted in compliance with the Information Technology
+        This policy is drafted with reference to the Information Technology
         Act, 2000 and the IT (Reasonable Security Practices and Procedures and
         Sensitive Personal Data or Information) Rules, 2011, the Digital
         Personal Data Protection Act, 2023 (DPDP Act), and the General Data
@@ -88,8 +88,7 @@ export default function PrivacyPolicy() {
         When you use the optional blockchain anchoring features, Attestix sends
         cryptographic hashes (not raw data) to the Base L2 blockchain via the
         Ethereum Attestation Service (EAS). These hashes are publicly visible
-        and immutable on the Base Sepolia testnet (mainnet anchoring is
-        planned). No personal data or raw
+        on the Base Sepolia testnet and cannot be removed from it. No personal data or raw
         credential content is sent to the blockchain. You control whether to use
         this feature.
       </p>
@@ -174,6 +173,9 @@ export default function PrivacyPolicy() {
           monitoring. Error reports contain the browser type, page path and
           error details only; we do not send names, email addresses, IP
           addresses, cookies or form contents, and session recording is off
+        </li>
+        <li>
+          <strong>Zoho Bookings:</strong> handles meeting requests
         </li>
       </ul>
       <p>

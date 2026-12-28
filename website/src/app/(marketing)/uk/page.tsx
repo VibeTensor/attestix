@@ -54,17 +54,17 @@ const ICPS = [
   },
 ];
 
-const INSTALL_SNIPPET = `# Install and verify the current package version
+const INSTALL_SNIPPET = `# Install Attestix
 pip install attestix
 
 # Issue an agent identity
-attestix identity create --name research-bot --did-method key
+attestix init --name research-bot
 
-# Log a hash-chained audit event
-attestix audit log "tool_call planFlights"
+# List identities and copy the agent id
+attestix list
 
-# Check recorded chain continuity and signatures
-attestix audit verify-chain`;
+# Show the audit trail for that agent
+attestix audit <agent-id>`;
 
 export default function UKPage() {
   return (

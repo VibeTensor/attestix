@@ -502,8 +502,9 @@ print(textwrap.fill(
     "By redesigning TalentScan-v1 (which profiled candidates based on "
     "social media and lifestyle) into TalentMatch-v2 (which matches "
     "skills to job requirements), HireRight AI Inc. went from a "
-    "prohibited system to a fully compliant one. Attestix enforced "
-    "the prohibition AND guided the compliant path.",
+    "system its team labelled prohibited to one recorded as high-risk. "
+    "Attestix refused the prohibited profile and recorded the evidence "
+    "for the new one. Legal conformity is not assessed.",
     width=76,
     initial_indent="  ",
     subsequent_indent="  ",

@@ -462,20 +462,20 @@ export function FineCalculator() {
             Reduce your exposure
           </h2>
           <p className="text-muted-foreground mb-6 max-w-xl mx-auto">
-            Attestix automates EU AI Act compliance documentation, risk
-            classification, and audit trails. Start building your compliance
-            posture before enforcement begins.
+            Record the evidence your EU AI Act assessment will ask for.
+            Attestix records identity, the risk tier your team assigns, draft
+            declarations for provider review, and hash-chained audit trails.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
-            <Link href="/docs/getting-started">
+            <Link href="/docs/guides/eu-ai-act-compliance">
               <Button size="lg">
-                Start automating compliance
+                See the evidence workflow
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
-            <Link href="/docs/guides/eu-ai-act-compliance">
+            <Link href="/docs/getting-started">
               <Button variant="outline" size="lg">
-                EU compliance walkthrough
+                Get started
               </Button>
             </Link>
           </div>

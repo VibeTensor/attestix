@@ -279,7 +279,7 @@ Record a conformity assessment result (Article 43).
 | `assessor_name` | string | Yes | - | Assessor or notified body name |
 | `result` | string | Yes | - | `pass`, `conditional`, or `fail` |
 | `findings` | string | No | `""` | Detailed findings |
-| `ce_marking_eligible` | bool | No | `false` | CE marking eligibility |
+| `ce_marking_eligible` | bool | No | `false` | Provider-recorded CE-marking flag (not verified by Attestix) |
 
 ### `generate_declaration_of_conformity`
 
@@ -380,7 +380,7 @@ Verify a Verifiable Presentation including all embedded credentials.
 
 ### `record_training_data`
 
-Record a training data source (Article 10 compliance).
+Record a training data source (supports Article 10).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

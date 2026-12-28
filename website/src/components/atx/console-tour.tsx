@@ -45,7 +45,7 @@ const STEPS: Step[] = [
   {
     before: { text: "credentials", within: '[data-tour="tabs"] button' },
     target: { selector: '[data-tour="tab-body"]' },
-    body: "Credentials issued to this agent. Anyone can check the signature offline, without calling Attestix.",
+    body: "Credentials issued to this agent. A reviewer with the trusted key can check the signature offline, without calling Attestix.",
   },
   {
     before: { text: "back to agents", within: "button" },

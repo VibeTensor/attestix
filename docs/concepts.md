@@ -51,7 +51,7 @@ A VC contains:
 - Follows W3C international standard (interoperable)
 - Can be selectively disclosed (show only what's needed)
 
-**Real-world analogy:** Like a university diploma, but instead of being a piece of paper that could be forged, it's a digital document signed by the university's private key that anyone can verify.
+**Real-world analogy:** Like a university diploma, but instead of being a piece of paper that could be forged, it's a digital document signed by the university's private key that a reviewer who trusts that key can check.
 
 **Attestix credential types:**
 - `EUAIActComplianceCredential` -Carries recorded evidence; legal conformity is not assessed
@@ -79,11 +79,11 @@ A VC contains:
 1. Agent A has capability "read_financials"
 2. Agent A delegates "read_financials" to Agent B (creates a signed token)
 3. Agent B can prove it has this capability by showing the token chain
-4. Anyone can verify the chain traces back to Agent A's original authority
+4. A reviewer with the trusted key can check that the chain traces back to Agent A's original authority
 
 **Why this matters:** In multi-agent systems, agents need to act on behalf of other agents. UCAN creates auditable chains of authority, unlike simple API keys that can be shared without accountability.
 
-**Real-world analogy:** Like a power of attorney. Your lawyer can act on your behalf, and anyone can verify the chain of authorization back to you.
+**Real-world analogy:** Like a power of attorney. Your lawyer can act on your behalf, and someone who trusts your signature can check the chain of authorization back to you.
 
 ## Ed25519
 

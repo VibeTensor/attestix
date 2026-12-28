@@ -1,12 +1,13 @@
 import { type ReactNode } from "react";
+import { AtxEditionsTable } from "@/components/atx/atx-editions-table";
 import { AtxEyebrow } from "@/components/atx/atx-eyebrow";
 import { siteConfig } from "@/lib/config";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-	title: "Pricing",
+	title: "Editions and pricing",
 	description:
-		"Self-host the Apache 2.0 toolkit for USD 0, start a free 3-week design-partner pilot for a signed LOI, or talk to us about hosted plans.",
+		"Attestix editions: open source (available, Apache 2.0, USD 0), Pro (early access) and Cloud (in development). Start with a free 3-week design-partner pilot for a signed LOI.",
 });
 
 type Tier = (typeof siteConfig.pricing)[number];
@@ -21,8 +22,9 @@ const FOREVER_FREE: { title: string; note: string }[] = [
 
 const FAQ: { q: string; a: ReactNode }[] = [
   { q: "What is available in source?", a: <>The public Python toolkit and verifier repositories describe their current main implementations. A merge does not imply that registry packages or hosted services have been updated.</> },
-  { q: "Are hosted plans available?", a: <>Hosted plans: talk to us. There is no public hosted price or checkout; scope, data location and terms are agreed on a call before any hosted use.</> },
-  { q: "What is the design-partner pilot?", a: <>A free 3-week pilot on one agent workflow, in exchange for a signed non-binding LOI that names the workflow, start date, success measure and a paid next step. You get setup help, offline-checkable evidence of what the agent did and who allowed it, and a readiness report.</> },
+  { q: "Is Attestix Cloud available?", a: <>Not yet. Attestix Cloud is in development and not on sale. There is no public price or checkout. Talk to us if you need hosting; scope, data location and terms are agreed on a call first.</> },
+  { q: "How do I get Attestix Pro?", a: <>Pro is in early access, by invitation. It is not on PyPI or npm. Request early access by email and we will tell you what is available.</> },
+  { q: "What is the design-partner pilot?", a: <>A free 3-week pilot on one agent workflow, in exchange for a signed non-binding LOI that names the workflow, start date, success measure and a paid next step. You get setup help, offline-checkable evidence of recorded agent actions, plus the signed grant for each delegation, and a readiness report.</> },
   { q: "Does Attestix establish compliance?", a: <>Attestix records signed evidence for governance workflows. It does not establish legal conformity, certification, issuer trust or the truth of recorded claims.</> },
   { q: "Who operates self-hosted deployments?", a: <>The operator manages authentication, storage, keys, backups, monitoring, trust and replay policy. Review the current repository documentation before production use.</> },
 ];
@@ -44,8 +46,7 @@ function TierCard({ tier }: { tier: Tier }) {
 	const cta = (
 		<a
 			href={tier.ctaHref}
-			target="_blank"
-			rel="noopener noreferrer"
+			{...(tier.ctaHref.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
 			data-cta={tier.dataCta}
 			data-cta-location="pricing"
 			className={`mt-7 inline-flex h-10 items-center justify-center rounded-2xl px-5 text-[13px] font-medium transition-colors ${ctaClasses(tier.highlight)}`}
@@ -64,11 +65,9 @@ function TierCard({ tier }: { tier: Tier }) {
 		>
 			<div className="flex items-center justify-between font-mono-atx text-[11px] uppercase tracking-[0.14em] text-atx-ink-dim">
 				<span>{tier.name}</span>
-				{tier.name === "OSS" ? (
-					<span className="rounded-atx-xs border border-atx-accent/40 bg-atx-accent-soft px-2 py-0.5 text-atx-accent">
-						Apache 2.0
-					</span>
-				) : null}
+				<span className="rounded-atx-xs border border-atx-accent/40 bg-atx-accent-soft px-2 py-0.5 text-atx-accent">
+					{tier.status}
+				</span>
 			</div>
 
 			<div className="mt-4 flex items-baseline gap-2">
@@ -112,13 +111,13 @@ export default function PricingPage() {
 			{/* ----- Hero + tier cards ------------------------------------------- */}
 			<section className="bg-atx-bg px-6 pb-20 pt-16 md:pt-20">
 				<div className="mx-auto max-w-[860px] text-center">
-					<AtxEyebrow>Pricing</AtxEyebrow>
+					<AtxEyebrow>Editions and pricing</AtxEyebrow>
 					<h1 className="mt-3 text-[clamp(34px,5vw,52px)] font-normal leading-[1.09] tracking-[-0.03em] text-atx-ink [text-wrap:balance]">
-						Self-host for USD 0, or start a{" "}
-						<span className="text-atx-accent">free design-partner pilot.</span>
+						Open source today.{" "}
+						<span className="text-atx-accent">Pro and Cloud on the way.</span>
 					</h1>
 					<p className={`mx-auto mt-5 max-w-[640px] [text-wrap:balance] ${LEAD}`}>
-              The Python toolkit is open source under Apache 2.0. Design partner: free 3-week pilot for a signed LOI. Hosted plans: talk to us.
+              Open source is available under Apache 2.0 for USD 0. Pro is in early access. Cloud is in development and not on sale.
             </p>
 				</div>
 
@@ -130,8 +129,42 @@ export default function PricingPage() {
 					</div>
 
 					<p className="mx-auto mt-6 max-w-[720px] text-center text-[13px] leading-[1.6] text-atx-ink-dim">
-              There is no checkout on this page. Pilot and hosted scope are agreed on a call before any work starts.
+              There is no checkout on this page and no public price for Pro or Cloud.
             </p>
+				</div>
+			</section>
+
+			{/* ----- Design-partner band ------------------------------------------ */}
+			<section className="bg-atx-bg-elev px-6 py-16">
+				<div className="mx-auto max-w-[860px] rounded-2xl border border-atx-accent/40 bg-atx-panel-hi p-8 text-center">
+					<AtxEyebrow>Design partner</AtxEyebrow>
+					<h2 className={`mt-3 ${H2}`}>Free 3-week pilot for a signed LOI.</h2>
+					<p className={`mx-auto mt-4 max-w-[680px] ${LEAD}`}>
+              One agent workflow, in exchange for a signed non-binding letter of intent that names the workflow, start date, success measure and a paid next step. You get setup help, offline-checkable evidence of recorded agent actions, plus the signed grant for each delegation, and a readiness report.
+            </p>
+					<a
+						href={siteConfig.links.bookCall}
+						target="_blank"
+						rel="noopener noreferrer"
+						data-cta="design_partner"
+						data-cta-location="pricing_band"
+						className={`mt-7 inline-flex h-10 items-center justify-center rounded-2xl px-5 text-[13px] font-medium transition-colors ${ctaClasses(true)}`}
+					>
+						Start a free 3-week design-partner pilot &rarr;
+					</a>
+				</div>
+			</section>
+
+			{/* ----- Editions comparison ------------------------------------------ */}
+			<section id="editions" className="scroll-mt-20 bg-atx-bg py-20">
+				<div className={WRAP}>
+					<div className="text-center">
+						<AtxEyebrow>Compare editions</AtxEyebrow>
+						<h2 className={`mt-3 ${H2}`}>Open source, Pro, and Cloud</h2>
+					</div>
+					<div className="mt-12">
+						<AtxEditionsTable />
+					</div>
 				</div>
 			</section>
 

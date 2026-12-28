@@ -1,7 +1,8 @@
 """Example 2: Full EU AI Act Compliance Workflow
 
-Takes a high-risk medical AI agent from zero to fully compliant,
-following the complete Article 10-12, 43, and Annex V workflow.
+Records the EU AI Act evidence workflow for a high-risk medical AI agent,
+following the Article 10-12, 43, and Annex V steps. Legal conformity is not
+assessed.
 
 Usage:
     python examples/02_full_compliance.py
@@ -164,7 +165,7 @@ def main():
     print(f"  Audit log count: {provenance.get('audit_log_count', 0)}")
 
     print("\n=== Compliance Workflow Complete ===")
-    print(f"\nAgent {agent_id} is now EU AI Act compliant.")
+    print(f"\nAgent {agent_id}: evidence workflow recorded. Legal conformity is not assessed.")
     print("All artifacts are cryptographically signed and stored locally.")
 
 

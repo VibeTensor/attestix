@@ -1,6 +1,6 @@
 ---
 title: EU AI Act / GRC consultant Quickstart
-description: Generate Annex IV technical documentation and an Annex V Declaration of Conformity for a client's high-risk AI system. Honest about where cryptographic integrity ends and human / notified-body sign-off begins.
+description: Produce records you can use when drafting Annex IV documentation, and a draft Annex V declaration, for a client's high-risk AI system. Honest about where cryptographic integrity ends and human / notified-body sign-off begins.
 ---
 
 ## You're here because...
@@ -50,7 +50,9 @@ ComplianceService().create_compliance_profile(
     transparency_obligations="Candidates informed of AI assistance per Article 50.",
 )
 
-# Article 43  -  record the third-party assessment your client procured.
+# Article 43  -  record the assessment your client made. Annex III point 4
+# (employment) uses internal control (Annex VI) under Article 43(2); a
+# notified-body record is shown here only as an example.
 ComplianceService().record_conformity_assessment(
     agent_id=agent_id,
     assessment_type="third_party",
@@ -66,8 +68,8 @@ print(declaration["declaration_id"])  # signed Annex V document id
 
 ## What you just got
 
-- An Annex IV-shaped technical documentation bundle (identity + training data + model lineage + compliance profile + audit trail), every entry Ed25519-signed.
-- A signed Annex V Declaration of Conformity, issued only after a third-party assessment row exists, because the service refuses to declare conformity on a self-assessment for high-risk systems.
+- Records you can use when drafting Annex IV documentation (identity + training data + model lineage + compliance profile + audit trail), every entry Ed25519-signed.
+- A draft Annex V declaration for the provider to complete, sign and adopt. Items 5, 6 and 8 must be added by the provider. Attestix records the provider's own Article 43 assessment. Annex III points 2 to 8 are routed to internal control (Annex VI). Point 1 asks for a notified-body record.
 - A path to bundle the evidence into a W3C Verifiable Presentation for the regulator:
 
 ```python

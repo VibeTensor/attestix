@@ -140,7 +140,7 @@ def compliance_gate(agent: Agent, compliance_svc: ComplianceService) -> bool:
         print(f"  [GATE] BLOCKED - compliance at {pct}%, missing: {missing}")
         return False
 
-    print(f"  [GATE] PASSED - agent is fully compliant ({status['completion_pct']}%)")
+    print(f"  [GATE] PASSED - evidence workflow recorded ({status['completion_pct']}%). Legal conformity is not assessed.")
     agent.compliant = True
     return True
 
@@ -396,10 +396,11 @@ def main():
         "issue_credential",
         agent_id=agent.agent_id,
         credential_type="EUAIActComplianceCredential",
-        issuer_name="VIBETENSOR PRIVATE LIMITED",
+        issuer_name="Example Provider Ltd",
         claims={
             "riskCategory": "limited",
-            "complianceStatus": "fully_compliant",
+            "workflow_complete": True,
+            "legal_conformity": "not_assessed",
             "assessmentType": "self",
             "assessmentResult": "pass",
             "framework": "EU AI Act (Regulation 2024/1689)",

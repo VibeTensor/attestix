@@ -112,7 +112,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     },
     {
-      // Client-side W3C VC verification portal. Anyone can verify an
+      // Client-side W3C VC verification portal. A reviewer can verify an
       // Attestix-issued credential in-browser with nothing uploaded; the
       // shareable by-id form is /verify?id=<credential-id>.
       url: `${siteConfig.url}/verify`,

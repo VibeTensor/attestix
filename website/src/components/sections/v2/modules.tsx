@@ -14,7 +14,7 @@ export function ModulesSection() {
             Nine modules. <span className="text-atx-accent">Forty-seven tools.</span>
           </h2>
           <p className={`mx-auto mt-4 max-w-[760px] ${LEAD}`}>
-            Attestix exposes the full compliance surface as MCP tools, REST
+            Attestix exposes its evidence tools as MCP tools, REST
             endpoints and a Python library. Each module is independently
             testable and self-contained, and builds on W3C DID and Verifiable
             Credential data models, IETF RFCs, and UCAN-style delegation.

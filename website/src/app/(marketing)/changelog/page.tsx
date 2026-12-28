@@ -16,6 +16,28 @@ interface Release {
 
 const RELEASES: Release[] = [
   {
+    version: "0.5.1",
+    date: "2026-12-27",
+    headline: "v0.5 released across six languages",
+    items: [
+      "Python core 0.5.1 on PyPI; JavaScript SDK 0.5.0 on npm; Go, Rust, Java and R SDKs 0.4.3",
+      "Release notes on GitHub",
+    ],
+  },
+  {
+    version: "0.5.0",
+    date: "2026-10-30",
+    headline: "Verification hardening and dependency updates",
+    items: [
+      "Python 3.11 or later, to use the patched Filelock 4.2.1 release",
+      "Raised MCP 1.x, aiohttp and Certifi security floors and refreshed hash-pinned dependency locks",
+      "Deprecated flat import shims kept in 0.5.0; migrate to the canonical attestix.* namespace",
+      "Release checks: package, runtime and MCP versions coupled; published file hashes verified and installed wheels tested",
+      "Generated declarations and status fields described as documentation-workflow evidence, not legal conformity or certification",
+      "Corrected AI Act application dates; removed unverified tool and download counts",
+    ],
+  },
+  {
     version: "0.4.3",
     date: "2026-10-12",
     headline: "New website design and current offline verifier guidance",
@@ -38,7 +60,7 @@ const RELEASES: Release[] = [
   },
   {
     version: "0.4.1",
-    date: "2026-06-24",
+    date: "2026-06-23",
     headline: "Experimental post-quantum (ML-DSA-65) option, verification hardening, fail-closed API auth",
     items: [
       "Experimental post-quantum (ML-DSA-65) option: hybrid with Ed25519, optional [pqc] extra",
@@ -77,7 +99,7 @@ const RELEASES: Release[] = [
   },
   {
     version: "0.2.5",
-    date: "2026-03-15",
+    date: "2026-04-08",
     headline: "EAS schema correctness, hardened Attested event decoding",
     items: [
       "EAS schema UID correctness for Base L2 testnet",
@@ -99,7 +121,7 @@ const RELEASES: Release[] = [
   {
     version: "0.1.0",
     date: "2026-01-20",
-    headline: "First public release",
+    headline: "First tagged version. First PyPI release was 0.2.0",
     items: [
       "MCP tools across 9 modules",
       "44 REST endpoints",
@@ -108,7 +130,7 @@ const RELEASES: Release[] = [
       "UCAN v0.9 delegation",
       "EU AI Act evidence records: Articles 10, 12 and 14, operator-recorded risk tier and Art 43 assessment, draft Annex V declaration. Articles 9, 72 and 73 are not yet recordable.",
       "Local record erasure tooling",
-      "MCP 1.8+ protocol compliance",
+      "MCP 1.8+ protocol support",
       "Apache 2.0 license",
     ],
   },
@@ -124,8 +146,8 @@ export default function ChangelogPage() {
             Release <span className="text-atx-accent">history.</span>
           </h1>
           <p className="mx-auto mt-5 max-w-[640px] text-[17.5px] leading-[1.6] text-atx-ink-mid [text-wrap:balance]">
-            Attestix is in active development. Every release is tagged on GitHub,
-            published to PyPI, and accompanied by a full changelog. For detailed
+            Attestix is in active development. Releases are tagged on GitHub and
+            published to PyPI, with notes in CHANGELOG.md. For detailed
             technical notes see the repository{" "}
             <Link
               href="https://github.com/VibeTensor/attestix/releases"

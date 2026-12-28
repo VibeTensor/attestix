@@ -244,7 +244,7 @@ function getApplicableArticles(
     case "unacceptable":
       articles.push("Article 5 - Prohibited AI Practices");
       if (systemType === "biometric") {
-        articles.push("Article 5(1)(d) - Real-time biometric identification in public spaces");
+        articles.push("Article 5(1)(h) - Real-time remote biometric identification in public spaces");
       }
       articles.push("Article 99 - Penalties for prohibited practices");
       break;
@@ -257,9 +257,6 @@ function getApplicableArticles(
       articles.push("Article 13 - Transparency and information to deployers");
       articles.push("Article 14 - Human oversight");
       articles.push("Article 15 - Accuracy, robustness, and cybersecurity");
-      if (systemType === "medical") {
-        articles.push("Annex III, Section 5(a) - Medical devices and in vitro diagnostics");
-      }
       if (systemType === "decision-support" && context.has("regulated-sector")) {
         articles.push("Annex III, Section 5(b) - Creditworthiness and credit scoring");
       }
@@ -288,7 +285,7 @@ function getApplicableArticles(
     case "minimal":
       articles.push("Article 95 - Voluntary codes of conduct");
       if (context.has("eu-deployment")) {
-        articles.push("Article 69 - Codes of practice (general-purpose AI)");
+        articles.push("Article 56 - Codes of practice (general-purpose AI)");
       }
       break;
   }

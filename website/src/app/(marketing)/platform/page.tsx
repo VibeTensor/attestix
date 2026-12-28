@@ -7,7 +7,7 @@ import { constructMetadata } from "@/lib/utils";
 export const metadata = constructMetadata({
   title: "Platform",
   description:
-    "One evidence layer for every AI agent: capture actions from agent frameworks, MCP clients, and coding agents, sign and hash-chain them, and verify the record anywhere. Open-source core, Attestix Pro, and Attestix Cloud (in development).",
+    "One evidence layer for every AI agent: record actions from agent frameworks, MCP clients, and coding agents, sign and hash-chain them, and check the record offline with the trusted key. Open-source core (available), Attestix Pro (early access), and Attestix Cloud (in development).",
 });
 
 const WRAP = "mx-auto w-full max-w-[1200px] px-6";
@@ -36,13 +36,13 @@ const STEPS = [
     tint: "info",
     icon: <Link2 className="h-5 w-5" />,
     title: "Sign and chain",
-    body: "Each record is signed with Ed25519 and hash-chained to the one before it, so an edited, removed, or reordered record breaks the chain.",
+    body: "Each record is signed with Ed25519 and hash-chained to the one before it, so an edited, reordered or removed middle record breaks the chain. A removed last record needs a trusted checkpoint to detect.",
   },
   {
     tint: "ok",
     icon: <ShieldCheck className="h-5 w-5" />,
     title: "Verify anywhere",
-    body: "Export a bundle and check it offline with the verifier SDKs, the CLI, or the browser verifier, without calling Attestix.",
+    body: "Check credentials offline with the verifier SDKs or the browser verifier, and check the log with the Python library, without calling Attestix.",
   },
 ] as const;
 
@@ -73,23 +73,6 @@ const RUNS_ON = [
   },
 ];
 
-type Cell = boolean | string;
-const EDITIONS = ["Open source", "Attestix Pro", "Attestix Cloud"] as const;
-const COMPARE: { row: string; cells: [Cell, Cell, Cell] }[] = [
-  { row: "Status", cells: ["Available (v0.4.3)", "Early access", "In development"] },
-  { row: "License", cells: ["Apache 2.0", "Commercial", "Commercial"] },
-  { row: "Agent identity, credentials, delegation", cells: [true, true, true] },
-  { row: "Hash-chained, signed audit trail", cells: [true, true, true] },
-  { row: "EU AI Act records and export bundle", cells: [true, true, true] },
-  { row: "Framework integrations, MCP server, CLI, Python API", cells: [true, true, true] },
-  { row: "Instrumented coding-agent capture", cells: [false, true, "Planned"] },
-  { row: "Policy enforcement that blocks and records", cells: [false, true, "Planned"] },
-  { row: "Hosted ingest and dashboard", cells: [false, false, "Planned"] },
-  { row: "Per-tenant signing keys in a KMS", cells: [false, false, "Planned"] },
-  { row: "Independent witnessing (RFC 3161, transparency log)", cells: [false, false, "Planned"] },
-  { row: "Retention of at least six months", cells: [false, false, "Planned"] },
-];
-
 const DETECTS = [
   ["Edited record", "Hash checks detect changes against a trusted reference. Key holders can rewrite records."],
   ["Deleted record", "Interior deletion breaks linkage unless the chain is recomputed."],
@@ -108,24 +91,6 @@ const DOES_NOT = [
   "Live revocation checks still need the issuer.",
 ];
 
-function CellMark({ v }: { v: Cell }) {
-  if (v === true)
-    return (
-      <>
-        <Check aria-hidden className="mx-auto h-4 w-4 text-atx-ok" />
-        <span className="sr-only">Included</span>
-      </>
-    );
-  if (v === false)
-    return (
-      <>
-        <X aria-hidden className="mx-auto h-4 w-4 text-atx-ink-dim" />
-        <span className="sr-only">Not included</span>
-      </>
-    );
-  return <span className="text-[13px] text-atx-ink-mid">{v}</span>;
-}
-
 export default function PlatformPage() {
   return (
     <>
@@ -137,16 +102,16 @@ export default function PlatformPage() {
           </h1>
           <p className={`mx-auto mt-5 max-w-[660px] [text-wrap:balance] ${LEAD}`}>
             Framework agents, MCP clients, coding agents, and the agents you build
-            yourself all write to the same signed, hash-chained record, which anyone
-            can verify offline with open-source tools.
+            yourself all write to the same hash-chained record, which a reviewer with
+            the trusted key can check offline with open-source tools.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link href="/docs/getting-started" data-cta="read_docs" data-cta-location="platform" className={PILL_PRIMARY}>
               Get started <ArrowRight className="h-4 w-4" />
             </Link>
-            <a href="#editions" className={PILL_GHOST}>
+            <Link href="/pricing#editions" className={PILL_GHOST}>
               Compare editions
-            </a>
+            </Link>
           </div>
         </div>
       </section>
@@ -211,40 +176,15 @@ export default function PlatformPage() {
             <p className={EYEBROW}>Editions</p>
             <h2 className={`mt-3 ${H2}`}>Open source, Pro, and Cloud</h2>
             <p className={`mx-auto mt-4 max-w-[720px] ${LEAD}`}>
-              The open-source core is the evidence format and the tools. Pro adds capture
-              for coding agents. Cloud will host and witness the record for you.
+              Open source (available): create and check evidence for your agents yourself.
+              Pro (early access): record your coding-agent sessions as checkable evidence.
+              Cloud (in development): the same evidence, hosted and operated for you.
             </p>
           </div>
-          <div className="relative mt-12 overflow-x-auto rounded-2xl border border-atx-line">
-            <table className="w-full min-w-[640px] border-collapse text-left text-[14px]">
-              <caption className="sr-only">What each Attestix edition includes</caption>
-              <thead>
-                <tr className="bg-atx-panel/60">
-                  <th scope="col" className="px-5 py-4 font-medium text-atx-ink-mid">
-                    Feature
-                  </th>
-                  {EDITIONS.map((e) => (
-                    <th key={e} scope="col" className="px-5 py-4 text-center font-semibold text-atx-ink">
-                      {e}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {COMPARE.map((r) => (
-                  <tr key={r.row} className="border-t border-atx-line-soft">
-                    <th scope="row" className="px-5 py-3.5 font-normal text-atx-ink-mid">
-                      {r.row}
-                    </th>
-                    {r.cells.map((c, i) => (
-                      <td key={EDITIONS[i]} className="px-5 py-3.5 text-center">
-                        <CellMark v={c} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mt-8 flex justify-center">
+            <Link href="/pricing#editions" className={PILL_GHOST}>
+              Compare editions <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
         </div>
       </section>
@@ -268,6 +208,7 @@ export default function PlatformPage() {
           </div>
           <div>
             <div className="rounded-2xl border border-atx-line bg-atx-bg-sunken p-6 font-mono-atx text-[13px] leading-[1.9]">
+              <div className="text-atx-ink-faint"># early access only: Pro is not on PyPI or npm</div>
               <div className="text-atx-ink-faint"># record one Claude Code session</div>
               <div>
                 <span className="text-atx-accent">$</span> <span className="text-atx-ink">attestix-pro run</span>{" "}
@@ -339,10 +280,12 @@ export default function PlatformPage() {
               Talk to us <span aria-hidden>&#8599;</span>
             </a>
             <a
-              href="mailto:info@vibetensor.com?subject=Attestix%20Pro%20and%20Cloud%20early%20access"
+              href="mailto:info@vibetensor.com?subject=Attestix%20Pro%20early%20access"
+              data-cta="pro_early_access"
+              data-cta-location="platform"
               className={PILL_GHOST}
             >
-              Join the Pro and Cloud early access list
+              Request Pro early access
             </a>
           </div>
         </div>

@@ -1,6 +1,6 @@
 # Research Paper
 
-Attestix is described in a peer-reviewed research paper that covers the system architecture, cryptographic pipeline, EU AI Act compliance automation, and evaluation results.
+Attestix is described in a peer-reviewed research paper that covers the system architecture, cryptographic pipeline, EU AI Act evidence records, and evaluation results.
 
 ## Paper
 
@@ -47,11 +47,11 @@ P. K. Dubasi, "Attestix: A Unified Attestation Infrastructure for Autonomous AI 
 
 The paper presents four main contributions:
 
-1. **Unified attestation architecture** integrating DID-based identity, W3C Verifiable Credentials, UCAN delegation, reputation scoring, EU AI Act compliance, provenance tracking, and blockchain anchoring into a single framework.
+1. **Unified attestation architecture** integrating DID-based identity, W3C Verifiable Credentials, UCAN delegation, reputation scoring, EU AI Act evidence records, provenance tracking, and blockchain anchoring into a single framework.
 
-2. **Compliance automation engine** implementing Articles 5, 9-15, 43, 72-73, and Annex V of the EU AI Act, including automated risk classification, conformity assessment enforcement, and declaration generation.
+2. **An evidence layer** that records Article 10 to 15 inputs, enforces a profile block for systems the operator labels prohibited, records the provider's Article 43 assessment and drafts an Annex V declaration. Articles 9, 72 and 73 are listed in the gap analysis but cannot yet be recorded.
 
-3. **Open-source MCP implementation** with MCP tools validated by 358 automated tests (1 skipped on Windows; 91 conformance benchmarks against RFC 8032, W3C VC, W3C DID, and UCAN specifications).
+3. **Open-source MCP implementation** with MCP tools validated by 358 automated tests at the time of writing (680+ today; 1 skipped on Windows; 91 conformance benchmarks against RFC 8032, W3C VC, W3C DID, and UCAN specifications).
 
 4. **Tamper-evident audit mechanism** combining SHA-256 hash-chained logs with Merkle tree aggregation and on-chain anchoring via the Ethereum Attestation Service on Base L2.
 
