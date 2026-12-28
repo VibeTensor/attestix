@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "attestix-core"
+version = "0.1.0"
+description = "Native core for Attestix: Merkle proofs, signed log checkpoints, DSSE, portable anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+authors = [
+    {name = "VIBETENSOR PRIVATE LIMITED", email = "info@vibetensor.com"},
+]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: Apache Software License",
+]
+
+[project.urls]
+Homepage = "https://attestix.io"
+Repository = "https://github.com/VibeTensor/attestix"
+
+[tool.maturin]
+module-name = "attestix_core"

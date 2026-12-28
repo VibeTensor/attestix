@@ -12,14 +12,23 @@ fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
-    v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 pub(crate) fn bom(r: &Records) -> Value {
     let (doc, ts, agent_id) = (&r.doc, r.generated_at.as_str(), r.agent_id.as_str());
     let agent = &doc["agent"];
-    let name = agent.get("display_name").and_then(Value::as_str).unwrap_or(agent_id);
-    let version = doc.get("attestix_version").and_then(Value::as_str).unwrap_or("unknown");
+    let name = agent
+        .get("display_name")
+        .and_then(Value::as_str)
+        .unwrap_or(agent_id);
+    let version = doc
+        .get("attestix_version")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
     let profile = doc.get("profile").unwrap_or(&Value::Null);
     let supplier = Some(s(profile, "provider_name"))
         .filter(|p| !p.is_empty())
@@ -44,7 +53,11 @@ pub(crate) fn bom(r: &Records) -> Value {
         let metrics: Vec<Value> = ml
             .get("evaluation_metrics")
             .and_then(Value::as_object)
-            .map(|m| m.iter().map(|(k, v)| json!({"type": k, "value": v.to_string()})).collect())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| json!({"type": k, "value": v.to_string()}))
+                    .collect()
+            })
             .unwrap_or_default();
         components.push(json!({"type": "machine-learning-model", "bom-ref": r,
             "name": format!("{name} model {}", i + 1),
@@ -61,7 +74,11 @@ pub(crate) fn bom(r: &Records) -> Value {
 
     let mut deps = vec![json!({"ref": "agent",
         "dependsOn": model_refs.iter().cloned().chain(["attestix".to_string()]).collect::<Vec<_>>()})];
-    deps.extend(model_refs.iter().map(|m| json!({"ref": m, "dependsOn": data_refs})));
+    deps.extend(
+        model_refs
+            .iter()
+            .map(|m| json!({"ref": m, "dependsOn": data_refs})),
+    );
     deps.extend(data_refs.iter().map(|d| json!({"ref": d, "dependsOn": []})));
     deps.push(json!({"ref": "attestix", "dependsOn": []}));
 

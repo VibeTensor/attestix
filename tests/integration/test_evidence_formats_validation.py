@@ -17,7 +17,6 @@ import pytest
 
 from tests.unit.test_evidence_export import make_agent
 
-pytest.importorskip("attestix_export")
 
 from attestix.services.evidence_export import CYCLONEDX_FILE, write_documents  # noqa: E402
 

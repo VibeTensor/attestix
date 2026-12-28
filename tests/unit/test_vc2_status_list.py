@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-vc = pytest.importorskip("attestix_vc")
+from attestix_core import vc  # noqa: E402
 
 from attestix.auth.crypto import generate_ed25519_keypair, public_key_to_did_key  # noqa: E402
 from attestix.services import credential_service as cs  # noqa: E402

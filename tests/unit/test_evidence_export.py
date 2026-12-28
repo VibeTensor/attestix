@@ -1,6 +1,6 @@
 """OSCAL / CycloneDX evidence export: record collection, CLI and MCP tool.
 
-Conversion tests need the native core (``pip install crates/attestix-export``)
+Conversion tests use the native core (``attestix_core.export``, a dependency)
 and skip without it. Validator runs live in
 ``tests/integration/test_evidence_formats_validation.py``.
 """
@@ -63,7 +63,8 @@ def _states(docs: dict) -> dict:
 
 @pytest.fixture
 def core():
-    return pytest.importorskip("attestix_export")
+    from attestix_core import export
+    return export
 
 
 def test_collect_records_reads_every_record_kind():
@@ -91,8 +92,8 @@ def test_build_rejects_unknown_format():
 
 
 def test_missing_core_gives_install_hint(monkeypatch):
-    monkeypatch.setitem(sys.modules, "attestix_export", None)
-    with pytest.raises(ExportFormatError, match=r"attestix\[formats\]"):
+    monkeypatch.setitem(sys.modules, "attestix_core", None)
+    with pytest.raises(ExportFormatError, match="reinstall attestix"):
         build_documents(make_agent(), "oscal")
 
 

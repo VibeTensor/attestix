@@ -1,7 +1,7 @@
 """Portable anchoring: provider registry, ``anchor_tick`` wiring and the audit report.
 
-Optional. Built-in providers (none, witness, rfc3161, evm) live in the Rust
-``attestix_anchor`` module (``pip install attestix[anchor]``). Others register
+Built-in providers (none, witness, rfc3161, evm) live in the Rust core
+(``attestix_core.anchor``, part of the attestix-core wheel). Others register
 through the ``attestix.anchor_providers`` entry point and are loaded only when
 a config names their type. With no config the provider is ``none``: nothing
 leaves the host.
@@ -50,10 +50,10 @@ class AnchorProvider(Protocol):
 
 def _native():
     try:
-        import attestix_anchor
-    except ImportError as e:  # pragma: no cover - exercised only without the extra
-        raise RuntimeError("anchoring needs the optional package: pip install attestix[anchor]") from e
-    return attestix_anchor
+        from attestix_core import anchor
+    except ImportError as e:  # pragma: no cover - exercised only on a broken install
+        raise RuntimeError("the native core is missing: reinstall attestix (it depends on attestix-core)") from e
+    return anchor
 
 
 def _plugin(kind: str):

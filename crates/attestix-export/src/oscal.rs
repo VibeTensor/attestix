@@ -73,8 +73,10 @@ fn catalog(ts: &str) -> Value {
         })
         .collect();
     let mut m = meta("Attestix agent-evidence objectives", ts);
-    m["remarks"] = json!("Evidence objectives written by VibeTensor. Not a regulation, standard or control catalog \
-        of any other body. Related references give article or control numbers and titles only.");
+    m["remarks"] = json!(
+        "Evidence objectives written by VibeTensor. Not a regulation, standard or control catalog \
+        of any other body. Related references give article or control numbers and titles only."
+    );
     json!({"catalog": {"uuid": u5(&format!("catalog:{VERSION}")), "metadata": m,
         "groups": [{"id": "atx", "title": "Agent evidence objectives", "controls": controls}]}})
 }
@@ -101,7 +103,10 @@ fn mapping(ts: &str) -> Value {
         json!({"uuid": u5(name), "source-resource": {"type": "catalog", "href": format!("./{CATALOG_FILE}")},
                "target-resource": {"type": "catalog", "href": url}, "maps": maps})
     };
-    let mut m = meta("Draft mapping: Attestix evidence objectives to NIST AI RMF 1.0 and SP 800-53 Rev 5", ts);
+    let mut m = meta(
+        "Draft mapping: Attestix evidence objectives to NIST AI RMF 1.0 and SP 800-53 Rev 5",
+        ts,
+    );
     m["version"] = json!(format!("{VERSION}-draft"));
     json!({"mapping-collection": {"uuid": u5(&format!("mapping-collection:{VERSION}")), "metadata": m,
         "provenance": {"method": "human", "matching-rationale": "semantic", "status": "draft",
@@ -112,8 +117,14 @@ fn mapping(ts: &str) -> Value {
 pub(crate) fn documents(r: &Records) -> Map<String, Value> {
     let (doc, ts, agent_id) = (&r.doc, r.generated_at.as_str(), r.agent_id.as_str());
     let run = |kind: &str| u5(&format!("{kind}:{agent_id}:{ts}"));
-    let name = doc.pointer("/agent/display_name").and_then(Value::as_str).unwrap_or(agent_id);
-    let version = doc.get("attestix_version").and_then(Value::as_str).unwrap_or("unknown");
+    let name = doc
+        .pointer("/agent/display_name")
+        .and_then(Value::as_str)
+        .unwrap_or(agent_id);
+    let version = doc
+        .get("attestix_version")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
     let comp_uuid = u5(&format!("component:attestix:{version}"));
     let outcomes = evaluate_all(doc);
     let res_uuid = run("resource:records");

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-attestix_anchor = pytest.importorskip("attestix_anchor")
+from attestix_core import anchor as attestix_anchor  # noqa: E402
 
 from click.testing import CliRunner  # noqa: E402
 
@@ -211,7 +211,7 @@ class TestVerification:
         receipt = anchoring.publish(anchoring.deployment_checkpoint(load_provenance(), svc._signer), cfg)[0]["receipt"]
         (tmp_path / "r.json").write_text(json.dumps(receipt))
         (tmp_path / "t.json").write_text(json.dumps({"log": [{"vkey": anchoring.log_vkey(svc._signer)}], "witness": [{"vkey": wdid}]}))
-        code = ("import json,sys,attestix_anchor as a; r=open(sys.argv[1]).read(); "
+        code = ("import json,sys; from attestix_core import anchor as a; r=open(sys.argv[1]).read(); "
                 "print(json.loads(a.verify(r, sys.argv[2], open(sys.argv[3]).read(), True))['status'])")
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path / "empty")}
         if "SYSTEMROOT" in os.environ:

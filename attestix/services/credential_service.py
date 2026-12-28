@@ -55,12 +55,10 @@ STATUS_LIST_BITS = 131_072
 
 def _vc():
     try:
-        import attestix_vc
-    except ImportError as e:  # pragma: no cover - exercised only without the wheel
-        raise RuntimeError(
-            "VC 2.0 and status lists need the Rust core: pip install 'attestix[vc2]'"
-        ) from e
-    return attestix_vc
+        from attestix_core import vc
+    except ImportError as e:  # pragma: no cover - exercised only on a broken install
+        raise RuntimeError("the native core is missing: reinstall attestix (it depends on attestix-core)") from e
+    return vc
 
 
 def _json(obj) -> str:

@@ -24,8 +24,10 @@ fn states(v: &Value) -> HashMap<String, String> {
         .unwrap()
         .iter()
         .map(|f| {
-            (f["target"]["target-id"].as_str().unwrap().to_string(),
-             f["target"]["status"]["state"].as_str().unwrap().to_string())
+            (
+                f["target"]["target-id"].as_str().unwrap().to_string(),
+                f["target"]["status"]["state"].as_str().unwrap().to_string(),
+            )
         })
         .collect()
 }
@@ -35,11 +37,31 @@ fn emits_six_linked_oscal_documents() {
     let docs = oscal(&records());
     let roots: Vec<(&str, &str, Option<&str>)> = vec![
         ("attestix-evidence-catalog.json", "catalog", None),
-        ("attestix-profile.json", "profile", Some("/profile/imports/0/href")),
-        ("attestix-ssp.json", "system-security-plan", Some("/system-security-plan/import-profile/href")),
-        ("attestix-assessment-plan.json", "assessment-plan", Some("/assessment-plan/import-ssp/href")),
-        ("attestix-assessment-results.json", "assessment-results", Some("/assessment-results/import-ap/href")),
-        ("attestix-mapping-airmf-sp80053.json", "mapping-collection", None),
+        (
+            "attestix-profile.json",
+            "profile",
+            Some("/profile/imports/0/href"),
+        ),
+        (
+            "attestix-ssp.json",
+            "system-security-plan",
+            Some("/system-security-plan/import-profile/href"),
+        ),
+        (
+            "attestix-assessment-plan.json",
+            "assessment-plan",
+            Some("/assessment-plan/import-ssp/href"),
+        ),
+        (
+            "attestix-assessment-results.json",
+            "assessment-results",
+            Some("/assessment-results/import-ap/href"),
+        ),
+        (
+            "attestix-mapping-airmf-sp80053.json",
+            "mapping-collection",
+            None,
+        ),
     ];
     assert_eq!(docs.as_object().unwrap().len(), 6);
     for (file, root, href) in roots {
@@ -47,7 +69,10 @@ fn emits_six_linked_oscal_documents() {
         assert_eq!(d["metadata"]["oscal-version"], "1.2.3", "{file}");
         if let Some(p) = href {
             let target = d.pointer(&p[root.len() + 1..]).unwrap().as_str().unwrap();
-            assert!(docs.get(target.trim_start_matches("./")).is_some(), "{file} imports {target}");
+            assert!(
+                docs.get(target.trim_start_matches("./")).is_some(),
+                "{file} imports {target}"
+            );
         }
     }
 }
@@ -56,10 +81,27 @@ fn emits_six_linked_oscal_documents() {
 fn fixture_findings_match_known_attestix_gaps() {
     let s = states(&records());
     assert_eq!(s.len(), OBJECTIVES.len());
-    for id in ["atx-id-1", "atx-del-1", "atx-log-1", "atx-log-2", "atx-log-4", "atx-data-1", "atx-ml-1", "atx-asm-1", "atx-cred-1"] {
+    for id in [
+        "atx-id-1",
+        "atx-del-1",
+        "atx-log-1",
+        "atx-log-2",
+        "atx-log-4",
+        "atx-data-1",
+        "atx-ml-1",
+        "atx-asm-1",
+        "atx-cred-1",
+    ] {
         assert_eq!(s[id], "satisfied", "{id}");
     }
-    for id in ["atx-log-3", "atx-log-5", "atx-log-6", "atx-rm-1", "atx-pmm-1", "atx-inc-1"] {
+    for id in [
+        "atx-log-3",
+        "atx-log-5",
+        "atx-log-6",
+        "atx-rm-1",
+        "atx-pmm-1",
+        "atx-inc-1",
+    ] {
         assert_eq!(s[id], "not-satisfied", "{id}");
     }
 }
@@ -70,10 +112,20 @@ fn findings_follow_the_records() {
     let last = r["audit_verify"]["last_chain_hash"].clone();
     r["checkpoints"] = json!([{"chain_hash": last}]);
     r["log_retention"] = json!({"days": 183});
-    r["bundle_collections"].as_array_mut().unwrap().push(json!("provenance"));
+    r["bundle_collections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("provenance"));
     r["status"]["missing"] = json!([]);
     let s = states(&r);
-    for id in ["atx-log-3", "atx-log-5", "atx-log-6", "atx-rm-1", "atx-pmm-1", "atx-inc-1"] {
+    for id in [
+        "atx-log-3",
+        "atx-log-5",
+        "atx-log-6",
+        "atx-rm-1",
+        "atx-pmm-1",
+        "atx-inc-1",
+    ] {
         assert_eq!(s[id], "satisfied", "{id}");
     }
 
@@ -90,7 +142,17 @@ fn findings_follow_the_records() {
     r["model_lineage"] = json!([]);
     r["audit_log"][0]["decision_rationale"] = json!("");
     let s = states(&r);
-    for id in ["atx-log-4", "atx-log-2", "atx-id-1", "atx-cred-1", "atx-del-1", "atx-asm-1", "atx-data-1", "atx-ml-1", "atx-log-1"] {
+    for id in [
+        "atx-log-4",
+        "atx-log-2",
+        "atx-id-1",
+        "atx-cred-1",
+        "atx-del-1",
+        "atx-asm-1",
+        "atx-data-1",
+        "atx-ml-1",
+        "atx-log-1",
+    ] {
         assert_eq!(s[id], "not-satisfied", "{id}");
     }
 }
@@ -115,20 +177,28 @@ fn absent_records_are_not_satisfied() {
 #[test]
 fn back_matter_hashes_the_exact_input() {
     let docs = oscal(&records());
-    let h = &docs["attestix-assessment-results.json"]["assessment-results"]["back-matter"]["resources"][0]["rlinks"][0]["hashes"][0];
+    let h = &docs["attestix-assessment-results.json"]["assessment-results"]["back-matter"]
+        ["resources"][0]["rlinks"][0]["hashes"][0];
     assert_eq!(h["algorithm"], "SHA-256");
     let input = records().to_string();
     let docs2: Value = serde_json::from_str(&to_oscal(&input).unwrap()).unwrap();
-    let h2 = &docs2["attestix-assessment-results.json"]["assessment-results"]["back-matter"]["resources"][0]["rlinks"][0]["hashes"][0]["value"];
+    let h2 = &docs2["attestix-assessment-results.json"]["assessment-results"]["back-matter"]
+        ["resources"][0]["rlinks"][0]["hashes"][0]["value"];
     use sha2::Digest;
-    let want: String = sha2::Sha256::digest(input.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let want: String = sha2::Sha256::digest(input.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     assert_eq!(h2.as_str().unwrap(), want);
 }
 
 #[test]
 fn output_is_deterministic() {
     assert_eq!(to_oscal(RECORDS).unwrap(), to_oscal(RECORDS).unwrap());
-    assert_eq!(to_cyclonedx(RECORDS).unwrap(), to_cyclonedx(RECORDS).unwrap());
+    assert_eq!(
+        to_cyclonedx(RECORDS).unwrap(),
+        to_cyclonedx(RECORDS).unwrap()
+    );
 }
 
 #[test]
@@ -139,7 +209,12 @@ fn mapping_sources_are_our_objectives_and_relations_are_intersects_with() {
     }
     let docs = oscal(&records());
     let mc = &docs["attestix-mapping-airmf-sp80053.json"]["mapping-collection"];
-    let maps: Vec<&Value> = mc["mappings"].as_array().unwrap().iter().flat_map(|m| m["maps"].as_array().unwrap()).collect();
+    let maps: Vec<&Value> = mc["mappings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["maps"].as_array().unwrap())
+        .collect();
     assert_eq!(maps.len(), 23);
     assert!(maps.iter().all(|m| m["relationship"] == "intersects-with"));
     assert_eq!(mc["provenance"]["status"], "draft");
@@ -149,13 +224,31 @@ fn mapping_sources_are_our_objectives_and_relations_are_intersects_with() {
 fn cyclonedx_bom_carries_ml_components_and_declaration() {
     let bom: Value = serde_json::from_str(&to_cyclonedx(RECORDS).unwrap()).unwrap();
     assert_eq!(bom["specVersion"], "1.7");
-    let types: Vec<&str> = bom["components"].as_array().unwrap().iter().map(|c| c["type"].as_str().unwrap()).collect();
-    assert!(types.contains(&"machine-learning-model") && types.contains(&"data") && types.contains(&"library"));
+    let types: Vec<&str> = bom["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["type"].as_str().unwrap())
+        .collect();
+    assert!(
+        types.contains(&"machine-learning-model")
+            && types.contains(&"data")
+            && types.contains(&"library")
+    );
     let claims = bom["declarations"]["claims"].as_array().unwrap();
     assert_eq!(claims.len(), OBJECTIVES.len());
-    let refuted = claims.iter().filter(|c| !c["counterEvidence"].as_array().unwrap().is_empty()).count();
+    let refuted = claims
+        .iter()
+        .filter(|c| !c["counterEvidence"].as_array().unwrap().is_empty())
+        .count();
     assert_eq!(refuted, 6);
-    assert_eq!(bom["declarations"]["attestations"][0]["map"].as_array().unwrap().len(), OBJECTIVES.len());
+    assert_eq!(
+        bom["declarations"]["attestations"][0]["map"]
+            .as_array()
+            .unwrap()
+            .len(),
+        OBJECTIVES.len()
+    );
     assert_eq!(bom["dependencies"][0]["ref"], "agent");
 }
 
@@ -163,7 +256,10 @@ fn cyclonedx_bom_carries_ml_components_and_declaration() {
 fn no_conformity_claims_in_generated_text() {
     // Records may contain the word; only the text we generate is checked.
     let r = json!({"schema": RECORDS_SCHEMA, "generated_at": "t", "agent": {"agent_id": "a"}});
-    for out in [to_oscal(&r.to_string()).unwrap(), to_cyclonedx(&r.to_string()).unwrap()] {
+    for out in [
+        to_oscal(&r.to_string()).unwrap(),
+        to_cyclonedx(&r.to_string()).unwrap(),
+    ] {
         let lower = out.to_lowercase();
         for word in ["compliant", "certified", "conforms to"] {
             assert!(!lower.contains(word), "{word}");

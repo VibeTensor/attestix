@@ -78,8 +78,9 @@ dependencies = [
     # REST API's multipart uploads. Forcing >=0.0.26 here ensures the fix
     # lands regardless of what mcp's own floor currently is.
     "python-multipart>=0.0.26,<0.1.0",
-    # Native verification core (Rust, PyO3): RFC 9162 Merkle checkpoints of the
-    # action log and DSSE verification. Built from ./attestix-core with maturin.
+    # Native core (Rust, PyO3, one abi3 wheel): Merkle checkpoints, DSSE,
+    # anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export.
+    # Built from crates/attestix-py with maturin.
     "attestix-core>=0.1.0,<0.2.0",
 ]
 
@@ -88,17 +89,11 @@ dependencies = [
 # earlier advisories. The 3.14.4 floor also closes the subsequent HTTP parser fixes.
 blockchain = ["web3>=7.0.0,<8.0.0", "aiohttp>=3.14.4,<4.0.0", "multidict>=6.9.1,<7.0.0", "urllib3>=2.8.0,<3.0.0"]
 reports = ["weasyprint>=62.0"]
-# Portable anchoring (witness, RFC 3161, any EVM chain). Rust, built from
-# ./attestix-anchor with maturin. Optional: the default provider is none.
-anchor = ["attestix-anchor>=0.1.0,<0.2.0"]
 # Post-quantum signing (FIPS 204 ML-DSA-65 + hybrid Ed25519+ML-DSA). Optional,
 # never required: the default install stays classical Ed25519. dilithium-py is
 # pure-Python (no native build) so the verifier stays portable. See
 # attestix.auth.pqc.
 pqc = ["dilithium-py>=1.0.0,<2.0.0"]
-# VC 2.0 credentials (eddsa-jcs-2022, signed credentialStatus, Bitstring Status
-# List). Rust core with PyO3 bindings, built from rust/attestix-vc with maturin.
-vc2 = ["attestix-vc>=0.1.0,<0.2.0"]
 # v0.4.0 extensibility extras. The default install stays file-storage +
 # in-process Ed25519 signer with no external services (constitution: "Optional,
 # never required"). These extras install client libraries only: no Postgres
@@ -127,9 +122,6 @@ security = ["pip-audit>=2.7", "bandit>=1.7"]
 # with runtime and transitive dependencies. Used in the release workflow to
 # attach an authoritative SBOM to every GitHub release.
 sbom = ["cyclonedx-bom>=5.0.0,<6.0.0"]
-# Evidence export in OSCAL 1.2 / CycloneDX 1.7 format (`attestix export --format
-# oscal|cyclonedx`). Native Rust core built from crates/attestix-export.
-formats = ["attestix-export>=0.1.0,<0.2.0"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",

@@ -216,7 +216,7 @@ fn outcome_json(name: &str, kind: &str, r: Result<Outcome, AnchorError>) -> Valu
 }
 
 #[cfg(feature = "python")]
-mod python {
+pub mod python {
     use super::{
         build, evm, journal, note, publish_json, read_seed, receipt, refresh_json, trust,
         verify_text, witness,
@@ -415,8 +415,8 @@ mod python {
         )
     }
 
-    #[pymodule]
-    fn attestix_anchor(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
+    pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(publish, m)?)?;
         m.add_function(wrap_pyfunction!(refresh, m)?)?;
         m.add_function(wrap_pyfunction!(verify, m)?)?;

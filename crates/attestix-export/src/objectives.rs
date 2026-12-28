@@ -139,7 +139,10 @@ pub const OBJECTIVES: &[Objective] = &[
 ];
 
 fn list<'a>(r: &'a Value, key: &str) -> &'a [Value] {
-    r.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    r.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 fn flag(v: &Value, ptr: &str) -> bool {
@@ -163,10 +166,16 @@ fn present(v: &Value, key: &str) -> bool {
 
 fn status_missing(r: &Value, item: &str) -> Outcome {
     match r.pointer("/status/missing").and_then(Value::as_array) {
-        None => Outcome { satisfied: false, reason: "no compliance status record".into() },
+        None => Outcome {
+            satisfied: false,
+            reason: "no compliance status record".into(),
+        },
         Some(m) => {
             let names: Vec<&str> = m.iter().filter_map(Value::as_str).collect();
-            Outcome { satisfied: !names.contains(&item), reason: format!("status.missing={names:?}") }
+            Outcome {
+                satisfied: !names.contains(&item),
+                reason: format!("status.missing={names:?}"),
+            }
         }
     }
 }
@@ -174,39 +183,67 @@ fn status_missing(r: &Value, item: &str) -> Outcome {
 /// Decide one objective from the records document.
 pub fn evaluate(id: &str, r: &Value) -> Outcome {
     let logs = list(r, "audit_log");
-    let agent_id = r.pointer("/agent/agent_id").and_then(Value::as_str).unwrap_or("");
+    let agent_id = r
+        .pointer("/agent/agent_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let (satisfied, reason) = match id {
         "atx-id-1" => {
             let ok = flag(r, "/identity_verify/valid");
             (ok, format!("verify_identity valid={ok}"))
         }
         "atx-del-1" => {
-            let mine: Vec<&Value> = list(r, "delegations").iter().filter(|d| text(d, "audience") == agent_id).collect();
-            let ok = mine.iter().any(|d| present(d, "capabilities") && present(d, "expires_at") && !flag(d, "/revoked"));
+            let mine: Vec<&Value> = list(r, "delegations")
+                .iter()
+                .filter(|d| text(d, "audience") == agent_id)
+                .collect();
+            let ok = mine.iter().any(|d| {
+                present(d, "capabilities") && present(d, "expires_at") && !flag(d, "/revoked")
+            });
             (ok, format!(
                 "{} delegation record(s) to this agent; tokens are not stored, so signatures are not re-checked at export",
                 mine.len()
             ))
         }
         "atx-log-1" => {
-            let ok = !logs.is_empty() && logs.iter().all(|e| LOG_FIELDS.iter().all(|k| present(e, k)));
-            (ok, format!("{} entries checked for fields {LOG_FIELDS:?}", logs.len()))
+            let ok = !logs.is_empty()
+                && logs
+                    .iter()
+                    .all(|e| LOG_FIELDS.iter().all(|k| present(e, k)));
+            (
+                ok,
+                format!("{} entries checked for fields {LOG_FIELDS:?}", logs.len()),
+            )
         }
         "atx-log-2" => {
-            let linked = logs.windows(2).all(|w| w[1].get("prev_hash") == w[0].get("chain_hash"));
+            let linked = logs
+                .windows(2)
+                .all(|w| w[1].get("prev_hash") == w[0].get("chain_hash"));
             let valid = flag(r, "/audit_verify/valid");
-            let problems = r.pointer("/audit_verify/problems").cloned().unwrap_or(Value::Null);
+            let problems = r
+                .pointer("/audit_verify/problems")
+                .cloned()
+                .unwrap_or(Value::Null);
             (!logs.is_empty() && valid && linked,
              format!("verify_audit_trail valid={valid}; entries link by prev_hash={linked}; problems={problems}"))
         }
         "atx-log-3" => {
-            let last = r.pointer("/audit_verify/last_chain_hash").and_then(Value::as_str).unwrap_or("");
-            let ok = !last.is_empty() && list(r, "checkpoints").iter().any(|c| text(c, "chain_hash") == last);
-            (ok, if ok {
-                "an external checkpoint covers last_chain_hash".to_string()
-            } else {
-                "no external checkpoint of last_chain_hash; a log with its newest entries removed still verifies".to_string()
-            })
+            let last = r
+                .pointer("/audit_verify/last_chain_hash")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let ok = !last.is_empty()
+                && list(r, "checkpoints")
+                    .iter()
+                    .any(|c| text(c, "chain_hash") == last);
+            (
+                ok,
+                if ok {
+                    "an external checkpoint covers last_chain_hash".to_string()
+                } else {
+                    "no external checkpoint of last_chain_hash; a log with its newest entries removed still verifies".to_string()
+                },
+            )
         }
         "atx-log-4" => {
             let n = logs.iter().filter(|e| flag(e, "/human_override")).count();
@@ -214,28 +251,40 @@ pub fn evaluate(id: &str, r: &Value) -> Outcome {
         }
         "atx-log-5" => {
             let ok = present(r, "log_retention");
-            (ok, if ok {
-                format!("log_retention={}", r["log_retention"])
-            } else {
-                "no log retention setting in the records".to_string()
-            })
+            (
+                ok,
+                if ok {
+                    format!("log_retention={}", r["log_retention"])
+                } else {
+                    "no log retention setting in the records".to_string()
+                },
+            )
         }
         "atx-log-6" => {
-            let cols: Vec<&str> = list(r, "bundle_collections").iter().filter_map(Value::as_str).collect();
-            (cols.contains(&"provenance"), format!("bundle collections={cols:?}; the action log lives in provenance"))
+            let cols: Vec<&str> = list(r, "bundle_collections")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            (
+                cols.contains(&"provenance"),
+                format!("bundle collections={cols:?}; the action log lives in provenance"),
+            )
         }
         "atx-data-1" => {
             let td = list(r, "training_data");
             let ok = td.iter().any(|t| {
                 present(t, "source_url")
                     && present(t, "data_governance_measures")
-                    && t.get("contains_personal_data").is_some_and(Value::is_boolean)
+                    && t.get("contains_personal_data")
+                        .is_some_and(Value::is_boolean)
             });
             (ok, format!("{} training-data record(s)", td.len()))
         }
         "atx-ml-1" => {
             let ml = list(r, "model_lineage");
-            let ok = ml.iter().any(|m| present(m, "base_model") && present(m, "evaluation_metrics"));
+            let ok = ml
+                .iter()
+                .any(|m| present(m, "base_model") && present(m, "evaluation_metrics"));
             (ok, format!("{} model-lineage record(s)", ml.len()))
         }
         "atx-rm-1" => return status_missing(r, "risk_management_system"),

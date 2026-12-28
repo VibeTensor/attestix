@@ -26,7 +26,10 @@ pub(crate) fn u5(name: &str) -> String {
 }
 
 pub(crate) fn sha256_hex(data: &str) -> String {
-    Sha256::digest(data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(data.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Parsed and checked records document.
@@ -55,7 +58,12 @@ fn parse(raw: &str) -> Result<Records<'_>, String> {
         .filter(|s| !s.is_empty())
         .ok_or("records have no generated_at timestamp")?
         .to_string();
-    Ok(Records { doc, raw, agent_id, generated_at })
+    Ok(Records {
+        doc,
+        raw,
+        agent_id,
+        generated_at,
+    })
 }
 
 /// OSCAL documents as a JSON object `{file name: document}`: catalog,
@@ -74,7 +82,7 @@ pub fn to_cyclonedx(records_json: &str) -> Result<String, String> {
 }
 
 #[cfg(feature = "python")]
-mod python {
+pub mod python {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
 
@@ -90,8 +98,8 @@ mod python {
         crate::to_cyclonedx(records_json).map_err(PyValueError::new_err)
     }
 
-    #[pymodule]
-    fn attestix_export(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
+    pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(to_oscal, m)?)?;
         m.add_function(wrap_pyfunction!(to_cyclonedx, m)?)?;
         m.add("__version__", crate::VERSION)?;

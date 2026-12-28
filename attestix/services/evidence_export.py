@@ -1,8 +1,8 @@
 """Export one agent's Attestix records as evidence in OSCAL 1.2 and CycloneDX 1.7 format.
 
 This module only collects records through the existing services (read-only)
-and writes files. The conversion runs in the Rust core ``attestix_export``
-(``crates/attestix-export``, installed with ``pip install 'attestix[formats]'``).
+and writes files. The conversion runs in the Rust core ``attestix_core.export``
+(``crates/attestix-export``, part of the attestix-core wheel).
 
 The output is evidence in OSCAL/CycloneDX format. Each finding is a machine
 check over the records; it is not a determination of legal conformity.
@@ -24,12 +24,12 @@ class ExportFormatError(RuntimeError):
 
 def _core():
     try:
-        import attestix_export
+        from attestix_core import export
     except ImportError as e:
         raise ExportFormatError(
-            "OSCAL/CycloneDX export needs the native core: pip install 'attestix[formats]'"
+            "the native core is missing: reinstall attestix (it depends on attestix-core)"
         ) from e
-    return attestix_export
+    return export
 
 
 def _attestix_version() -> str:

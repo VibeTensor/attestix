@@ -491,10 +491,10 @@ def anchor(output, witness_keys, chain, config_file, show_status):
         click.echo(f"  Tick {bundle['index']}: {record['root']}  Log key: {anchoring.log_vkey(svc._signer, cfg)}")
     else:
         if cfg.get("anchoring", {}).get("providers"):
-            _error("anchoring providers need the optional package: pip install attestix[anchor]")
+            _error("the native core is missing: reinstall attestix (it depends on attestix-core)")
         Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
         anchored = record["root"]
-        _success(f"Anchor record written to {output} (install attestix[anchor] for a C2SP checkpoint)")
+        _success(f"Anchor record written to {output}")
 
     for root, result in anchoring.refresh_pending(load_provenance(), cfg):
         svc.attach_receipts({"root": root}, [result])

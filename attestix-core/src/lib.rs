@@ -6,7 +6,7 @@ pub mod privacy;
 pub mod verify;
 
 #[cfg(feature = "python")]
-mod python {
+pub mod python {
     use crate::{merkle, privacy, verify};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
@@ -189,8 +189,8 @@ mod python {
         Ok((t, PyBytes::new(py, &p)))
     }
 
-    #[pymodule]
-    fn attestix_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
+    pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("CHECKPOINT_TYPE", verify::CHECKPOINT_TYPE)?;
         m.add("__version__", env!("CARGO_PKG_VERSION"))?;
         m.add_function(wrap_pyfunction!(merkle_root, m)?)?;

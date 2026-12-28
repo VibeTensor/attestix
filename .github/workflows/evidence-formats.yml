@@ -1,6 +1,6 @@
 name: Evidence formats
 
-# Rust core (crates/attestix-export) + Python bindings for
+# Rust core (crates/attestix-export, in the attestix-core wheel) for
 # `attestix export --format oscal|cyclonedx`. Every output is checked with
 # oscal-cli, the NIST OSCAL JSON schemas, the official NIST catalogs and the
 # CycloneDX CLI; coverage is reported for Rust (cargo-llvm-cov) and Python (coverage.py).
@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'crates/attestix-export/**'
+      - 'crates/attestix-py/**'
       - 'attestix/services/evidence_export.py'
       - 'attestix/cli.py'
       - 'attestix/tools/compliance_tools.py'
@@ -39,16 +40,15 @@ jobs:
           curl -fsSL https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.cargo/bin
 
       - name: Rust tests with coverage
-        working-directory: crates/attestix-export
-        run: cargo llvm-cov --summary-only
+        run: cargo llvm-cov --summary-only -p attestix-export
 
       - name: Install attestix and build the native core
         run: |
           python -m pip install --require-hashes -r requirements-ci.txt
           python -m pip install -e . --no-deps
           python -m pip install "maturin>=1.9,<2" jsonschema regex
-          maturin build --release -m crates/attestix-export/Cargo.toml -o dist
-          python -m pip install --no-deps dist/attestix_export-*.whl
+          maturin build --release -m crates/attestix-py/Cargo.toml -o dist
+          python -m pip install --no-deps dist/attestix_core-*.whl
 
       - name: Fetch pinned validators
         run: sh crates/attestix-export/scripts/fetch_validators.sh "$RUNNER_TEMP/validators" >> "$GITHUB_ENV"

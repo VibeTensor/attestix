@@ -9,10 +9,10 @@ publish = false
 
 [lib]
 name = "attestix_vc"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
-# maturin turns this on; `cargo test` builds the pure Rust core without Python.
+# crates/attestix-py turns this on; `cargo test` builds the pure Rust core without Python.
 python = ["dep:pyo3"]
 
 [dependencies]
@@ -21,7 +21,7 @@ bs58 = "0.5"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 ed25519-dalek = "2.1"
 flate2 = "1.0"
-pyo3 = { version = "0.23", features = ["abi3-py311", "extension-module"], optional = true }
+pyo3 = { version = "0.25", optional = true }
 serde_json = "1.0"
 serde_json_canonicalizer = "0.3"
 sha2 = "0.10"

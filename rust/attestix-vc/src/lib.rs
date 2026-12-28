@@ -51,7 +51,10 @@ pub fn parse(text: &str) -> Result<Value> {
 // ---------------------------------------------------------------- proofs
 
 pub fn suite(proof: &Map<String, Value>) -> Result<Suite> {
-    match (proof.get("type").and_then(Value::as_str), proof.get("cryptosuite").and_then(Value::as_str)) {
+    match (
+        proof.get("type").and_then(Value::as_str),
+        proof.get("cryptosuite").and_then(Value::as_str),
+    ) {
         (Some(ED25519_SIGNATURE_2020), _) => Ok(Suite::Ed25519Signature2020),
         (Some(DATA_INTEGRITY_PROOF), Some(EDDSA_JCS_2022)) => Ok(Suite::EddsaJcs2022),
         _ => Err("unsupported proof type or cryptosuite".into()),
@@ -100,19 +103,33 @@ fn decode_proof_value(suite: Suite, value: &str) -> Result<[u8; 64]> {
             .decode(value.strip_suffix("==").unwrap_or(value))
             .map_err(|_| "proofValue is not base64url".to_string())?,
         Suite::EddsaJcs2022 => {
-            let digits = value.strip_prefix('z').ok_or("proofValue is not multibase base58btc")?;
-            bs58::decode(digits).into_vec().map_err(|_| "proofValue is not base58btc".to_string())?
+            let digits = value
+                .strip_prefix('z')
+                .ok_or("proofValue is not multibase base58btc")?;
+            bs58::decode(digits)
+                .into_vec()
+                .map_err(|_| "proofValue is not base58btc".to_string())?
         }
     };
-    raw.try_into().map_err(|_| "signature is not 64 bytes".to_string())
+    raw.try_into()
+        .map_err(|_| "signature is not 64 bytes".to_string())
 }
 
 /// Split a secured document into (document minus proof, proof minus proofValue, proofValue).
 pub fn unsecure(document: &Value) -> Result<(Map<String, Value>, Map<String, Value>, String)> {
-    let mut doc = document.as_object().ok_or("document is not an object")?.clone();
+    let mut doc = document
+        .as_object()
+        .ok_or("document is not an object")?
+        .clone();
     let proof = doc.remove("proof").ok_or("document has no proof")?;
-    let mut proof = proof.as_object().ok_or("proof is not a single object")?.clone();
-    let value = proof.remove("proofValue").and_then(|v| v.as_str().map(str::to_owned)).ok_or("proof has no proofValue")?;
+    let mut proof = proof
+        .as_object()
+        .ok_or("proof is not a single object")?
+        .clone();
+    let value = proof
+        .remove("proofValue")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or("proof has no proofValue")?;
     Ok((doc, proof, value))
 }
 
@@ -124,7 +141,8 @@ pub fn verify_proof(document: &Value, public_key: &[u8; 32]) -> Result<()> {
     }
     let suite = suite(&proof)?;
     let signature = Signature::from_bytes(&decode_proof_value(suite, &value)?);
-    let key = VerifyingKey::from_bytes(public_key).map_err(|_| "not an Ed25519 public key".to_string())?;
+    let key = VerifyingKey::from_bytes(public_key)
+        .map_err(|_| "not an Ed25519 public key".to_string())?;
     key.verify_strict(&signing_input(&doc, &proof)?, &signature)
         .map_err(|_| "signature does not verify".to_string())
 }
@@ -132,10 +150,16 @@ pub fn verify_proof(document: &Value, public_key: &[u8; 32]) -> Result<()> {
 // ---------------------------------------------------------------- keys
 
 fn multibase_ed25519(value: &str) -> Result<[u8; 32]> {
-    let digits = value.strip_prefix('z').ok_or("key is not multibase base58btc")?;
-    let raw = bs58::decode(digits).into_vec().map_err(|_| "key is not base58btc".to_string())?;
+    let digits = value
+        .strip_prefix('z')
+        .ok_or("key is not multibase base58btc")?;
+    let raw = bs58::decode(digits)
+        .into_vec()
+        .map_err(|_| "key is not base58btc".to_string())?;
     match raw.strip_prefix(&ED25519_MULTICODEC) {
-        Some(key) => key.try_into().map_err(|_| "Ed25519 key is not 32 bytes".to_string()),
+        Some(key) => key
+            .try_into()
+            .map_err(|_| "Ed25519 key is not 32 bytes".to_string()),
         None => Err("key is not an Ed25519 multikey".into()),
     }
 }
@@ -175,7 +199,11 @@ pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> R
     let methods: Vec<&Value> = document
         .get("verificationMethod")
         .and_then(Value::as_array)
-        .map(|vms| vms.iter().filter(|vm| vm.get("id").and_then(Value::as_str) == Some(method)).collect())
+        .map(|vms| {
+            vms.iter()
+                .filter(|vm| vm.get("id").and_then(Value::as_str) == Some(method))
+                .collect()
+        })
         .unwrap_or_default();
     let [vm] = methods.as_slice() else {
         return Err("verificationMethod is not defined exactly once".into());
@@ -191,14 +219,26 @@ pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> R
         return Err("verificationMethod is not an assertionMethod".into());
     }
     let key = if let Some(jwk) = vm.get("publicKeyJwk") {
-        if jwk.get("kty").and_then(Value::as_str) != Some("OKP") || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519") {
+        if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
+            || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
+        {
             return Err("publicKeyJwk is not Ed25519".into());
         }
-        let x = jwk.get("x").and_then(Value::as_str).ok_or("publicKeyJwk has no x")?;
-        let raw = URL_SAFE_NO_PAD.decode(x).map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
-        raw.try_into().map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?
+        let x = jwk
+            .get("x")
+            .and_then(Value::as_str)
+            .ok_or("publicKeyJwk has no x")?;
+        let raw = URL_SAFE_NO_PAD
+            .decode(x)
+            .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
+        raw.try_into()
+            .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?
     } else {
-        multibase_ed25519(vm.get("publicKeyMultibase").and_then(Value::as_str).ok_or("no public key")?)?
+        multibase_ed25519(
+            vm.get("publicKeyMultibase")
+                .and_then(Value::as_str)
+                .ok_or("no public key")?,
+        )?
     };
     // A document cannot give a did:key another key than the one its name encodes.
     if did.starts_with("did:key:") && did_key_public_key(did)? != key {
@@ -221,12 +261,18 @@ pub fn encode_status_list(revoked: &[u64], length_bits: u64) -> Result<String> {
     }
     let mut gz = GzEncoder::new(Vec::new(), flate2::Compression::best());
     gz.write_all(&list).map_err(|e| e.to_string())?;
-    Ok(format!("u{}", URL_SAFE_NO_PAD.encode(gz.finish().map_err(|e| e.to_string())?)))
+    Ok(format!(
+        "u{}",
+        URL_SAFE_NO_PAD.encode(gz.finish().map_err(|e| e.to_string())?)
+    ))
 }
 
 /// Inflate an `encodedList`: Bitstring v1.0 multibase `u`, or StatusList2021 bare base64(url).
 pub fn decode_status_list(encoded: &str) -> Result<Vec<u8>> {
-    let text = encoded.strip_prefix('u').unwrap_or(encoded).trim_end_matches('=');
+    let text = encoded
+        .strip_prefix('u')
+        .unwrap_or(encoded)
+        .trim_end_matches('=');
     let compressed = URL_SAFE_NO_PAD
         .decode(text)
         .or_else(|_| STANDARD_NO_PAD.decode(text))
@@ -243,7 +289,10 @@ pub fn decode_status_list(encoded: &str) -> Result<Vec<u8>> {
 }
 
 fn parse_index(entry: &Map<String, Value>) -> Result<u64> {
-    let raw = entry.get("statusListIndex").and_then(Value::as_str).ok_or("statusListIndex is not a string")?;
+    let raw = entry
+        .get("statusListIndex")
+        .and_then(Value::as_str)
+        .ok_or("statusListIndex is not a string")?;
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return Err("statusListIndex is not a decimal integer".into());
     }
@@ -251,7 +300,13 @@ fn parse_index(entry: &Map<String, Value>) -> Result<u64> {
     if digits.len() > 16 {
         return Err("statusListIndex is too large".into());
     }
-    let index: u64 = if digits.is_empty() { 0 } else { digits.parse().map_err(|_| "bad statusListIndex".to_string())? };
+    let index: u64 = if digits.is_empty() {
+        0
+    } else {
+        digits
+            .parse()
+            .map_err(|_| "bad statusListIndex".to_string())?
+    };
     if index > MAX_SAFE_INTEGER {
         return Err("statusListIndex is too large".into());
     }
@@ -261,11 +316,20 @@ fn parse_index(entry: &Map<String, Value>) -> Result<u64> {
 /// RFC 3339 date-time with a zone, strictly: no date alone, no zoneless time, no HTTP date.
 pub fn parse_datetime(text: &str) -> Result<DateTime<FixedOffset>> {
     let b = text.as_bytes();
-    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
     let shaped = b.len() >= 20
-        && digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10)
+        && digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
         && matches!(b[10], b'T' | b't')
-        && digits(11..13) && b[13] == b':' && digits(14..16) && b[16] == b':' && digits(17..19);
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19);
     let mut rest = &b[19.min(b.len())..];
     if rest.first() == Some(&b'.') {
         let n = rest[1..].iter().take_while(|c| c.is_ascii_digit()).count();
@@ -275,17 +339,26 @@ pub fn parse_datetime(text: &str) -> Result<DateTime<FixedOffset>> {
         rest = &rest[1 + n..];
     }
     let zoned = matches!(rest, [b'Z' | b'z'])
-        || (rest.len() == 6 && matches!(rest[0], b'+' | b'-') && rest[3] == b':'
+        || (rest.len() == 6
+            && matches!(rest[0], b'+' | b'-')
+            && rest[3] == b':'
             && rest[1..3].iter().chain(&rest[4..6]).all(u8::is_ascii_digit));
     if !shaped || !zoned {
         return Err(format!("{text} is not an RFC 3339 date-time with a zone"));
     }
-    DateTime::parse_from_rfc3339(&text.to_ascii_uppercase()).map_err(|_| format!("{text} is not a date-time"))
+    DateTime::parse_from_rfc3339(&text.to_ascii_uppercase())
+        .map_err(|_| format!("{text} is not a date-time"))
 }
 
-fn window_bound(doc: &Map<String, Value>, current: &str, legacy: &str) -> Result<Option<DateTime<FixedOffset>>> {
+fn window_bound(
+    doc: &Map<String, Value>,
+    current: &str,
+    legacy: &str,
+) -> Result<Option<DateTime<FixedOffset>>> {
     // The VC 2.0 member decides when present; the VC 1.1 one only when it is absent.
-    let Some(value) = doc.get(current).or_else(|| doc.get(legacy)) else { return Ok(None) };
+    let Some(value) = doc.get(current).or_else(|| doc.get(legacy)) else {
+        return Ok(None);
+    };
     parse_datetime(value.as_str().ok_or("a validity bound is not a string")?).map(Some)
 }
 
@@ -302,10 +375,14 @@ pub fn within_window(doc: &Map<String, Value>, now: DateTime<Utc>) -> Result<()>
 }
 
 fn https_origin(binding: &str) -> bool {
-    let Some(rest) = binding.strip_prefix("https://") else { return false };
+    let Some(rest) = binding.strip_prefix("https://") else {
+        return false;
+    };
     let (host, port) = rest.split_once(':').unwrap_or((rest, ""));
     !host.is_empty()
-        && host.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-')
+        && host
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-')
         && (port.is_empty() || (port.len() <= 5 && port.bytes().all(|c| c.is_ascii_digit())))
         && (!rest.contains(':') || !port.is_empty())
 }
@@ -314,14 +391,27 @@ fn https_origin(binding: &str) -> bool {
 ///
 /// First match: a DID bound to the exact URL; a DID bound to its https origin; a pinned
 /// root whose own credential names this URL; else the credential's own issuer.
-fn keeper<'a>(url: &str, owner: &'a str, bindings: &'a Map<String, Value>, root: Option<(&'a str, &str)>) -> (&'a str, bool) {
+fn keeper<'a>(
+    url: &str,
+    owner: &'a str,
+    bindings: &'a Map<String, Value>,
+    root: Option<(&'a str, &str)>,
+) -> (&'a str, bool) {
     let bound = |pred: &dyn Fn(&str) -> bool| {
-        bindings.iter().find(|(_, urls)| urls.as_array().is_some_and(|u| u.iter().filter_map(Value::as_str).any(pred)))
+        bindings.iter().find(|(_, urls)| {
+            urls.as_array()
+                .is_some_and(|u| u.iter().filter_map(Value::as_str).any(pred))
+        })
     };
     if let Some((did, _)) = bound(&|b| b == url) {
         return (did, false);
     }
-    let under_origin = |b: &str| https_origin(b) && ["/", "?", "#"].iter().any(|m| url.starts_with(&format!("{b}{m}")));
+    let under_origin = |b: &str| {
+        https_origin(b)
+            && ["/", "?", "#"]
+                .iter()
+                .any(|m| url.starts_with(&format!("{b}{m}")))
+    };
     if let Some((did, _)) = bound(&under_origin) {
         return (did, false);
     }
@@ -343,13 +433,22 @@ fn keeper<'a>(url: &str, owner: &'a str, bindings: &'a Map<String, Value>, root:
 pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
     let empty = Map::new();
     let credential = input.get("credential").ok_or("no credential")?;
-    let entry = credential.get("credentialStatus").and_then(Value::as_object).ok_or("credentialStatus is not one entry")?;
+    let entry = credential
+        .get("credentialStatus")
+        .and_then(Value::as_object)
+        .ok_or("credentialStatus is not one entry")?;
     match entry.get("type").and_then(Value::as_str) {
         Some("BitstringStatusListEntry" | "StatusList2021Entry") => {}
         _ => return Err("credentialStatus is not a status list entry".into()),
     }
-    let url = entry.get("statusListCredential").and_then(Value::as_str).ok_or("no statusListCredential")?;
-    let purpose = entry.get("statusPurpose").and_then(Value::as_str).ok_or("statusPurpose is not a string")?;
+    let url = entry
+        .get("statusListCredential")
+        .and_then(Value::as_str)
+        .ok_or("no statusListCredential")?;
+    let purpose = entry
+        .get("statusPurpose")
+        .and_then(Value::as_str)
+        .ok_or("statusPurpose is not a string")?;
     if let Some(size) = entry.get("statusSize") {
         if size.as_u64() != Some(1) {
             return Err("only one-bit statuses are read".into());
@@ -357,10 +456,21 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
     }
     let index = parse_index(entry)?;
     let owner = issuer_id(credential.get("issuer")).ok_or("credential has no issuer")?;
-    let list_value = input.get("statusLists").and_then(|l| l.get(url)).ok_or("status list not supplied")?;
-    let list = list_value.as_object().ok_or("status list is not an object")?;
-    let bindings = input.get("statusListIssuers").and_then(Value::as_object).unwrap_or(&empty);
-    let documents = input.get("didDocuments").and_then(Value::as_object).unwrap_or(&empty);
+    let list_value = input
+        .get("statusLists")
+        .and_then(|l| l.get(url))
+        .ok_or("status list not supplied")?;
+    let list = list_value
+        .as_object()
+        .ok_or("status list is not an object")?;
+    let bindings = input
+        .get("statusListIssuers")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let documents = input
+        .get("didDocuments")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
 
     let signer = issuer_id(list.get("issuer")).ok_or("status list has no issuer")?;
     let root = input.get("trustedRootIssuer").and_then(Value::as_str);
@@ -372,7 +482,10 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
     // Only the id binds a list to its URL; without one, it may only be the owner's own.
     match list.get("id") {
         Some(id) if id.as_str() != Some(url) => return Err("status list id is not its URL".into()),
-        None if !unbound || root.is_some_and(|r| r != owner) || bindings.keys().any(|did| did != owner) => {
+        None if !unbound
+            || root.is_some_and(|r| r != owner)
+            || bindings.keys().any(|did| did != owner) =>
+        {
             return Err("status list without an id where another issuer keeps lists".into())
         }
         _ => {}
@@ -382,23 +495,41 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
     if !bitstring && !types.iter().any(|t| t == "StatusList2021Credential") {
         return Err("not a status list credential".into());
     }
-    let subject = list.get("credentialSubject").and_then(Value::as_object).ok_or("status list has no subject")?;
+    let subject = list
+        .get("credentialSubject")
+        .and_then(Value::as_object)
+        .ok_or("status list has no subject")?;
     let purpose_ok = match subject.get("statusPurpose") {
         Some(Value::String(p)) => p == purpose,
         Some(Value::Array(ps)) => {
-            bitstring && subject.get("type").and_then(Value::as_str) == Some("BitstringStatusList")
-                && !ps.is_empty() && ps.iter().all(Value::is_string) && ps.iter().any(|p| p == purpose)
+            bitstring
+                && subject.get("type").and_then(Value::as_str) == Some("BitstringStatusList")
+                && !ps.is_empty()
+                && ps.iter().all(Value::is_string)
+                && ps.iter().any(|p| p == purpose)
         }
         _ => false,
     };
     if !purpose_ok {
         return Err("status list is for another purpose".into());
     }
-    let method = list.get("proof").and_then(|p| p.get("verificationMethod")).and_then(Value::as_str).ok_or("status list has no verificationMethod")?;
-    verify_proof(list_value, &assertion_key(signer, method, documents.get(signer))?)
-        .map_err(|e| format!("status list proof: {e}"))?;
+    let method = list
+        .get("proof")
+        .and_then(|p| p.get("verificationMethod"))
+        .and_then(Value::as_str)
+        .ok_or("status list has no verificationMethod")?;
+    verify_proof(
+        list_value,
+        &assertion_key(signer, method, documents.get(signer))?,
+    )
+    .map_err(|e| format!("status list proof: {e}"))?;
     within_window(list, now)?;
-    let bits = decode_status_list(subject.get("encodedList").and_then(Value::as_str).ok_or("no encodedList")?)?;
+    let bits = decode_status_list(
+        subject
+            .get("encodedList")
+            .and_then(Value::as_str)
+            .ok_or("no encodedList")?,
+    )?;
     if index >= bits.len() as u64 * 8 {
         return Err("statusListIndex is past the end of the list".into());
     }
@@ -408,7 +539,7 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
 // ---------------------------------------------------------------- Python
 
 #[cfg(feature = "python")]
-mod python {
+pub mod python {
     use super::{parse, DateTime, Suite, ED25519_SIGNATURE_2020, EDDSA_JCS_2022, MIN_LIST_BITS};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
@@ -427,24 +558,36 @@ mod python {
     }
 
     fn key32(public_key: &[u8]) -> PyResult<[u8; 32]> {
-        public_key.try_into().map_err(|_| err("public key is not 32 bytes".into()))
+        public_key
+            .try_into()
+            .map_err(|_| err("public key is not 32 bytes".into()))
     }
 
     /// RFC 8785 canonical bytes of a JSON text.
     #[pyfunction]
     fn canonicalize<'py>(py: Python<'py>, json_text: &str) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(py, &super::canonicalize(&parse(json_text).map_err(err)?).map_err(err)?))
+        Ok(PyBytes::new(
+            py,
+            &super::canonicalize(&parse(json_text).map_err(err)?).map_err(err)?,
+        ))
     }
 
     /// Bytes to sign for `document_json` (no proof) under `proof_json` (no proofValue).
     #[pyfunction]
-    fn signing_input<'py>(py: Python<'py>, document_json: &str, proof_json: &str) -> PyResult<Bound<'py, PyBytes>> {
+    fn signing_input<'py>(
+        py: Python<'py>,
+        document_json: &str,
+        proof_json: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
         let doc = parse(document_json).map_err(err)?;
         let proof = parse(proof_json).map_err(err)?;
         let (Some(doc), Some(proof)) = (doc.as_object(), proof.as_object()) else {
             return Err(err("document and proof must be objects".into()));
         };
-        Ok(PyBytes::new(py, &super::signing_input(doc, proof).map_err(err)?))
+        Ok(PyBytes::new(
+            py,
+            &super::signing_input(doc, proof).map_err(err)?,
+        ))
     }
 
     /// `proofValue` text for a 64-byte signature under `suite` ("eddsa-jcs-2022" or "Ed25519Signature2020").
@@ -457,15 +600,25 @@ mod python {
     #[pyfunction]
     fn verify_proof(document_json: &str, public_key: &[u8]) -> PyResult<bool> {
         let key = key32(public_key)?;
-        Ok(parse(document_json).and_then(|d| super::verify_proof(&d, &key)).is_ok())
+        Ok(parse(document_json)
+            .and_then(|d| super::verify_proof(&d, &key))
+            .is_ok())
     }
 
     /// The 32-byte key `did` uses for `method` under assertionMethod; ValueError if none.
     #[pyfunction]
     #[pyo3(signature = (did, method, did_document_json=None))]
-    fn assertion_key<'py>(py: Python<'py>, did: &str, method: &str, did_document_json: Option<&str>) -> PyResult<Bound<'py, PyBytes>> {
+    fn assertion_key<'py>(
+        py: Python<'py>,
+        did: &str,
+        method: &str,
+        did_document_json: Option<&str>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
         let doc = did_document_json.map(parse).transpose().map_err(err)?;
-        Ok(PyBytes::new(py, &super::assertion_key(did, method, doc.as_ref()).map_err(err)?))
+        Ok(PyBytes::new(
+            py,
+            &super::assertion_key(did, method, doc.as_ref()).map_err(err)?,
+        ))
     }
 
     /// `encodedList` with the given indexes set.
@@ -482,8 +635,8 @@ mod python {
         super::check_status(&parse(input_json).map_err(err)?, now).map_err(err)
     }
 
-    #[pymodule]
-    fn attestix_vc(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
+    pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(canonicalize, m)?)?;
         m.add_function(wrap_pyfunction!(signing_input, m)?)?;
         m.add_function(wrap_pyfunction!(encode_proof_value, m)?)?;
