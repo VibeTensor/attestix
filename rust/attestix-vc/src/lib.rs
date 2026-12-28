@@ -68,8 +68,24 @@ fn as_list(value: &Value) -> Vec<Value> {
     }
 }
 
+/// I-JSON (RFC 7493): JCS writes numbers as ES6 doubles, so an integer beyond
+/// 2^53 - 1 would sign the same bytes as its neighbours.
+fn exact_integers(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => {
+            n.is_f64() || n.as_i64().is_some_and(|i| i.unsigned_abs() <= MAX_SAFE_INTEGER)
+        }
+        Value::Array(items) => items.iter().all(exact_integers),
+        Value::Object(map) => map.values().all(exact_integers),
+        _ => true,
+    }
+}
+
 /// The bytes an Ed25519 key signs: `document` has no `proof`, `proof` no `proofValue`.
 pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) -> Result<Vec<u8>> {
+    if !document.values().chain(proof.values()).all(exact_integers) {
+        return Err("integer outside the I-JSON range +/-(2^53-1)".into());
+    }
     let doc = canonicalize(&Value::Object(document.clone()))?;
     match suite(proof)? {
         Suite::Ed25519Signature2020 => Ok(doc),

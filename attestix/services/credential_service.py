@@ -54,6 +54,7 @@ LIST_ENTRY_TYPES = {"BitstringStatusListEntry", "StatusList2021Entry"}
 # ponytail: one revocation list of the W3C minimum size per instance; add list
 # rotation when an instance issues more than 131,072 VC 2.0 credentials.
 STATUS_LIST_BITS = 131_072
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 def _vc():
@@ -66,6 +67,16 @@ def _vc():
 
 def _json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
+
+
+def _exact_integers(obj) -> bool:
+    """I-JSON (RFC 7493): JCS writes numbers as ES6 doubles, so an integer beyond
+    2^53 - 1 would sign the same bytes as its neighbours (VC 2.0 only)."""
+    if isinstance(obj, dict):
+        return all(_exact_integers(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return all(_exact_integers(v) for v in obj)
+    return not isinstance(obj, int) or abs(obj) <= MAX_SAFE_INTEGER
 
 
 def uses_status_list(credential: dict) -> bool:
@@ -745,6 +756,8 @@ class CredentialService:
 
     def _attach_proof(self, document: dict, proof_type: str, created: datetime) -> dict:
         """Sign the whole document (``credentialStatus`` included) and add the proof."""
+        if not _exact_integers(document):
+            raise ValueError("VC 2.0 refuses integers outside +/-(2^53-1) (I-JSON)")
         vc = _vc()
         if proof_type == EDDSA_JCS_2022:
             proof = {"type": "DataIntegrityProof", "cryptosuite": EDDSA_JCS_2022}
@@ -888,6 +901,8 @@ class CredentialService:
             checks["signature_valid"] = vc.verify_proof(_json(credential), key)
         except (ValueError, TypeError, AttributeError):
             checks["signature_valid"] = False
+        # attestix-core 0.1.1 and older verify such integers ambiguously: refuse here too.
+        checks["integers_in_range"] = _exact_integers(credential)
 
         now = datetime.now(timezone.utc)
         until = credential.get("validUntil", credential.get("expirationDate"))
