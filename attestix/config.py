@@ -229,6 +229,19 @@ def _repo():
     return _file_repository
 
 
+def peek_document(collection: str, read):
+    """Return ``read(document)`` for the live cached document, under the storage lock.
+
+    For hot read-only lookups such as verifier revocation checks: ``load_*``
+    deep-copies the whole document on every call. ``read`` must not mutate the
+    document or keep any part of it.
+    """
+    # ponytail: uses FileRepository._load_list, as last_record does; give the
+    # Repository a public no-copy read if a second backend appears.
+    with storage_transaction():
+        return read(_repo()._load_list(collection)[0])
+
+
 # --- Identity storage ---
 
 def load_identities() -> dict:

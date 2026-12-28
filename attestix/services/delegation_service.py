@@ -7,8 +7,10 @@ with capability attenuation.
 
 from attestix.config import storage_transactional
 
+import base64
 import math
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -23,7 +25,7 @@ from attestix.auth.crypto import (
     strict_json_loads,
 )
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, load_delegations, load_identities, save_delegations,
+    CLOCK_TOLERANCE_SECONDS, load_delegations, load_identities, peek_document, save_delegations,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
@@ -49,12 +51,18 @@ def _malformed(token: str) -> Optional[str]:
         )
     except ValueError:
         return "repeated key"
+    return _claims_problem(header, claims)
+
+
+def _claims_problem(header, claims) -> Optional[str]:
     level = [header, claims]
     for _ in range(_MAX_DEPTH):
         level = [
             item for value in level if isinstance(value, (dict, list))
             for item in (value.values() if isinstance(value, dict) else value)
         ]
+        if not level:
+            break
     if any(isinstance(value, (dict, list)) for value in level):
         return "nested too deeply"
     for name in ("iss", "aud", "sub", "delegator", "jti"):
@@ -69,6 +77,60 @@ def _malformed(token: str) -> Optional[str]:
     if not _strings(claims.get("prf", [])) or "" in claims.get("prf", []):
         return "prf is not a list of tokens"
     return None
+
+
+_BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
+# The header fields create_delegation writes.
+_HEADER_FIELDS = {"alg", "typ", "ucv"}
+
+
+def _segment(text: str) -> bytes:
+    """An unpadded base64url segment in its one canonical encoding, else ValueError."""
+    if len(text) % 4 == 1 or not _BASE64URL.fullmatch(text):
+        raise ValueError("not canonical base64url")
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != text:
+        raise ValueError("not canonical base64url")
+    return raw
+
+
+def _decode_once(token, public_key) -> Optional[dict]:
+    """Claims of a token that jwt.decode and _malformed would both accept, else None.
+
+    Each segment is decoded and parsed once and the signature checked once.
+    PyJWT checks base64 one character at a time in Python, and every token
+    holds its whole parent chain, so that cost grew with depth. This accepts
+    a subset of what they accept (no padding, only our header fields), so
+    None means only: take the original path, which gives the reason.
+    """
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        header = strict_json_loads(_segment(parts[0]))
+        claims = strict_json_loads(_segment(parts[1]))
+        if not (
+            isinstance(header, dict) and isinstance(claims, dict)
+            and header.get("alg") == "EdDSA" and header.keys() <= _HEADER_FIELDS
+        ) or _claims_problem(header, claims):
+            return None
+        # jwt.decode refuses exp <= now (no leeway).
+        if "exp" in claims and int(claims["exp"]) <= time.time():
+            return None
+        public_key.verify(_segment(parts[2]), f"{parts[0]}.{parts[1]}".encode("ascii"))
+        return claims
+    except Exception:
+        return None
+
+
+def _jti_index(document: dict) -> dict:
+    """Every jti the store knows, and every revoked one, from one read."""
+    rows = document["delegations"]
+    return {
+        "known": {d.get("jti") for d in rows if isinstance(d.get("jti"), str)},
+        "revoked": {d.get("jti") for d in rows if isinstance(d.get("jti"), str) and d.get("revoked")}
+        | {i for i in document.get("revoked_ids", []) if isinstance(i, str)},
+    }
 
 
 def _issuer_problem(agent_id: str, capabilities: List[str], root: bool) -> Optional[str]:
@@ -271,6 +333,7 @@ class DelegationService:
         token: str,
         _seen: Optional[set] = None,
         expected_audience: Optional[str] = None,
+        _store: Optional[dict] = None,
     ) -> dict:
         """Verify a UCAN delegation token.
 
@@ -289,26 +352,32 @@ class DelegationService:
             _seen: Internal set of jti values already seen during
                 recursion. Used to detect cycles and prevent infinite
                 recursion on malicious/looped proof chains.
+            _store: Internal. The jtis known to the store, read once per
+                call (not per hop) and only once a signature has verified.
         """
         # Track jtis seen in this verification run to prevent cycles.
         if _seen is None:
             _seen = set()
+        if _store is None:
+            _store = {}
 
         try:
             # Get server public key for verification
             public_key = did_key_to_public_key(self._server_did)
 
-            claims = jwt.decode(
-                token,
-                public_key,
-                algorithms=["EdDSA"],
-                # nbf and iat are checked below with the shared tolerance.
-                options={"verify_aud": False, "verify_nbf": False, "verify_iat": False},
-            )
+            claims = _decode_once(token, public_key)
+            if claims is None:
+                claims = jwt.decode(
+                    token,
+                    public_key,
+                    algorithms=["EdDSA"],
+                    # nbf and iat are checked below with the shared tolerance.
+                    options={"verify_aud": False, "verify_nbf": False, "verify_iat": False},
+                )
 
-            problem = _malformed(token)
-            if problem:
-                return {"valid": False, "reason": f"Malformed token: {problem}"}
+                problem = _malformed(token)
+                if problem:
+                    return {"valid": False, "reason": f"Malformed token: {problem}"}
 
             latest = time.time() + CLOCK_TOLERANCE_SECONDS
             if any(claims.get(name, 0) > latest for name in ("nbf", "iat")):
@@ -321,12 +390,10 @@ class DelegationService:
             jti = claims.get("jti")
             record = None
             if jti:
-                data = load_delegations()
-                rows = [d for d in data["delegations"] if d.get("jti") == jti]
-                record = rows[0] if rows else None
-                if any(d.get("revoked") for d in rows):
-                    return {"valid": False, "reason": "Token has been revoked"}
-                if jti in data.get("revoked_ids", []):
+                if not _store:
+                    _store.update(peek_document("delegations", _jti_index))
+                record = jti in _store["known"]
+                if jti in _store["revoked"]:
                     return {"valid": False, "reason": "Token has been revoked"}
 
             # Detect cycles in the proof chain. A well-formed chain is
@@ -347,7 +414,7 @@ class DelegationService:
             # for authority. Any invalid ancestor invalidates the whole
             # chain.
             for parent_token in claims.get("prf", []):
-                parent_result = self.verify_delegation(parent_token, _seen=_seen)
+                parent_result = self.verify_delegation(parent_token, _seen=_seen, _store=_store)
                 if not parent_result.get("valid"):
                     return {
                         "valid": False,

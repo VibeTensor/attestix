@@ -10,6 +10,7 @@ tests count that work directly; the timing test is only a loose ceiling.
 import json
 import sys
 import time
+from pathlib import Path
 from statistics import median
 
 import pytest
@@ -98,6 +99,71 @@ def test_the_server_did_key_is_decoded_once(monkeypatch, build_chain, delegation
     for _ in range(3):
         assert delegation_service.verify_delegation(token)["valid"]
     assert len(decodes) <= 1
+
+
+def _odd_tokens():
+    """A key and tokens around the edges of what jwt.decode accepts."""
+    import base64
+
+    import jwt as pyjwt
+
+    from attestix.auth.crypto import generate_ed25519_keypair
+
+    key, pub = generate_ed25519_keypair()
+    now = int(time.time())
+    claims = {"iss": "x", "aud": "b", "sub": "b", "iat": now, "nbf": now, "exp": now + 60,
+              "jti": "j", "att": ["r"], "delegator": "a", "prf": []}
+
+    def b64(raw):
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    def raw_token(header, payload):
+        signing = f"{b64(header)}.{b64(payload)}"
+        return f"{signing}.{b64(key.sign(signing.encode()))}"
+
+    good = pyjwt.encode(claims, key, algorithm="EdDSA", headers={"typ": "JWT", "ucv": "0.9.0"})
+    h, p, s = good.split(".")
+    return pub, [
+        good,
+        pyjwt.encode(claims, key, algorithm="EdDSA", headers={"kid": "k"}),
+        pyjwt.encode({**claims, "exp": now - 1}, key, algorithm="EdDSA"),
+        pyjwt.encode({**claims, "exp": float("inf")}, key, algorithm="EdDSA"),
+        f"{h}.{p}=.{s}",
+        f"{h}.{p}.{s}==",
+        f"{h}.{p}.{s[:-1]}{'B' if s[-1] == 'A' else 'A'}"  # non-canonical trailing bits,
+        f"{h}.{p}.{s}.x",
+        raw_token(b'{"alg":"EdDSA","alg":"none"}', json.dumps(claims).encode()),
+        raw_token(b'{"alg":"EdDSA","crit":["b64"],"b64":false}', json.dumps(claims).encode()),
+        raw_token(b'{"alg":"EdDSA"}', b'{"jti":"a","jti":"b"}'),
+        raw_token(b'{"alg":"EdDSA"}', b"[1]"),
+        raw_token(b'{"alg":"EdDSA"}', b'{"exp":NaN}'),
+        raw_token(b'{"alg":"none"}', json.dumps(claims).encode()),
+        raw_token(b'{"alg":"EdDSA"}', json.dumps({**claims, "sub": 1}).encode()),
+    ]
+
+
+def test_one_pass_decoder_accepts_only_what_jwt_decode_accepts():
+    import jwt as pyjwt
+
+    from attestix.services.delegation_service import _decode_once, _malformed
+
+    pub, tokens = _odd_tokens()
+    chains = json.loads((Path(__file__).parents[1] / "fixtures" / "chain-links.json")
+                        .read_text(encoding="utf-8"))
+    vector_key = crypto.did_key_to_public_key(chains["issuer"])
+    cases = [(t, pub) for t in tokens] + [
+        (t, vector_key) for c in chains["cases"] + chains["malformed"] for t in c["chain"]
+    ]
+    fast_accepted = 0
+    for token, key in cases:
+        fast = _decode_once(token, key)
+        if fast is None:
+            continue
+        fast_accepted += 1
+        slow = pyjwt.decode(token, key, algorithms=["EdDSA"],
+                            options={"verify_aud": False, "verify_nbf": False, "verify_iat": False})
+        assert slow == fast and _malformed(token) is None, token
+    assert fast_accepted >= 2
 
 
 def test_ten_hops_verify_in_a_few_milliseconds(build_chain, delegation_service):

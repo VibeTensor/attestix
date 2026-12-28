@@ -111,6 +111,7 @@ def did_key_fragment(did: str) -> str:
     return f"#{multibase}"
 
 
+@lru_cache(maxsize=256)  # a pure decode of the string, not a trust decision
 def did_key_to_public_key(did: str) -> Ed25519PublicKey:
     """Extract Ed25519 public key from did:key identifier."""
     if not did.startswith("did:key:z"):
