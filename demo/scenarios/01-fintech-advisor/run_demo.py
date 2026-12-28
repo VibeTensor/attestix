@@ -406,7 +406,7 @@ field("License Number", license_cred["credentialSubject"]["license_number"])
 field("Jurisdiction", license_cred["credentialSubject"]["jurisdiction"])
 field("Regulator", license_cred["credentialSubject"]["regulator"])
 field("Proof Type", license_cred["proof"]["type"])
-field("Expires", license_cred["expirationDate"])
+field("Expires", license_cred.get("validUntil", license_cred.get("expirationDate")))
 section_end()
 
 # ============================================================================

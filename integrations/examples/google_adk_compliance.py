@@ -196,7 +196,9 @@ def main():
         "create_agent_identity",
         display_name="ADK-ResearchAssistant",
         source_protocol="manual",
-        capabilities=["web_search", "document_analysis", "summarization", "citation"],
+        # Since 0.5.2 a root delegation needs an issuer that holds what it delegates.
+        capabilities=["web_search", "document_analysis", "summarization", "citation",
+                      "fact_verification", "source_validation"],
         description="Google ADK research assistant that searches the web, "
                     "analyzes documents, and produces cited summaries.",
         issuer_name="ResearchLab AI Inc.",

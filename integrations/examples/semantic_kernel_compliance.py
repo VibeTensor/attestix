@@ -541,9 +541,9 @@ def main():
     print(f"  Type:          {credential['type']}")
     print(f"  Issuer DID:    {credential['issuer']['id'][:40]}...")
     print(f"  Subject:       {credential['credentialSubject']['id']}")
-    print(f"  Issued:        {credential['issuanceDate']}")
-    print(f"  Expires:       {credential['expirationDate']}")
-    print(f"  Proof Type:    {credential['proof']['type']}")
+    print(f"  Issued:        {credential.get('validFrom', credential.get('issuanceDate'))}")
+    print(f"  Expires:       {credential.get('validUntil', credential.get('expirationDate'))}")
+    print(f"  Proof Type:    {credential['proof'].get('cryptosuite', credential['proof']['type'])}")
 
     # Verify the credential
     print("\nVerifying credential...")
@@ -605,7 +605,7 @@ def main():
              limited-risk system (Article 43)
 
           5. Verifiable Credentials - W3C VC issued and cryptographically
-             verified with Ed25519Signature2020
+             verified (VC 2.0, eddsa-jcs-2022)
 
           6. Gap Analysis - Real-time compliance status showing completed
              and missing obligations
