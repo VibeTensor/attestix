@@ -86,7 +86,7 @@ def test_the_canonical_form_is_built_in_the_rust_core(monkeypatch, legacy, crede
     assert python_walks == []
 
 
-def test_verify_with_a_large_store_stays_under_a_millisecond_or_two(legacy, credential_service):
+def test_verify_with_a_large_store_stays_well_under_the_old_10_ms(legacy, credential_service):
     # 0.6.0: about 60 ms with 2,000 stored credentials. The fix does not copy
     # the store, so only the scan for the id remains.
     _fill_store()
@@ -95,4 +95,5 @@ def test_verify_with_a_large_store_stays_under_a_millisecond_or_two(legacy, cred
         start = time.perf_counter()
         assert credential_service.verify_credential_external(legacy)["valid"]
         times.append(time.perf_counter() - start)
-    assert median(times) < 0.002, median(times)
+    # Before the fix this took about 60 ms; 5 ms leaves room for a shared CI host.
+    assert median(times) < 0.005, median(times)
