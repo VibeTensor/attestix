@@ -15,9 +15,15 @@ interface Dep {
   license: string;
 }
 
-// Runtime dependencies from the published 0.5.2 package metadata on PyPI.
+// Runtime dependencies from the 0.6.0 package metadata (pyproject.toml).
 // Authoritative SBOM is published with every GitHub release as CycloneDX.
 const RUNTIME: Dep[] = [
+  {
+    name: "attestix-core",
+    version: ">= 0.1.0, < 0.2.0",
+    purpose: "Native core (Rust): Merkle checkpoints, DSSE, anchoring, VC 2.0, OSCAL/CycloneDX export",
+    license: "Apache 2.0",
+  },
   {
     name: "mcp[cli]",
     version: ">= 1.30.0, < 2.0.0",
