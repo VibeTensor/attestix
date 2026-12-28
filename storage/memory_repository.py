@@ -1,6 +1,6 @@
 """Legacy shim for :mod:`attestix.storage.memory_repository`.
 
-This module is deprecated and may be removed in a future Attestix release. Update to::
+This module is deprecated and may be removed in Attestix 0.7.0. Update to::
 
     from attestix.storage.memory_repository import ...
 """

@@ -10,7 +10,7 @@ import warnings as _warnings
 
 _warnings.warn(
     "Importing from the top-level `errors` module is deprecated and will be "
-    "removed in a future Attestix release. Update your imports to "
+    "removed in Attestix 0.7.0. Update your imports to "
     "`from attestix.errors import ...` (canonical namespace).",
     DeprecationWarning,
     stacklevel=2,

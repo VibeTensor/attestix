@@ -180,7 +180,7 @@ def test_wheel_layout_and_install_smoke(tmp_path):
         f"legacy import smoke failed: stdout={proc.stdout!r} stderr={proc.stderr!r}"
     )
     msgs = json.loads(proc.stdout.strip())
-    assert any("attestix.services" in m for m in msgs), (
+    assert any("attestix.services" in m and "0.7.0" in m for m in msgs), (
         f"legacy `from services...` import did not emit the canonical-namespace "
         f"DeprecationWarning. Captured: {msgs}"
     )

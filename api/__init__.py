@@ -16,7 +16,7 @@ import warnings as _warnings
 
 _warnings.warn(
     "Importing from the top-level `api` package is deprecated and will be "
-    "removed in a future Attestix release. Update your imports / deployment config to "
+    "removed in Attestix 0.7.0. Update your imports / deployment config to "
     "`attestix.api...` (canonical namespace).",
     DeprecationWarning,
     stacklevel=2,
