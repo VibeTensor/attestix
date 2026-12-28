@@ -19,11 +19,11 @@ on:
         required: false
         type: boolean
         default: false
-      recover:
-        description: Finish a partial upload of core_tag (uploads only missing files; refuses any served file that differs)
+      recover_run_id:
+        description: Finish a partial upload of core_tag from the failed run with this id (its built files, not a rebuild)
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -35,12 +35,16 @@ concurrency:
 env:
   CORE_TAG: ${{ inputs.core_tag || github.ref_name }}
   BUILD_ONLY: ${{ inputs.build_only && 'true' || 'false' }}
-  RECOVER: ${{ inputs.recover && 'true' || 'false' }}
+  RECOVER: ${{ (inputs.recover_run_id || '') != '' && 'true' || 'false' }}
+  RECOVER_RUN_ID: ${{ inputs.recover_run_id }}
 
 jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       ref: ${{ steps.src.outputs.ref }}
       version: ${{ steps.src.outputs.version }}
@@ -61,6 +65,8 @@ jobs:
       - name: Source, version and registry checks
         id: src
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/attestix-py/pyproject.toml | head -1)"
@@ -74,6 +80,9 @@ jobs:
             code="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/attestix-core/$version/json")"
             if [ "$RECOVER" = "true" ]; then
               [ "$code" = "200" ] || { echo "nothing to recover: PyPI answered $code for $version"; exit 1; }
+              # The failed run must be this workflow on this tag's commit.
+              run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVER_RUN_ID" --jq '[.path, .head_sha] | join(" ")')"
+              [ "$run" = ".github/workflows/publish-core.yml $(git rev-parse HEAD)" ] || { echo "run $RECOVER_RUN_ID is not publish-core.yml at this tag: $run"; exit 1; }
             else
               [ "$code" = "404" ] || { echo "attestix-core $version exists on PyPI or PyPI answered $code"; exit 1; }
             fi
@@ -81,6 +90,7 @@ jobs:
 
   wheels:
     needs: check
+    if: (inputs.recover_run_id || '') == ''
     name: wheel ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -158,6 +168,7 @@ jobs:
 
   sdist:
     needs: check
+    if: (inputs.recover_run_id || '') == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -180,7 +191,10 @@ jobs:
 
   publish:
     needs: [check, wheels, sdist]
-    if: github.repository == 'VibeTensor/attestix' && inputs.build_only != true
+    if: >-
+      !cancelled() && needs.check.result == 'success' && github.repository == 'VibeTensor/attestix'
+      && inputs.build_only != true
+      && ((inputs.recover_run_id || '') != '' || (needs.wheels.result == 'success' && needs.sdist.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # PyPI trusted publisher: project attestix-core, repository VibeTensor/attestix,
@@ -188,14 +202,25 @@ jobs:
     environment: pypi-core
     permissions:
       contents: read
+      actions: read
       id-token: write
       attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.RECOVER != 'true'
         with:
           pattern: core-*
           path: dist/
           merge-multiple: true
+      - name: Recovery - the failed run's built files
+        if: env.RECOVER == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: core-*
+          path: dist/
+          merge-multiple: true
+          run-id: ${{ env.RECOVER_RUN_ID }}
+          github-token: ${{ github.token }}
       - name: Exactly eight wheels and one sdist of this version
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -204,9 +229,10 @@ jobs:
           test "$(ls dist/attestix_core-"$VERSION"-cp311-abi3-*.whl | wc -l)" = 8
           test "$(ls dist/attestix_core-"$VERSION".tar.gz | wc -l)" = 1
           test "$(ls dist | wc -l)" = 9
-      # A rerun cannot finish a partial upload (check sees the version on PyPI).
-      # Recovery dispatch: every file PyPI already serves must be byte-identical
-      # to this build; only the missing ones are uploaded.
+      # A rerun cannot finish a partial upload (check sees the version on PyPI),
+      # and a rebuild is not byte-identical. Recovery dispatch reuses the failed
+      # run's files: every file PyPI serves must equal one of them; only the
+      # missing ones are uploaded.
       - name: Recovery - served files equal the build
         if: env.RECOVER == 'true'
         env:
@@ -220,7 +246,7 @@ jobs:
               served = {u["filename"]: u["digests"]["sha256"] for u in json.load(r)["urls"]}
           bad = sorted(f for f, h in served.items() if built.get(f) != h)
           if bad:
-              raise SystemExit(f"PyPI serves files that differ from this build: {bad}; yank and cut a new version")
+              raise SystemExit(f"PyPI serves files that differ from the failed run's build: {bad}; yank and cut a new version")
           print("already on PyPI:", sorted(served), "missing:", sorted(set(built) - set(served)))
           PY
       # Check with: gh attestation verify <file> --repo VibeTensor/attestix
@@ -236,15 +262,27 @@ jobs:
 
   verify-published:
     needs: [check, publish]
-    if: github.repository == 'VibeTensor/attestix' && inputs.build_only != true
+    if: "!cancelled() && needs.publish.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.RECOVER != 'true'
         with:
           pattern: core-*
           path: dist/
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.RECOVER == 'true'
+        with:
+          pattern: core-*
+          path: dist/
+          merge-multiple: true
+          run-id: ${{ env.RECOVER_RUN_ID }}
+          github-token: ${{ github.token }}
       - name: PyPI serves exactly the built files
         env:
           VERSION: ${{ needs.check.outputs.version }}
