@@ -336,6 +336,10 @@ async def lifespan(app: FastAPI):
     if os.environ.get("ATTESTIX_DURABILITY", "safe").strip().lower() == "fast":
         raise RuntimeError("REST requires safe durability; fast mode is for single-writer batches")
     logger.info("Attestix API starting up")
+    from attestix import config as _config
+    if _config.STATUS_LIST_URL == _config.STATUS_LIST_URL_DEFAULT:
+        logger.warning("ATTESTIX_STATUS_LIST_URL is not set: VC 2.0 credentials issued here name the "
+                       "localhost status list, which outside verifiers cannot reach")
     if not os.environ.get("ATTESTIX_API_KEY"):
         if APIKeyMiddleware._allow_no_auth():
             logger.warning(

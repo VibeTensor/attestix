@@ -791,6 +791,10 @@ class CredentialService:
 
     def _issue_vc2(self, cred_id, vc_type, issuer_name, subject_id, claims,
                    now, expires, proof_type) -> dict:
+        if self.status_list_url == config.STATUS_LIST_URL_DEFAULT:
+            # ponytail: a warning in 0.6.x; 0.7.0 refuses VC 2.0 issuance here.
+            logger.warning("ATTESTIX_STATUS_LIST_URL is not set: this VC 2.0 credential names the localhost "
+                           "status list, which outside verifiers cannot reach")
         index = self._allocate_status_index()
         credential = {
             "@context": self._context(proof_type),
