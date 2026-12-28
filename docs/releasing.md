@@ -31,5 +31,14 @@ Due: Before publishing
    release is available, non-yanked and has the expected compatibility metadata.
    The workflow retains its existing GitHub OIDC authentication.
 
+## attestix-core
+
+`Publish attestix-core to PyPI` (`publish-core.yml`) runs on a `core-v*` tag. If
+an upload stops part way, dispatch it again with `core_tag` and `recover_run_id`,
+the numeric id of the failed run: it uploads only the files that run built and
+checks the hashes of those already on PyPI. Recovery works only while that run's
+artifacts are kept: 30 days (`retention-days` in the workflow).
+After that, yank the partial release and publish the next patch version.
+
 Notes: SDK and offline-verifier releases have independent version schedules.
 Package publication does not establish legal compliance or production readiness.
