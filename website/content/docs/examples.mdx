@@ -242,16 +242,19 @@ print(f"Completion: {status['completion_pct']}%")
 print(f"Missing: {status.get('missing', [])}")
 
 # Step 6: Conformity assessment (Article 43)
-# Self-assessment is blocked for high-risk:
+# No Annex III point is set on this profile, so Attestix refuses a
+# self-assessment record (safe default). With annex_iii_category 2 to 8
+# and no annex_iii_exception set, internal control (Annex VI) is accepted,
+# as Article 43(2) allows.
 blocked = compliance_svc.record_conformity_assessment(
     agent_id=agent_id,
     assessment_type="self",
     assessor_name="Internal QA",
     result="pass",
 )
-print(f"Self-assessment blocked: {'error' in blocked}")  # True
+print(f"Self-assessment refused: {'error' in blocked}")  # True
 
-# Third-party assessment:
+# Notified-body assessment record:
 assessment = compliance_svc.record_conformity_assessment(
     agent_id=agent_id,
     assessment_type="third_party",
@@ -267,8 +270,9 @@ print(f"Declaration: {declaration['declaration_id']}")
 
 # Step 8: Verify final status
 final = compliance_svc.get_compliance_status(agent_id)
-print(f"Compliant: {final['compliant']}")    # True
-print(f"Completion: {final['completion_pct']}%")  # 100.0
+print(f"Workflow complete: {final['workflow_complete']}")  # False: Art 9, 72, 73 open
+print(f"Completion: {final['completion_pct']}%")
+# Evidence workflow recorded. Legal conformity is not assessed.
 
 # Step 9: Get the auto-issued credential
 creds = credential_svc.list_credentials(
@@ -505,19 +509,24 @@ from attestix.services.provenance_service import ProvenanceService
 
 
 class AttestixMiddleware:
-    """Compliance wrapper for any AI agent."""
+    """Evidence wrapper for any AI agent."""
 
     def __init__(self, agent_id: str):
         self.agent_id = agent_id
         self.compliance = ComplianceService()
         self.provenance = ProvenanceService()
 
-    def check_compliance(self):
-        """Call before processing. Raises if non-compliant."""
+    def check_evidence(self):
+        """Call before processing. Raises if evidence records are missing.
+
+        This is an evidence-workflow check, not a legal conformity decision.
+        """
         status = self.compliance.get_compliance_status(self.agent_id)
-        if not status.get("compliant"):
-            missing = status.get("missing", [])
-            raise RuntimeError(f"Non-compliant. Missing: {missing}")
+        if "error" in status:
+            raise RuntimeError(f"Status check failed: {status['error']}")
+        missing = status.get("missing", [])
+        if missing:
+            raise RuntimeError(f"Evidence records missing: {missing}")
         return True
 
     def log(self, action_type, input_summary, output_summary,
@@ -546,10 +555,10 @@ middleware = AttestixMiddleware(agent["agent_id"])
 
 # Before processing
 try:
-    middleware.check_compliance()
+    middleware.check_evidence()
 except RuntimeError as e:
     print(f"Blocked: {e}")
-    # Handle non-compliance (create profile, run assessment, etc.)
+    # Handle missing evidence (create profile, record assessment, etc.)
 
 # After processing
 middleware.log(

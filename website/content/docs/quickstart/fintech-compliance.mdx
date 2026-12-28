@@ -1,6 +1,6 @@
 ---
 title: Fintech compliance engineer Quickstart
-description: Wire a trading or credit-scoring agent with hash-chained audit, signed inference logs, and a third-party conformity assessment record, without a database.
+description: Wire a trading or credit-scoring agent with hash-chained audit, signed inference logs, and the provider's Article 43 assessment record, without a database.
 ---
 
 ## You're here because...
@@ -63,18 +63,19 @@ ComplianceService().create_compliance_profile(
     # every prerequisite and missing-field path.
     transparency_obligations="Borrowers are informed in writing that an AI system contributed to the credit decision per Article 50.",
     # Annex III Point 5: access to essential private services (credit) is
-    # high-risk via Point 5. Without this the service defaults to requiring
-    # third-party assessment, which is what we record below.
+    # high-risk via Point 5. Without this the service refuses a self-assessment
+    # record (safe default).
     annex_iii_category=5,
 )
 
-# Article 43: high-risk systems CANNOT self-assess; record third-party result.
+# Article 43(2): Annex III points 2 to 8 use internal control (Annex VI).
+# Record the provider's own assessment.
 ComplianceService().record_conformity_assessment(
     agent_id=agent_id,
-    assessment_type="third_party",
-    assessor_name="Bureau Veritas",
+    assessment_type="self",
+    assessor_name="Internal control (Annex VI)",
     result="pass",
-    ce_marking_eligible=True,
+    ce_marking_eligible=True,  # provider-recorded flag, not verified by Attestix
 )
 
 declaration = ComplianceService().generate_declaration_of_conformity(agent_id)
@@ -84,8 +85,8 @@ print(declaration["declaration_id"])
 ## What you just got
 
 - Article 10 training-data record + Article 11 model-lineage record (call `record_model_lineage` for the latter), both Ed25519-signed.
-- An Article 43 third-party assessment row. The service **refuses** to record a `self`-assessment for high-risk; that gate is in the code.
-- An Annex V Declaration of Conformity. Bundle it with the compliance VCs into a Verifiable Presentation for a regulator (see [EU AI Act compliance guide](/docs/guides/eu-ai-act-compliance)).
+- An Article 43 assessment row for the provider's internal control (Annex VI), which Article 43(2) allows for Annex III point 5 when no `annex_iii_exception` is set. Attestix records the provider's own Article 43 assessment. Annex III points 2 to 8 are routed to internal control (Annex VI). Point 1 asks for a notified-body record.
+- A draft Annex V declaration for the provider to complete, sign and adopt. Items 5, 6 and 8 must be added by the provider. Bundle it with the compliance VCs into a Verifiable Presentation for a regulator (see [EU AI Act compliance guide](/docs/guides/eu-ai-act-compliance)).
 
 Every inference your trading agent makes should be logged through `ProvenanceService().log_action(...)`. That's the hash-chained Article 12 trail you'll show an auditor.
 

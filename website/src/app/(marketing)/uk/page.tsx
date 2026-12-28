@@ -54,17 +54,17 @@ const ICPS = [
   },
 ];
 
-const INSTALL_SNIPPET = `# Install and verify the current package version
+const INSTALL_SNIPPET = `# Install Attestix
 pip install attestix
 
 # Issue an agent identity
-attestix identity create --name research-bot --did-method key
+attestix init --name research-bot
 
-# Log a hash-chained audit event
-attestix audit log "tool_call planFlights"
+# List identities and copy the agent id
+attestix list
 
-# Check recorded chain continuity and signatures
-attestix audit verify-chain`;
+# Show and check the agent's recorded actions (empty until it logs one)
+attestix audit <agent-id>`;
 
 export default function UKPage() {
   return (
@@ -130,7 +130,7 @@ export default function UKPage() {
         <div className="mx-auto w-full max-w-[860px] px-6 text-center">
           <h2 className={H2}>Evaluate the local workflow</h2>
           <p className="mx-auto mt-4 max-w-[640px] text-[17.5px] leading-[1.6] text-atx-ink-mid [text-wrap:balance]">
-            Clean Python venv, no other infrastructure. The chain verifies locally;
+            Clean Python venv, no other infrastructure. Records stay local;
             anchoring to Base Sepolia testnet is optional and explicit.
           </p>
           <pre className="mt-9 overflow-x-auto rounded-xl border border-atx-line-soft bg-atx-bg-sunken p-6 text-left font-mono-atx text-[13px] leading-[1.7] text-atx-ink-mid">

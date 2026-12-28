@@ -110,7 +110,7 @@ def check_compliance(agent_id: str) -> str:
 
 compliance_officer = Agent(
     role="AI Compliance Officer",
-    goal="Ensure all AI agents are EU AI Act compliant",
+    goal="Check that each AI agent has its EU AI Act evidence records",
     tools=[create_identity, check_compliance],
     verbose=True,
 )
@@ -225,11 +225,13 @@ class ComplianceMiddleware:
     def check_before_run(self):
         """Call before your agent processes a request."""
         status = compliance_svc.get_compliance_status(self.agent_id)
-        if not status.get("compliant"):
-            missing = status.get("missing", [])
+        if "error" in status:
+            raise RuntimeError(f"Status check failed: {status['error']}")
+        missing = status.get("missing", [])
+        if missing:
+            # An evidence-workflow check, not a legal conformity decision.
             raise RuntimeError(
-                f"Agent {self.agent_id} is not compliant. "
-                f"Missing: {missing}"
+                f"Agent {self.agent_id}: evidence records missing: {missing}"
             )
 
     def log_action(self, action_type: str, input_summary: str, output_summary: str,

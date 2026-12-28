@@ -64,9 +64,11 @@ export default function ResearchPaperPage() {
           identity token (UAIT) that unifies MCP, A2A, DIDs, OAuth, API keys.
         </li>
         <li>
-          <strong className="text-atx-ink">2.</strong> An automated EU AI Act
-          compliance pipeline from risk classification to Annex V declaration
-          as a W3C Verifiable Credential.
+          <strong className="text-atx-ink">2.</strong> An evidence layer that
+          records Article 10 to 15 inputs, enforces a profile block for systems
+          the operator labels prohibited, records the provider&rsquo;s Article 43
+          assessment and drafts an Annex V declaration. Articles 9, 72 and 73
+          are listed in the gap analysis but cannot yet be recorded.
         </li>
         <li>
           <strong className="text-atx-ink">3.</strong> A hash-chained,
@@ -79,7 +81,8 @@ export default function ResearchPaperPage() {
         <li>
           <strong className="text-atx-ink">5.</strong> An MCP-native,
           open-source reference implementation validated by 585 automated
-          tests (494 functional + 91 RFC / W3C conformance benchmarks).
+          tests at the time of writing (494 functional + 91 RFC / W3C
+          conformance benchmarks). The suite has 680+ tests today.
         </li>
       </ul>
 

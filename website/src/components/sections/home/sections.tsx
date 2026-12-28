@@ -144,7 +144,7 @@ export function HomeHow() {
     <section id="how-it-works" className="scroll-mt-20 bg-atx-bg py-20">
       <div className={`${WRAP} text-center`}>
         <h2 className={H2}>How Attestix works</h2>
-        <p className={`mt-3 ${LEAD}`}>One identity per agent. Evidence anyone can check.</p>
+        <p className={`mt-3 ${LEAD}`}>One identity per agent. Evidence a reviewer with the trusted key can check.</p>
 
         <div className="mx-auto mt-12 grid max-w-[1040px] items-center gap-5 lg:grid-cols-[1fr_minmax(0,300px)_1fr] lg:gap-0">
           <div className="lg:col-start-2">

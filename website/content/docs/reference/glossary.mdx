@@ -21,7 +21,7 @@ description: Terms and acronyms used throughout Attestix documentation
 
 **Chain Hash** - A SHA-256 hash linking each audit trail entry to the previous entry. Creates a tamper-evident log where altering any entry invalidates all subsequent hashes.
 
-**Conformity Assessment** - An evaluation of whether an AI system meets EU AI Act requirements. Can be self-assessment (limited-risk) or third-party (high-risk via notified bodies).
+**Conformity Assessment** - The Article 43 procedure for high-risk AI systems. Annex III points 2 to 8 use internal control (Annex VI) under Art 43(2). For point 1, internal control is possible only where harmonised standards are applied in full (Art 43(1)); Attestix asks for a notified-body record there. Art 43 does not apply to limited-risk systems. Attestix records the provider's own assessment.
 
 ## D
 
@@ -35,7 +35,7 @@ description: Terms and acronyms used throughout Attestix documentation
 
 **EAS (Ethereum Attestation Service)** - An open protocol for creating on-chain attestations on Ethereum and L2 networks. Attestix uses EAS on Base L2 testnet for tamper-evident anchoring.
 
-**Ed25519** - An elliptic curve digital signature algorithm (RFC 8032). Attestix uses Ed25519 for signing all identity tokens, credentials, and audit entries. Fast, compact, and quantum-aware.
+**Ed25519** - An elliptic curve digital signature algorithm (RFC 8032). Attestix uses Ed25519 for signing all identity tokens, credentials, and audit entries. Fast and compact. It does not resist quantum attacks.
 
 **Ed25519Signature2020** - A linked data proof type using Ed25519 signatures. Used in Attestix's W3C Verifiable Credentials.
 
@@ -51,7 +51,7 @@ description: Terms and acronyms used throughout Attestix documentation
 
 ## J
 
-**JCS (JSON Canonicalization Scheme)** - RFC 8785. A deterministic JSON serialization method ensuring the same data always produces the same byte sequence. Required for consistent signature verification.
+**JCS (JSON Canonicalization Scheme)** - RFC 8785. A deterministic JSON serialization method ensuring the same data always produces the same byte sequence. Required for consistent signature verification. Attestix uses its own JCS-style profile, not strict RFC 8785.
 
 **JWT (JSON Web Token)** - A compact, URL-safe token format. Attestix uses JWT for UCAN delegation tokens.
 

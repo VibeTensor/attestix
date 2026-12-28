@@ -11,7 +11,7 @@ export default function TermsOfService() {
     <>
       <h1>Terms of service</h1>
       <p className="!mt-4 text-[14px] text-atx-ink-dim">
-        Last updated: February 27, 2026
+        Last updated: December 28, 2026
       </p>
 
       <h2>1. Acceptance of terms</h2>
@@ -106,8 +106,9 @@ export default function TermsOfService() {
 
       <h2>8. Intellectual property</h2>
       <p>
-        The Attestix name, logo, and brand assets are trademarks of VibeTensor
-        Private Limited. The software source code is licensed under Apache 2.0.
+        The Attestix name and logo are brand assets of VibeTensor Private
+        Limited. VibeTensor is the subject of pending trademark applications in
+        India. The software source code is licensed under Apache 2.0.
         Third-party components retain their respective licenses.
       </p>
 

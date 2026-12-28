@@ -90,7 +90,7 @@ def main():
 
     print()
     print(f"  {bold('Attestix 5-Minute Demo')}")
-    print(f"  {dim('Zero to compliant in 9 steps')}")
+    print(f"  {dim('EU AI Act evidence in 9 steps')}")
 
     # Initialize services
     identity_svc = IdentityService()
@@ -258,7 +258,7 @@ def main():
     print()
     print(f"  {dim(f'Completed in {elapsed:.1f}s')}")
     print()
-    print(f"  {bold('Attestix')}: 9 modules, 47 tools, zero to compliant in under 2 minutes.")
+    print(f"  {bold('Attestix')}: 9 modules, 47 tools. Evidence workflow recorded. Legal conformity is not assessed.")
     print(f"  Learn more: {cyan('attestix.io')} | {cyan('pip install attestix')}")
     print()
 

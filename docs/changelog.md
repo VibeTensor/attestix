@@ -738,6 +738,6 @@ Initial public release.
 
 - Private keys never returned in MCP tool responses (stored locally in .keypairs.json)
 - Mutable fields (proof, credentialStatus) excluded from VC signature payloads
-- High-risk systems blocked from self-assessment (requires third-party per Article 43)
+- Article 43 assessment records. (This release blocked self-assessment for all high-risk systems. 0.3.0 corrected it: Annex III points 2 to 8 use internal control under Article 43(2).)
 - SSRF protection on agent discovery URLs
 - All sensitive files excluded from git (.signing_key.json, .keypairs.json, .env)

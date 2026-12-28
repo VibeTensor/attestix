@@ -136,7 +136,7 @@ Flagship release introducing real framework integrations, a security hardening s
 - FAQ entry on standards validation methodology
 
 ### Changed
-- Total automated tests: 193 -> 284 (193 functional + 91 conformance benchmarks). See the 0.3.0 entry for the current figure (358).
+- Total automated tests: 193 -> 284 (193 functional + 91 conformance benchmarks). The current figure is 680+.
 - Updated research paper evaluation section with conformance test results and measured latencies
 - Updated all documentation (architecture, changelog, contributing, roadmap, FAQ) with benchmark details
 
@@ -164,7 +164,7 @@ Flagship release introducing real framework integrations, a security hardening s
 - `verify_presentation` - Verify Verifiable Presentations with embedded credentials
 
 **Testing**
-- 284 automated tests at the 0.2.0 cut (unit, integration, e2e, conformance benchmarks). The current figure is 358 (see 0.3.0).
+- 284 automated tests at the 0.2.0 cut (unit, integration, e2e, conformance benchmarks). The current figure is 680+.
 - 91 conformance benchmark tests validating standards compliance:
   - RFC 8032 Section 7.1 Ed25519 canonical test vectors (4 IETF vectors, 18 tests)
   - W3C VC Data Model 1.1 conformance (credential structure, proof, presentations, 24 tests)
@@ -223,6 +223,6 @@ Initial public release.
 
 - Private keys never returned in MCP tool responses (stored locally in .keypairs.json)
 - Mutable fields (proof, credentialStatus) excluded from VC signature payloads
-- High-risk systems blocked from self-assessment (requires third-party per Article 43)
+- Article 43 assessment records. (This release blocked self-assessment for all high-risk systems. 0.3.0 corrected it: Annex III points 2 to 8 use internal control under Article 43(2).)
 - SSRF protection on agent discovery URLs
 - All sensitive files excluded from git (.signing_key.json, .keypairs.json, .env)

@@ -90,7 +90,7 @@ def compliance_gate(agent_id: str, compliance_svc: ComplianceService) -> dict:
             "details": status,
         }
 
-    return {"allowed": True, "reason": "fully_compliant", "details": status}
+    return {"allowed": True, "reason": "evidence_workflow_recorded", "details": status}
 
 
 # ---------------------------------------------------------------------------

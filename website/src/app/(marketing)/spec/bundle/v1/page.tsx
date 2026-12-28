@@ -175,14 +175,14 @@ const TABLES = [
   {
     name: "compliance_profiles",
     purpose:
-      "EU AI Act compliance profiles  -  Article 43 risk classification, provider metadata, transparency obligations, required-obligation list.",
+      "EU AI Act compliance profiles  -  operator-assigned risk tier (classification is Article 6), provider metadata, transparency obligations, required-obligation list.",
     cloudOnly: false,
     notes: "Maps to the OSS compliance.profiles list. One profile per agent_id.",
   },
   {
     name: "conformity_assessments",
     purpose:
-      "Annex IV / Annex V conformity assessment records  -  assessor, result, findings, CE marking eligibility.",
+      "Annex IV / Annex V conformity assessment records  -  assessor, result, findings, provider-recorded CE-marking flag (not verified by Attestix).",
     cloudOnly: false,
     notes: "Maps to the OSS compliance.assessments list. References its compliance_profile by agent_id.",
   },
@@ -195,7 +195,7 @@ const TABLES = [
   {
     name: "audit_events",
     purpose:
-      "Hash-chained audit event log (the Article 12 evidence body). Each row carries event_id, actor, action, target_id, target_collection, occurred_at, change_digest, prev_hash, and chain_hash.",
+      "Hash-chained audit event log of change events. It holds change digests, not the Article 12 action log, which is not yet in the bundle. Each row carries event_id, actor, action, target_id, target_collection, occurred_at, change_digest, prev_hash, and chain_hash.",
     cloudOnly: false,
     notes:
       "Order MUST be (created_at asc, id asc). Verifiers MUST re-run verify_chain end-to-end and abort on any break  -  see the verifier algorithm in Section 6.",

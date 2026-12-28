@@ -2,22 +2,30 @@ import { Icons } from "@/components/icons";
 
 export const BLUR_FADE_DELAY = 0.15;
 
+// Released versions, one source for the whole site: PyPI (Python core),
+// npm (JavaScript SDK), and the Go, Rust, Java and R verifier SDKs.
+export const ATTESTIX_RELEASES = {
+  python: "0.5.1",
+  npm: "0.5.0",
+  sdks: "0.4.3",
+} as const;
+
 export const ATTESTIX_VERSION =
-  process.env.NEXT_PUBLIC_ATTESTIX_VERSION || "0.4.3";
+  process.env.NEXT_PUBLIC_ATTESTIX_VERSION || ATTESTIX_RELEASES.python;
 
 export const siteConfig = {
   name: "Attestix",
   version: ATTESTIX_VERSION,
-  description: "Build verifiable identity and signed evidence for AI-agent governance. Open-source documentation tooling, audit trails, and trust scoring.",
+  description: "Open-source identity, signed credentials and EU AI Act evidence records for AI agents. Hash-chained audit trails that a reviewer with the trusted key can check offline.",
   cta: "Get Started",
   url: process.env.NEXT_PUBLIC_APP_URL || "https://attestix.io",
   keywords: [
     "AI Agent Identity",
     "W3C Verifiable Credentials",
-    "EU AI Act Compliance",
+    "EU AI Act Evidence Records",
     "MCP Tools",
     "Decentralized Identity",
-    "UCAN-style Delegation",
+    "Delegated Authority",
     "Blockchain Anchoring",
     "AI Attestation",
   ],
@@ -38,29 +46,29 @@ export const siteConfig = {
     cta: "pip install attestix",
     ctaDescription: "Review the current source, tests and verifier boundaries. Registry releases and hosted deployment are separate from main-branch changes.",
   },
-  // OSS is free; the design-partner pilot and hosted plans are agreed on a
-  // call. No checkout or public hosted price exists.
+  // Editions on /pricing. Status words match the comparison table in
+  // components/atx/atx-editions-table.tsx. No paid edition has a public price.
   pricing: [
     {
-      name: "OSS", tagline: "Self-host the open-source toolkit",
+      name: "Open source", status: "Available",
       price: "USD 0", frequency: "Apache 2.0",
-      description: "Python identity, credentials, delegation and provenance tools. Review the documented verification profile and deployment boundaries.",
-      features: ["Python library, CLI, MCP and REST", "Signed credentials and presentations", "Local JSON storage", "Operator-recorded governance evidence", "Public verifier repositories"],
-      cta: "Get started", ctaHref: "https://github.com/VibeTensor/attestix", dataCta: "github", highlight: false,
+      description: "Create and check evidence for your agents yourself. Python library, CLI, MCP and REST, with credential verifiers in six languages.",
+      features: ["Identity, credentials and delegation", "Hash-chained, signed audit trail", "EU AI Act evidence records and export bundle", "Verify evidence offline"],
+      cta: "Get started", ctaHref: "/docs/getting-started", dataCta: "read_docs", highlight: false,
     },
     {
-      name: "Design partner", tagline: "Free 3-week pilot for a signed LOI",
-      price: "Free", frequency: "3-week pilot",
-      description: "Design partner: free 3-week pilot for a signed LOI. One agent workflow, in exchange for a signed non-binding letter of intent that names the workflow, start date, success measure and a paid next step.",
-      features: ["Setup help", "Offline-checkable evidence of what the agent did and who allowed it", "A readiness report"],
-      cta: "Book a call", ctaHref: "https://vibetensor.zohobookings.in/507834000000030006", dataCta: "design_partner", highlight: true,
+      name: "Pro", status: "Early access",
+      price: "Early access", frequency: "by invitation",
+      description: "Record your coding-agent sessions as checkable evidence. Claude Code capture today, written into the open-core chain.",
+      features: ["Everything in open source", "Claude Code capture with gap detection", "Rules that block a tool call and record the denial", "Setup help and support"],
+      cta: "Request early access", ctaHref: "mailto:info@vibetensor.com?subject=Attestix%20Pro%20early%20access", dataCta: "pro_early_access", highlight: false,
     },
     {
-      name: "Hosted plans", tagline: "Talk to us",
-      price: "Talk to us", frequency: "no public price",
-      description: "Hosted plans: talk to us. Tell us what you need hosted, where data must live and what support you need, and we will tell you what we can offer.",
-      features: ["Custody, residency, recovery and support agreed with you", "No certification or conformity assurance"],
-      cta: "Book a call", ctaHref: "https://vibetensor.zohobookings.in/507834000000030006", dataCta: "book_call", highlight: false,
+      name: "Cloud", status: "In development",
+      price: "In development", frequency: "not on sale",
+      description: "The same evidence, hosted and operated for you. Not deployed yet. Start with a design-partner pilot on the open-source core.",
+      features: ["Everything in open source", "Hosted dashboard, workspaces and roles (built in source)", "Managed keys, hosted storage, retention and independent witness (planned)"],
+      cta: "Start a free 3-week design-partner pilot", ctaHref: "https://vibetensor.zohobookings.in/507834000000030006", dataCta: "design_partner", highlight: true,
     },
   ],
   footer: {

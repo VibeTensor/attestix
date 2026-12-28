@@ -183,15 +183,16 @@ export function StepResult({ result, onStartOver }: StepResultProps) {
         className="rounded-lg border border-primary/20 bg-primary/5 p-6 text-center"
       >
         <h3 className="text-lg font-semibold text-foreground mb-2">
-          Automate your compliance with Attestix
+          Record the evidence your EU AI Act assessment will ask for.
         </h3>
         <p className="text-sm text-muted-foreground mb-4 max-w-lg mx-auto">
-          Attestix provides MCP tools for verifiable identity, W3C credentials, compliance
-          declarations, audit trails, and more. Start automating your EU AI Act compliance today.
+          Attestix provides MCP tools for verifiable identity, W3C credentials, draft
+          declarations for provider review, and hash-chained audit trails. This result is a
+          first-pass indication only.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Button asChild>
-            <Link href="/docs/getting-started">Get Started</Link>
+            <Link href="/docs/guides/eu-ai-act-compliance">See the evidence workflow</Link>
           </Button>
           <Button variant="outline" onClick={onStartOver}>
             Start Over
