@@ -67,8 +67,7 @@ def test_revocation_flips_the_public_bit_without_touching_the_credential(svc):
     assert vc.check_status(json.dumps(check), int(__import__("time").time())) is False
     # Revoking again is idempotent.
     assert svc.revoke_credential(cred["id"])["revoked"] is True
-    data = cs.load_credentials()
-    assert data["status_list"]["revoked"].count(int(cred["credentialStatus"]["statusListIndex"])) == 1
+    assert cs.load_status_list()["revoked"].count(int(cred["credentialStatus"]["statusListIndex"])) == 1
 
 
 def test_outsider_reads_status_only_from_the_list(svc):
@@ -109,14 +108,19 @@ def test_bad_options_and_foreign_list(svc):
     assert "error" in elsewhere.revoke_credential(cred["id"])
 
 
-def test_vc11_default_is_unchanged(svc):
+def test_vc2_is_default_and_legacy_on_request(svc):
     cred = svc.issue_credential(agent_id="did:key:z6MkSubject", credential_type="AgentIdentityCredential",
                                 issuer_name="Issuer", claims={})
-    assert cred["credentialStatus"]["type"] == "RevocationList2021Status"
-    assert cred["proof"]["type"] == "Ed25519Signature2020"
-    assert svc.verify_credential(cred["id"])["valid"] is True
-    assert svc.revoke_credential(cred["id"])["revoked"] is True
-    assert svc.verify_credential(cred["id"])["valid"] is False
+    assert cred["credentialStatus"]["type"] == "BitstringStatusListEntry"
+    assert (cred["proof"]["type"], cred["proof"]["cryptosuite"]) == ("DataIntegrityProof", "eddsa-jcs-2022")
+    legacy = svc.issue_credential(agent_id="did:key:z6MkSubject", credential_type="AgentIdentityCredential",
+                                  issuer_name="Issuer", claims={}, vc_version="1.1")
+    assert legacy["credentialStatus"]["type"] == "RevocationList2021Status"
+    assert legacy["proof"]["type"] == "Ed25519Signature2020"
+    for c in (cred, legacy):
+        assert svc.verify_credential(c["id"])["valid"] is True
+        assert svc.revoke_credential(c["id"])["revoked"] is True
+        assert svc.verify_credential(c["id"])["valid"] is False
 
 
 def test_listed_credential_without_proof_or_with_bad_dates(svc):

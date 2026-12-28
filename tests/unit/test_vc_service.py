@@ -14,7 +14,8 @@ class TestIssueCredential:
         assert result["id"].startswith("urn:uuid:")
         assert "VerifiableCredential" in result["type"]
         assert "AgentIdentityCredential" in result["type"]
-        assert result["proof"]["type"] == "Ed25519Signature2020"
+        assert result["proof"]["type"] == "DataIntegrityProof"
+        assert result["proof"]["cryptosuite"] == "eddsa-jcs-2022"
         assert result["credentialSubject"]["role"] == "tester"
 
     def test_custom_expiry(self, credential_service):
@@ -26,8 +27,8 @@ class TestIssueCredential:
             expiry_days=7,
         )
         from datetime import datetime, timezone
-        exp = datetime.fromisoformat(result["expirationDate"])
-        issued = datetime.fromisoformat(result["issuanceDate"])
+        exp = datetime.fromisoformat(result["validUntil"])
+        issued = datetime.fromisoformat(result["validFrom"])
         delta = exp - issued
         assert 6 <= delta.days <= 7
 

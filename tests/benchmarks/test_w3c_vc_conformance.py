@@ -1,4 +1,7 @@
-"""W3C Verifiable Credentials Data Model 1.1 conformance tests.
+"""W3C Verifiable Credentials Data Model 1.1 conformance tests (the legacy suite).
+
+Since 0.6.0 the default is VC 2.0 (tests/unit/test_vc2_status_list.py); these
+tests ask for ``vc_version="1.1"``, which stays supported.
 
 Validates credential structure, proof structure, signing exclusions,
 verifiable presentations, and replay protection.
@@ -20,6 +23,7 @@ class TestCredentialStructure:
             credential_type="AgentIdentityCredential",
             issuer_name="Attestix Conformance",
             claims={"role": "tester", "level": "gold"},
+            vc_version="1.1",
         )
 
     def test_context_field(self, issued_vc):
@@ -64,6 +68,7 @@ class TestProofStructure:
             credential_type="AgentIdentityCredential",
             issuer_name="Proof Test",
             claims={"test": True},
+            vc_version="1.1",
         )
         return vc["proof"]
 
@@ -96,6 +101,7 @@ class TestMutableFieldsExcludedFromSigning:
             credential_type="AgentIdentityCredential",
             issuer_name="Revocation Test",
             claims={"test": True},
+            vc_version="1.1",
         )
         # Verify before revocation
         check_before = credential_service.verify_credential(vc["id"])
@@ -118,6 +124,7 @@ class TestMutableFieldsExcludedFromSigning:
             credential_type="AgentIdentityCredential",
             issuer_name="Status Test",
             claims={"test": True},
+            vc_version="1.1",
         )
         status = vc["credentialStatus"]
         assert status["type"] == "RevocationList2021Status"
@@ -134,6 +141,7 @@ class TestVerifiablePresentation:
             credential_type="AgentIdentityCredential",
             issuer_name="VP Test",
             claims={"test": True},
+            vc_version="1.1",
         )
         vp = credential_service.create_verifiable_presentation(
             agent_id=sample_agent_id,
@@ -184,6 +192,7 @@ class TestVerifiablePresentation:
             credential_type="AgentIdentityCredential",
             issuer_name="No Challenge",
             claims={"test": True},
+            vc_version="1.1",
         )
         vp = credential_service.create_verifiable_presentation(
             agent_id=sample_agent_id,
@@ -203,6 +212,7 @@ class TestExternalCredentialVerification:
             credential_type="AgentIdentityCredential",
             issuer_name="External Test",
             claims={"role": "verifier"},
+            vc_version="1.1",
         )
         # Verify the raw credential dict (as an external verifier would)
         result = credential_service.verify_credential_external(vc)

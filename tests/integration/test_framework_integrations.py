@@ -248,7 +248,7 @@ class TestOpenAIAgentsIntegration:
             claims={"risk_category": "limited", "status": "conformant"},
         )
         assert cred["id"].startswith("urn:uuid:")
-        assert cred["proof"]["type"] == "Ed25519Signature2020"
+        assert cred["proof"]["cryptosuite"] == "eddsa-jcs-2022"
 
         verify = credential_svc.verify_credential(cred["id"])
         assert verify["valid"] is True
@@ -297,7 +297,7 @@ class TestSemanticKernelIntegration:
             issuer_name="EnterpriseCorp",
             claims={"role": "document_analyst", "clearance": "internal"},
         )
-        assert cred["proof"]["type"] == "Ed25519Signature2020"
+        assert cred["proof"]["cryptosuite"] == "eddsa-jcs-2022"
 
 
 class TestDifyIntegration:
