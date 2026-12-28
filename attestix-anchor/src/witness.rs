@@ -289,9 +289,13 @@ impl WitnessService {
             .map(|(o, (s, r))| (o.clone(), json!({"size": s, "root": hex::encode(r)})))
             .collect();
         let tmp = format!("{}.tmp", self.state_path);
-        std::fs::write(&tmp, Value::Object(v).to_string()).map_err(|_| "state write failed")?;
-        std::fs::File::open(&tmp)
-            .and_then(|f| f.sync_all())
+        // Flush through the handle that wrote the file: Windows refuses
+        // FlushFileBuffers on a read-only handle (ERROR_ACCESS_DENIED).
+        std::fs::File::create(&tmp)
+            .and_then(|mut f| {
+                f.write_all(Value::Object(v).to_string().as_bytes())
+                    .and_then(|_| f.sync_all())
+            })
             .map_err(|_| "state write failed")?;
         std::fs::rename(&tmp, &self.state_path).map_err(|_| "state write failed".into())
     }
@@ -411,5 +415,32 @@ impl WitnessService {
             }
         });
         Ok(bound)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_is_replaced_and_reloaded() {
+        let dir = std::env::temp_dir().join(format!("atx-witness-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("w.state").to_string_lossy().into_owned();
+        let log = dir.join("w.log").to_string_lossy().into_owned();
+        let w = WitnessService::new([7u8; 32], "witness.test", vec![], &state, &log).unwrap();
+        for size in [1u64, 2] {
+            let mut m = BTreeMap::new();
+            m.insert("origin.test".to_string(), (size, [size as u8; 32]));
+            w.persist(&m)
+                .expect("persist works on every platform, twice");
+        }
+        let again = WitnessService::new([7u8; 32], "witness.test", vec![], &state, &log).unwrap();
+        assert_eq!(
+            again.state.lock().unwrap().get("origin.test"),
+            Some(&(2, [2u8; 32]))
+        );
+        assert!(!std::path::Path::new(&format!("{state}.tmp")).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
