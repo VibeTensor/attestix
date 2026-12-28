@@ -23,9 +23,9 @@ from attestix.cli import cli
 pytestmark = pytest.mark.usefixtures("unregistered_delegators")
 
 
-def _issue(credential_service, agent_id="agent"):
+def _issue(credential_service, agent_id="agent", **kw):
     return credential_service.issue_credential(
-        agent_id=agent_id, credential_type="Test", issuer_name="i", claims={}
+        agent_id=agent_id, credential_type="Test", issuer_name="i", claims={}, **kw
     )
 
 
@@ -266,7 +266,8 @@ def test_presentation_without_credentials_is_not_valid(credential_service, sampl
 
 
 def test_unknown_revocation_state_is_reported_as_unknown(credential_service, delegation_service):
-    credential = _issue(credential_service)
+    # Legacy suite: the issuer's own status list (VC 2.0) answers instead.
+    credential = _issue(credential_service, vc_version="1.1")
     token = delegation_service.create_delegation("A", "B", ["read"])["token"]
     assert credential_service.verify_credential_external(credential)["revocation_status"] == "not_revoked"
     assert delegation_service.verify_delegation(token)["revocation_status"] == "not_revoked"
@@ -278,10 +279,11 @@ def test_unknown_revocation_state_is_reported_as_unknown(credential_service, del
     assert delegation_service.verify_delegation(token)["revocation_status"] == "unknown"
 
 
+@pytest.mark.parametrize("vc_version", ["2.0", "1.1"])
 @pytest.mark.parametrize("status,valid", [("valid", True), ("revoked", False)])
-def test_imported_credential_keeps_its_signature_and_revocation(credential_service, status, valid):
+def test_imported_credential_keeps_its_signature_and_revocation(credential_service, status, valid, vc_version):
     from attestix.portability.importer import _row_credential
-    credential = _issue(credential_service)
+    credential = _issue(credential_service, vc_version=vc_version)
     row = {"id": "row", "workspace_id": "ws", "status": status, "vc_jsonld": credential}
     config.save_credentials({"credentials": [{**_row_credential(row), "tenant_id": "default"}]})
     result = credential_service.verify_credential(credential["id"])
@@ -350,7 +352,8 @@ def test_listed_import_verifies(credential_service, tmp_path):
     ([{"type": "X"}], True), ([{"type": "X"}, {"revoked": True}], False), ("text", True),
 ])
 def test_status_that_is_not_an_object(credential_service, status, valid):
-    credential = {**_issue(credential_service), "credentialStatus": status}
+    # Legacy suite: VC 2.0 signs credentialStatus, so any edit fails its proof.
+    credential = {**_issue(credential_service, vc_version="1.1"), "credentialStatus": status}
     assert credential_service.verify_credential_external(credential)["valid"] is valid
 
 

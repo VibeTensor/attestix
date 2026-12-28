@@ -149,9 +149,14 @@ def _row_credential(cloud: dict) -> dict:
     )
     if isinstance(body, dict) and body.get("id"):
         out = dict(body)
-        if cloud.get("status") == "revoked":
+        status = body.get("credentialStatus")
+        if cloud.get("status") == "revoked" and isinstance(status, dict) and status.get(
+            "type") in ("BitstringStatusListEntry", "StatusList2021Entry"):
+            # VC 2.0 signs credentialStatus, so the body stays as signed and the
+            # revocation is kept beside it (read by known_revoked_ids).
+            out["_cloud_revoked"] = True
+        elif cloud.get("status") == "revoked":
             # The cloud records revocation on the row, not in the signed VC body.
-            status = body.get("credentialStatus")
             out["credentialStatus"] = {
                 **(status if isinstance(status, dict) else {}),
                 "revoked": True,

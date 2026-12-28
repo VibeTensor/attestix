@@ -96,7 +96,7 @@ CREDENTIAL_TYPES = {
 
 
 # Storage metadata on imported rows is not part of the signed VC.
-_STORAGE_FIELDS = ("_cloud_id", "_cloud_workspace_id", "tenant_id")
+_STORAGE_FIELDS = ("_cloud_id", "_cloud_workspace_id", "_cloud_revoked", "tenant_id")
 
 
 def not_before_ok(credential: dict) -> bool:
@@ -128,7 +128,7 @@ def known_revoked_ids(data: dict) -> set:
     """
     return {i for i in data.get("revoked_ids", []) if isinstance(i, str)} | {
         c["id"] for c in data["credentials"]
-        if isinstance(c.get("id"), str) and status_revoked(c)
+        if isinstance(c.get("id"), str) and (status_revoked(c) or c.get("_cloud_revoked") is True)
     }
 
 

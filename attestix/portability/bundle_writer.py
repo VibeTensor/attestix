@@ -150,13 +150,18 @@ def _row_credential_to_cloud(oss: dict, *, workspace_id: str) -> dict:
     body = {
         k: v
         for k, v in oss.items()
-        if k not in {"_cloud_id", "_cloud_workspace_id", "tenant_id"}
+        if k not in {"_cloud_id", "_cloud_workspace_id", "_cloud_revoked", "tenant_id"}
     }
-    return {
+    row = {
         "id": cloud_id,
         "workspace_id": cloud_ws,
         "credential": body,
     }
+    # ponytail: only imported VC 2.0 revocations ride along; a VC 2.0 credential
+    # revoked here lives in the status list, which bundles do not carry yet.
+    if oss.get("_cloud_revoked") is True:
+        row["status"] = "revoked"
+    return row
 
 
 def _row_compliance_profile_to_cloud(oss: dict, *, workspace_id: str) -> dict:
