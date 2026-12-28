@@ -1,0 +1,112 @@
+"""Work guards for delegation chain verification (benchmark P4).
+
+Each token carries its parent inside its payload. Verification used to decode
+every token twice (PyJWT, then the strict re-read for repeated keys), check
+each base64 character in Python, decode the server did:key and deep-copy the
+whole delegation store once per hop: about 12 ms for a 10-hop chain. These
+tests count that work directly; the timing test is only a loose ceiling.
+"""
+
+import json
+import sys
+import time
+from statistics import median
+
+import pytest
+
+from attestix.auth import crypto
+from attestix.storage import file_repository
+from attestix.storage.file_repository import FileRepository
+
+pytestmark = pytest.mark.perf
+
+HOPS = 5
+
+
+@pytest.fixture
+def build_chain(identity_service, delegation_service):
+    caps = [f"c:{i}" for i in range(12)]
+    agents = [identity_service.create_identity("a0", "manual", capabilities=caps)["agent_id"]]
+    agents += [identity_service.create_identity(f"a{i}", "manual")["agent_id"] for i in range(1, 11)]
+
+    def build(hops):
+        token = None
+        for hop in range(hops):
+            token = delegation_service.create_delegation(
+                agents[hop], agents[hop + 1], caps[: 12 - hop], parent_token=token,
+            )["token"]
+        assert delegation_service.verify_delegation(token)["valid"]
+        return token
+
+    return build
+
+
+def _count(monkeypatch, owner, name):
+    calls = []
+    real = getattr(owner, name)
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, counted)
+    return calls
+
+
+def _ed25519_checks(fn):
+    """Ed25519 signature checks made while fn() runs, whichever library calls them."""
+    seen = []
+
+    def profile(frame, event, arg):
+        if event == "c_call" and getattr(arg, "__qualname__", "") == "Ed25519PublicKey.verify":
+            seen.append(arg)
+
+    sys.setprofile(profile)
+    try:
+        result = fn()
+    finally:
+        sys.setprofile(None)
+    return result, len(seen)
+
+
+def test_each_token_is_parsed_once(monkeypatch, build_chain, delegation_service):
+    token = build_chain(HOPS)
+    loads = _count(monkeypatch, json, "loads")
+    assert delegation_service.verify_delegation(token)["valid"]
+    # A header and a payload per token, nothing parsed twice.
+    assert len(loads) == 2 * HOPS
+
+
+def test_each_signature_is_checked_once(build_chain, delegation_service):
+    token = build_chain(HOPS)
+    result, checks = _ed25519_checks(lambda: delegation_service.verify_delegation(token))
+    assert result["valid"] and checks == HOPS
+
+
+def test_the_store_is_read_once_and_not_copied(monkeypatch, build_chain, delegation_service):
+    token = build_chain(HOPS)
+    reads = _count(monkeypatch, FileRepository, "_cached_document")
+    copies = _count(monkeypatch, file_repository, "deepcopy")
+    assert delegation_service.verify_delegation(token)["valid"]
+    assert len(reads) == 1
+    assert not any(isinstance(a[0], dict) and a[0].get("delegations") for a in copies)
+
+
+def test_the_server_did_key_is_decoded_once(monkeypatch, build_chain, delegation_service):
+    token = build_chain(HOPS)
+    decodes = _count(monkeypatch, crypto.base58, "b58decode")
+    for _ in range(3):
+        assert delegation_service.verify_delegation(token)["valid"]
+    assert len(decodes) <= 1
+
+
+def test_ten_hops_verify_in_a_few_milliseconds(build_chain, delegation_service):
+    # 0.6.0 took about 12 ms on a 2-CPU VM; the fix about 1 ms. 5 ms is far
+    # above the fix on slow CI and far below a return to per-hop re-reads.
+    token = build_chain(10)
+    times = []
+    for _ in range(30):
+        start = time.perf_counter()
+        assert delegation_service.verify_delegation(token)["valid"]
+        times.append(time.perf_counter() - start)
+    assert median(times) < 0.005, median(times)
