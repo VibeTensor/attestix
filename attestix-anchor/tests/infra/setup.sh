@@ -8,7 +8,7 @@ REPO=$(cd "$INFRA/../../.." && pwd)
 T=/tmp/infra
 mkdir -p $T
 # Anvil's published dev account 0; it only ever holds Anvil test ether.
-DEV=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+DEV=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 # gitleaks:allow (public Anvil dev key)
 A=http://127.0.0.1:8545
 
 anvil --port 8545 --silent > /dev/null 2>&1 &
