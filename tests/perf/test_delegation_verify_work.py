@@ -54,12 +54,16 @@ def _count(monkeypatch, owner, name):
     return calls
 
 
+# OpenSSL through cryptography (PyJWT), or the Rust core.
+_ED25519_CHECKS = {"Ed25519PublicKey.verify", "ed25519_verify"}
+
+
 def _ed25519_checks(fn):
     """Ed25519 signature checks made while fn() runs, whichever library calls them."""
     seen = []
 
     def profile(frame, event, arg):
-        if event == "c_call" and getattr(arg, "__qualname__", "") == "Ed25519PublicKey.verify":
+        if event == "c_call" and getattr(arg, "__qualname__", "") in _ED25519_CHECKS:
             seen.append(arg)
 
     sys.setprofile(profile)

@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Tuple
 
+import attestix_core
 import base58
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -409,7 +410,17 @@ def canonicalize_json(payload: dict) -> bytes:
 
     This custom format differs from strict RFC 8785. Ambiguous object keys and
     non-finite numbers are rejected rather than silently losing signed claims.
+    The Rust core builds the same bytes; it declines (None) anything it does not
+    reproduce exactly, and the Python form below then decides.
     """
+    canonical = attestix_core.canonical_json(payload)
+    if canonical is not None:
+        return canonical
+    return _canonicalize_json_py(payload)
+
+
+def _canonicalize_json_py(payload: dict) -> bytes:
+    """The reference form: tests hold the Rust core byte-identical to it."""
     normalized = _normalize_for_signing(payload)
     canonical = json.dumps(
         normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
@@ -430,4 +441,15 @@ def verify_json_signature(
     """Verify a JSON payload signature."""
     canonical_bytes = canonicalize_json(payload)
     sig_bytes = base64.urlsafe_b64decode(signature_b64)
-    return verify_signature(public_key, sig_bytes, canonical_bytes)
+    return verify_ed25519(public_key, sig_bytes, canonical_bytes)
+
+
+def verify_ed25519(public_key: Ed25519PublicKey, signature: bytes, message: bytes) -> bool:
+    """verify_signature, with the strict Rust check as the fast path.
+
+    Only a refusal is re-checked with OpenSSL, so verdicts stay exactly those
+    of verify_signature; a forged signature costs both checks.
+    """
+    if attestix_core.ed25519_verify(public_key_to_bytes(public_key), message, signature):
+        return True
+    return verify_signature(public_key, signature, message)

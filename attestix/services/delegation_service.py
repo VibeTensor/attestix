@@ -16,12 +16,14 @@ import time
 from datetime import datetime, timezone
 from typing import List, Optional
 
+import attestix_core
 import jwt
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import (
     did_key_to_public_key,
     load_or_create_signing_key,
+    public_key_to_bytes,
     strict_json_loads,
 )
 from attestix.config import (
@@ -117,7 +119,9 @@ def _decode_once(token, public_key) -> Optional[dict]:
         # jwt.decode refuses exp <= now (no leeway).
         if "exp" in claims and int(claims["exp"]) <= time.time():
             return None
-        public_key.verify(_segment(parts[2]), f"{parts[0]}.{parts[1]}".encode("ascii"))
+        signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+        if not attestix_core.ed25519_verify(public_key_to_bytes(public_key), signing_input, _segment(parts[2])):
+            return None
         return claims
     except Exception:
         return None
