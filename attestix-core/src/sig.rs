@@ -1,0 +1,104 @@
+//! Signature algorithms by their JOSE names (docs/keys.md, "Algorithm identifiers").
+//!
+//! `EdDSA` is Ed25519 (strict RFC 8032), the default. `ES256` is ECDSA P-256 with
+//! SHA-256: the signature is raw r || s (64 bytes), low-S only. A public key is
+//! raw bytes: 32 for Ed25519, SEC1 (33 compressed or 65 uncompressed) for P-256,
+//! so the key itself names the algorithm and a verifier cannot be talked into a
+//! different one.
+
+pub const EDDSA: &str = "EdDSA";
+pub const ES256: &str = "ES256";
+
+/// The algorithm a raw public key belongs to, or None for anything else.
+pub fn alg_of_key(public_key: &[u8]) -> Option<&'static str> {
+    match (public_key.len(), public_key.first()) {
+        (32, _) => Some(EDDSA),
+        (33, Some(2 | 3)) | (65, Some(4)) => Some(ES256),
+        _ => None,
+    }
+}
+
+/// ECDSA P-256 / SHA-256 over `message`; refuses high-S and malformed input.
+pub fn es256_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    use p256::ecdsa::signature::Verifier;
+    use p256::ecdsa::{Signature, VerifyingKey};
+    let (Ok(vk), Ok(sig)) = (
+        VerifyingKey::from_sec1_bytes(public_key),
+        Signature::from_slice(signature),
+    ) else {
+        return false;
+    };
+    // A high-S twin of a valid signature is a second encoding: refuse it.
+    if sig.normalize_s().is_some() {
+        return false;
+    }
+    vk.verify(message, &sig).is_ok()
+}
+
+/// Verify under `alg`; the key must belong to `alg` (no algorithm switching).
+pub fn verify(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    if alg_of_key(public_key) != Some(alg) {
+        return false;
+    }
+    match alg {
+        EDDSA => crate::canonical::ed25519_verify(public_key, message, signature),
+        ES256 => es256_verify(public_key, message, signature),
+        _ => false,
+    }
+}
+
+/// Verify under whatever algorithm the key belongs to.
+pub fn verify_any(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    alg_of_key(public_key).is_some_and(|alg| verify(alg, public_key, message, signature))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::signature::Signer;
+
+    fn p256_key() -> p256::ecdsa::SigningKey {
+        p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng)
+    }
+
+    #[test]
+    fn es256_round_trip_both_point_encodings() {
+        let sk = p256_key();
+        let sig: p256::ecdsa::Signature = sk.sign(b"hello");
+        let sig = sig.normalize_s().unwrap_or(sig).to_bytes();
+        for compress in [true, false] {
+            let pk = sk.verifying_key().to_encoded_point(compress);
+            assert_eq!(alg_of_key(pk.as_bytes()), Some(ES256));
+            assert!(verify(ES256, pk.as_bytes(), b"hello", &sig));
+            assert!(verify_any(pk.as_bytes(), b"hello", &sig));
+            assert!(!verify(ES256, pk.as_bytes(), b"hellO", &sig));
+            // The key decides: an ES256 key is never checked as EdDSA.
+            assert!(!verify(EDDSA, pk.as_bytes(), b"hello", &sig));
+        }
+    }
+
+    #[test]
+    fn es256_refuses_high_s() {
+        let sk = p256_key();
+        let pk = sk.verifying_key().to_encoded_point(true);
+        let sig: p256::ecdsa::Signature = sk.sign(b"m");
+        let low = sig.normalize_s().unwrap_or(sig);
+        let (r, s) = low.split_scalars();
+        let high = p256::ecdsa::Signature::from_scalars(r, -*s).unwrap();
+        assert!(verify(ES256, pk.as_bytes(), b"m", &low.to_bytes()));
+        assert!(!verify(ES256, pk.as_bytes(), b"m", &high.to_bytes()));
+    }
+
+    #[test]
+    fn eddsa_dispatch_and_garbage() {
+        use ed25519_dalek::{Signer as _, SigningKey};
+        let sk = SigningKey::generate(&mut rand::rngs::OsRng);
+        let pk = sk.verifying_key().to_bytes();
+        let sig = sk.sign(b"x").to_bytes();
+        assert!(verify(EDDSA, &pk, b"x", &sig));
+        assert!(!verify(ES256, &pk, b"x", &sig));
+        assert_eq!(alg_of_key(&[4u8; 33]), None);
+        assert!(!verify_any(&[], b"x", &sig));
+        assert!(!verify("none", &pk, b"x", &sig));
+    }
+}

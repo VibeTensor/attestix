@@ -4,6 +4,7 @@
 pub mod canonical;
 pub mod merkle;
 pub mod privacy;
+pub mod sig;
 pub mod verify;
 
 #[cfg(feature = "python")]
@@ -314,6 +315,19 @@ pub mod python {
         canonical::ed25519_verify(public_key, message, signature)
     }
 
+    /// Verify a raw signature under a JOSE algorithm name ("EdDSA" or "ES256");
+    /// the key must belong to that algorithm. False for malformed input.
+    #[pyfunction]
+    fn verify_signature(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+        crate::sig::verify(alg, public_key, message, signature)
+    }
+
+    /// The JOSE algorithm a raw public key belongs to, or None.
+    #[pyfunction]
+    fn key_alg(public_key: &[u8]) -> Option<&'static str> {
+        crate::sig::alg_of_key(public_key)
+    }
+
     /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("CHECKPOINT_TYPE", verify::CHECKPOINT_TYPE)?;
@@ -335,6 +349,8 @@ pub mod python {
         m.add_function(wrap_pyfunction!(dsse_verify, m)?)?;
         m.add_function(wrap_pyfunction!(canonical_json, m)?)?;
         m.add_function(wrap_pyfunction!(ed25519_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(verify_signature, m)?)?;
+        m.add_function(wrap_pyfunction!(key_alg, m)?)?;
         Ok(())
     }
 }
