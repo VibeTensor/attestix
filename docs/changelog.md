@@ -6,7 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.6.0] - Unreleased
 
-Needs `attestix-core` 0.1.0 (Rust, published to PyPI first).
+Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.0 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
+
+### Changed
+- **Credentials are VC 2.0 by default.** `issue_credential`, `POST /v1/credentials`, the MCP tool `issue_credential` and `attestix credential --issue` now issue VC Data Model 2.0 credentials (`validFrom`, `validUntil`) with a `DataIntegrityProof` (`eddsa-jcs-2022`) over the whole credential, including a signed `BitstringStatusListEntry`. The earlier VC 1.1 form with an `Ed25519Signature2020` proof is now the legacy suite: issue it with `vc_version="1.1"` (`--vc-version 1.1`), for example for verifiers that read only that suite, such as the Attestix JS, Go, Rust, Java and R SDKs today. Credentials of both suites keep verifying; there is no end date for legacy verification.
+- Revocation of a VC 2.0 credential sets its bit in this instance's signed status list, served without authentication at `GET /v1/status-lists/revocation`. List state lives in a new data file, `status_list.json`, next to `credentials.json`; back up both.
+- The 14 deprecated flat compatibility modules (`cli`, `config`, `errors`, `main`, `api`, `audit`, `auth`, `blockchain`, `idempotency`, `services`, `signing`, `storage`, `tenancy`, `tools`) are still installed in 0.6.0 and now name the removal release in their `DeprecationWarning`: they are removed in 0.7.0, because generic top-level names such as `cli` and `config` clash with other projects' modules. Import from `attestix.<name>`; the `attestix` command and every `attestix.*` import are unchanged.
+- `attestix-core` is a required dependency: one wheel holds the Merkle and checkpoint code, DSSE, anchoring, the VC 2.0 suite and the OSCAL/CycloneDX converter. Wheels: Linux x86_64 and aarch64 (manylinux and musllinux), macOS x86_64 and arm64, Windows x86_64 and arm64. Other platforms build it from the sdist with a Rust toolchain.
+- The Docker image builds `attestix-core` from the same checkout and starts `attestix.api.main:app` (was the deprecated `api.main:app`).
+- `ATTESTIX_STORAGE` other than `file` and `ATTESTIX_SIGNER` other than `inprocess` still stop startup with an error, as in 0.5.2.
 
 ### Security
 - Action log: every `log_action` signs a checkpoint (entry count and RFC 9162 Merkle root of the agent's log). `verify_audit_trail` and `attestix audit` now report a log cut short, or entries deleted or reordered, which the hash chain alone could not show. Logs written by earlier versions still verify and report checkpoint status `none`.
@@ -14,20 +22,27 @@ Needs `attestix-core` 0.1.0 (Rust, published to PyPI first).
 - Audit event chain (`audit.json`): every event signs a checkpoint of its tenant chain (O(log n) per event), with the service's signer. `AuditEventEmitter.verify` and `attestix audit-events [--checkpoint FILE] [--export-checkpoint FILE]` report a chain cut short.
 - `purge_agent_data` keeps the logs verifiable: a private action log is erased by deleting the agent's key and ciphertexts (its entries and checkpoint stay), and the agent's audit events are reduced to their links (event id, tenant, previous and chain hash). Deleting them used to break the event chain for every later event. Logs with free text in clear are still deleted; ids of revoked credentials and delegations are still kept.
 - Action log: secrets and personal data (keys, tokens, passwords, emails, phone, card, Aadhaar and PAN numbers, IP addresses) in `input_summary`, `output_summary` and `decision_rationale` are redacted before they are written. `ATTESTIX_LOG_REDACT_PATTERNS` adds patterns; `ATTESTIX_LOG_REDACT=0` turns it off.
+- VC 2.0 credentials apply the same 60-second not-before tolerance to `validFrom` and `issuanceDate` as every other not-before check.
 
 ### Added (privacy)
 - Private action log (`ATTESTIX_LOG_PRIVATE=1`): the free text and exact time are encrypted at rest under a per-agent key; the entry keeps a salted commitment and a 15-minute time bucket. `erase_payloads(agent_id)` deletes the key and ciphertexts; the chain and checkpoints still verify.
-- `attestix anchor`: anchors a Merkle root of salted commitments to every current checkpoint, co-signed by witness keys; the public chain is optional (`--chain`). Meant to run on a fixed schedule.
 - `attestix disclose AGENT LOG_ID`: one entry with its inclusion proof for an auditor; `attestix audit --export-redacted FILE`: structure, commitments and chain hashes without free text.
 
+### Added (anchoring)
+- Anchoring is optional and off by default (provider `none`: nothing leaves the host). `attestix anchor -o FILE` writes one C2SP signed-note checkpoint of the deployment log, whose leaves are the salted tick roots (one per tick, so the published size counts ticks, not activity); each receipt carries an inclusion proof. Meant to run on a fixed schedule.
+- Providers, configured in `anchoring.toml`: `witness` (C2SP tlog-witness, with consistency proofs between checkpoints), `rfc3161` (a timestamp authority you choose) and `evm` (any EVM chain; `calldata` mode by default, `contract` and `eas` modes on request). Keys are your own (`azurekv://` or, on test chains only, a key file); daily anchor and fee budgets; a journal so a retry never sends a second transaction. Old `anchors.json` EAS entries still verify, read-only.
+- `attestix anchor --status` shows backlog, budget use and the last success per provider. `attestix audit` verifies receipts with your trust file (`--trust`, `--offline`, `--require-anchor`, `--strict`); verification needs only the receipt and the trust file, not the service that wrote the record. Witness and RFC 3161 receipts verify offline; EVM receipts need an RPC endpoint.
+- `--chain` keeps the legacy EAS path; the checkpoint file is now written before any provider runs.
+
 ### Added
+- `attestix export --format oscal|cyclonedx --agent-id ID` and the MCP tool `export_evidence_document` export one agent's records as evidence in OSCAL 1.2 format (catalog of Attestix evidence objectives, profile, SSP, assessment plan, assessment results, draft mapping to the NIST AI RMF 1.0 and SP 800-53 Rev 5 OSCAL catalogs) or CycloneDX 1.7 format (ML-BOM with a CDXA declaration), checked with NIST oscal-cli, the NIST OSCAL schemas and the CycloneDX CLI in CI. Findings are evidence checks, not a conformity determination; the NIST mapping is a draft that NIST has not reviewed. The bundle export (`--format` default) is unchanged.
 - `attestix attest FILES -o ENVELOPE`: an in-toto Statement v1 over exported evidence, signed with the instance key as a DSSE envelope; verifiable with cosign or securesystemslib.
-- `attestix-core`: Rust verification core with Python bindings (Merkle proofs, checkpoints, DSSE), now a dependency.
+- `verify_credential_external` checks VC 2.0 credentials against status lists, DID documents and list keepers the caller supplies (`status_lists`, `did_documents`, `list_issuers`); nothing is fetched over the network. The `eddsa-jcs-2022` proofs reproduce the W3C vc-di-eddsa test vector.
+- `conformance/kya-os`: runs the DIF KYA-OS 1.18.0 vectors against Attestix, with the results and every miss in `RESULTS.md`. Attestix is not KYA-OS Core Conformant.
 - `Signer.sign_bytes` (optional; `InProcessSigner` implements it).
 
-### Changed
-- The 14 deprecated flat compatibility modules (`cli`, `config`, `errors`, `main`, `api`, `audit`, `auth`, `blockchain`, `idempotency`, `services`, `signing`, `storage`, `tenancy`, `tools`) are still installed in 0.6.0 and now name the removal release in their `DeprecationWarning`: they are removed in 0.7.0, because generic top-level names such as `cli` and `config` clash with other projects' modules. Import from `attestix.<name>`; the `attestix` command and every `attestix.*` import are unchanged.
-- The Docker image starts `attestix.api.main:app` (was the deprecated `api.main:app`).
+### Fixed
+- Importing a revoked VC 2.0 credential from a cloud bundle keeps its body as signed and records the revocation beside it.
 
 ## [0.5.2] - 2026-12-28
 

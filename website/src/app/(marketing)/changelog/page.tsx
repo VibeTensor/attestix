@@ -16,6 +16,19 @@ interface Release {
 
 const RELEASES: Release[] = [
   {
+    version: "0.6.0",
+    date: "Unreleased",
+    headline: "VC 2.0 credentials, signed log checkpoints, optional anchoring and evidence export",
+    items: [
+      "Credentials default to VC 2.0 with eddsa-jcs-2022 and a signed status list; the VC 1.1 suite is legacy, still issued on request and verified",
+      "Signed checkpoints for the action log and the audit event chain; private action log and redaction",
+      "Optional anchoring of a C2SP checkpoint to a witness, an RFC 3161 timestamp authority or an EVM chain; off by default",
+      "OSCAL 1.2 and CycloneDX 1.7 evidence export and in-toto attestations",
+      "Native attestix-core wheel; the flat compatibility modules are removed in 0.7.0",
+      "Release notes and upgrade guide on GitHub",
+    ],
+  },
+  {
     version: "0.5.2",
     date: "2026-12-28",
     headline: "Security patch release across six languages",

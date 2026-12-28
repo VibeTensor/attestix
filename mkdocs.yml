@@ -80,6 +80,7 @@ nav:
       - Research Paper: research.md
       - Roadmap: roadmap.md
       - Changelog: changelog.md
+      - Upgrading to 0.6.0: migration-0.6.0.md
       - Contributing: contributing.md
       - Releasing: releasing.md
 
