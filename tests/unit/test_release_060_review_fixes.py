@@ -230,3 +230,34 @@ def test_revocable_after_the_status_list_url_changes(tmp_attestix):
     served = client.get("/v1/status-lists/revocation", params={"url": old_url})
     assert served.status_code == 200 and served.json()["id"] == old_url
     assert client.get("/v1/status-lists/revocation", params={"url": "https://x.example/l"}).status_code == 404
+
+
+# --- Decisions D7 and D8 (review V1.0 section 8) --------------------------------
+
+def test_verify_sees_a_same_size_edit_with_mtime_restored():
+    # Review F3 / D7: a long-running process trusted (mtime, size) and missed this.
+    svc = ProvenanceService()
+    for i in range(5):
+        svc.log_action(AGENT, "inference", input_summary=f"in {i}")
+    assert svc.verify_audit_trail(AGENT)["valid"]
+    journal = Path(str(config.PROVENANCE_FILE) + ".journal")
+    st = os.stat(journal)
+    raw = journal.read_bytes()
+    assert b'"in 4"' in raw
+    journal.write_bytes(raw.replace(b'"in 4"', b'"in Y"', 1))
+    os.utime(journal, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert not svc.verify_audit_trail(AGENT)["valid"]
+
+
+def test_vc2_issuance_warns_while_the_status_list_url_is_the_default(caplog):
+    def issue(url):
+        cred = CredentialService(status_list_url=url).issue_credential(
+            agent_id="did:key:z6MkSubject", credential_type="AgentCredential", issuer_name="I", claims={})
+        assert "error" not in cred, cred
+
+    with caplog.at_level("WARNING"):
+        issue(config.STATUS_LIST_URL_DEFAULT)
+        assert "ATTESTIX_STATUS_LIST_URL is not set" in caplog.text
+        caplog.clear()
+        issue("https://issuer.example/v1/status-lists/revocation")
+        assert "ATTESTIX_STATUS_LIST_URL" not in caplog.text
