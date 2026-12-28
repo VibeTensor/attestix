@@ -110,6 +110,9 @@ def log_action(
     if isinstance(result, dict) and "error" in result:
         logger.warning("Action logging failed: %s", result["error"])
         raise HTTPException(status_code=400, detail="Action logging failed")
+    # A private-mode payload is the caller's own plaintext: never echo it, or the
+    # idempotency store would keep a copy that erase_payloads cannot reach.
+    result.pop("payload", None)
     return result
 
 
