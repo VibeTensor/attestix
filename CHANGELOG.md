@@ -4,6 +4,11 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- `attestix.integrations.e2b` (extra `attestix[e2b]`): run commands in an E2B sandbox, log each one to the action log, and export evidence that `verify_evidence` checks offline. Guide: `website/content/docs/guides/e2b.mdx`.
+
 ## [0.6.0] - 2026-12-29
 
 Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
