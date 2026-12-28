@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.6.0] - 2026-12-29
 
-Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.0 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
+Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
 
 ### Changed
 - **Credentials are VC 2.0 by default.** `issue_credential`, `POST /v1/credentials`, the MCP tool `issue_credential` and `attestix credential --issue` now issue VC Data Model 2.0 credentials (`validFrom`, `validUntil`) with a `DataIntegrityProof` (`eddsa-jcs-2022`) over the whole credential, including a signed `BitstringStatusListEntry`. The earlier VC 1.1 form with an `Ed25519Signature2020` proof is now the legacy suite: issue it with `vc_version="1.1"` (`--vc-version 1.1`), for example for verifiers that read only that suite, such as the Attestix JS, Go, Rust, Java and R SDKs today. Credentials of both suites keep verifying; there is no end date for legacy verification.

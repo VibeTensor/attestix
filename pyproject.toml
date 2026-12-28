@@ -81,7 +81,7 @@ dependencies = [
     # Native core (Rust, PyO3, one abi3 wheel): Merkle checkpoints, DSSE,
     # anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export.
     # Built from crates/attestix-py with maturin.
-    "attestix-core>=0.1.0,<0.2.0",
+    "attestix-core>=0.1.1,<0.2.0",
 ]
 
 [project.optional-dependencies]
