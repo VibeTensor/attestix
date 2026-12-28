@@ -2,7 +2,7 @@
 
 Suite: DIF KYA-OS conformance 1.18.0 (MIT), repo commit 554c2ce, fullVectorSetHash sha256:2203c5d0cf559bde05084d8eefbcd7cc82ff0f8df09435318e2161084b7c2463, coreVectorSetHash sha256:a3e8668c53c4f1e2b14f5f08f5daa843b2a56e75ee8a6b23be6a9f8698dd9bf5.
 
-Run on 28 December 2026 with `run.sh` in a throwaway node:22 container. `0.5.2` is attestix 0.5.2 from PyPI; `0.6.0` is the 0.6.0 wheel built from this branch with the attestix-core 0.1.0 native wheel. Raw runner output is kept out of the repository. An earlier run of this file (0.5.1 and a pre-release branch build) reported one pass fewer in each column; that raw output was not kept, so the cause is not known.
+Run on 28 December 2026 with `run.sh` in a throwaway node:22 container. `0.5.2` is attestix 0.5.2 from PyPI; `0.6.0` is the 0.6.0 wheel built from this branch with the attestix-core 0.1.0 native wheel. Raw runner output is kept out of the repository. An earlier run of this file (0.5.1 and a pre-release branch build) reported one pass fewer in each column: both accepted the negative vector `did-web/id-mismatch`, which 0.5.2 and later reject because `resolve_did` now refuses a did:web document whose `id` is not the requested DID.
 
 ## How to read this
 
