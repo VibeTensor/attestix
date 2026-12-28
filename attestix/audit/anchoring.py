@@ -33,6 +33,7 @@ CONFIG_ENV = "ATTESTIX_ANCHORING_CONFIG"
 ENTRY_POINT_GROUP = "attestix.anchor_providers"
 _CONFIG_KEYS = {"anchoring", "provider", "verify"}
 _TRUST_KEYS = ("log", "witness", "rfc3161", "evm")
+_TRUST_VERIFY_KEYS = ("policy", "at_least", "require", "interval")
 CHECKPOINT_TYPE = "attestix.anchor-checkpoint/v1"
 STATES = ("VERIFIED", "PENDING", "STALE", "UNVERIFIED", "NOT ANCHORED", "NOT CONFIGURED", "INVALID")
 
@@ -98,9 +99,25 @@ def journal_path(cfg: dict) -> str:
 
 
 def load_trust(path) -> dict:
-    """The verifier's trust file (TOML). TSA ``roots`` may be PEM paths relative to it."""
+    """The verifier's trust file (TOML). TSA ``roots`` may be PEM paths relative to it.
+
+    An optional ``[verify]`` table (``policy``, ``at_least``, ``require``,
+    ``interval``) is the verifier's own verify policy."""
     p = Path(path)
     t = tomllib.loads(p.read_text(encoding="utf-8"))
+    v = t.get("verify", {})
+    unknown = set(v) - set(_TRUST_VERIFY_KEYS) if isinstance(v, dict) else {"(not a table)"}
+    if unknown:
+        raise ValueError(f"unknown keys in the trust file's [verify]: {sorted(unknown)}")
+    if v.get("policy", "any") not in ("any", "all"):
+        raise ValueError("trust file [verify] policy must be \"any\" or \"all\"")
+    at_least = v.get("at_least", 0)
+    if type(at_least) is not int or at_least < 0:
+        raise ValueError("trust file [verify] at_least must be a whole number")
+    if not isinstance(v.get("require", []), list) or not all(isinstance(x, str) for x in v.get("require", [])):
+        raise ValueError("trust file [verify] require must be a list of names")
+    if "interval" in v:
+        parse_interval(v["interval"])
     for tsa in t.get("rfc3161", []):
         tsa["roots"] = [r if r.lstrip().startswith("-----BEGIN") else (p.parent / r).read_text(encoding="utf-8")
                         for r in tsa.get("roots", [])]
@@ -353,7 +370,7 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
             newest = result
             report.update(receipts=vs, local_cosignatures=len(record.get("witnesses", [])))
             if result:
-                problems.extend(p for p in result["problems"] if "INVALID" in p)
+                problems.extend(result["problems"])  # why the newest tick does or does not count
         if ok and result and result["satisfied"]:
             times = [t for t in (_parse(v.get("proven_time")) for v in vs if v["status"] == "verified") if t]
             when = max(times) if times else _parse(record.get("time"))
@@ -374,6 +391,8 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
 
 def format_report(report: dict) -> List[str]:
     lines = [f"Anchoring: {report['state']} (policy {report['policy']})"]
+    if report.get("policy_source"):
+        lines.append(f"  Policy from: {report['policy_source']}")
     if report["covered"]:
         lines.append(f"  Covers {report['covered']} of {report['entries']} entries; newest anchored {report['newest_anchored']}")
     for v in report["receipts"]:
