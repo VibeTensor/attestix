@@ -77,7 +77,40 @@ class PrivacyPolicy:
     def scrub(self, fields: dict) -> dict:
         if not self.redact:
             return dict(fields)
-        return {k: attestix_core.redact(str(v), list(self.patterns))[0] for k, v in fields.items()}
+        return {k: self._scrub_text(str(v)) for k, v in fields.items()}
+
+    def _scrub_text(self, text: str) -> str:
+        """Redact text; a JSON object or array stays parseable JSON.
+
+        A plain-text pass would put an unquoted ``[REDACTED:...]`` where a long
+        number was, so callers that log structured JSON could no longer parse it.
+        JSON input is redacted per string and number value instead (a redacted
+        number becomes a string) and re-serialized only if something changed.
+        """
+        patterns = list(self.patterns)
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            doc = None
+        if not isinstance(doc, (dict, list)):
+            return attestix_core.redact(text, patterns)[0]
+        changed = False
+
+        def walk(v):
+            nonlocal changed
+            if isinstance(v, dict):
+                return {walk(k): walk(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [walk(x) for x in v]
+            if isinstance(v, (str, int, float)) and not isinstance(v, bool):
+                out = attestix_core.redact(str(v), patterns)[0]
+                if out != str(v):
+                    changed = True
+                    return out
+            return v
+
+        doc = walk(doc)
+        return json.dumps(doc, ensure_ascii=False, separators=(",", ":"), sort_keys=True) if changed else text
 
     def bucket(self, iso: str) -> str:
         t = datetime.fromisoformat(iso)

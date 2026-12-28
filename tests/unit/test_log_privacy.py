@@ -87,6 +87,15 @@ class TestRedaction:
         assert policy.scrub({"x": "unit Alpha-7"}) == {"x": "unit [REDACTED:custom]"}
         assert privacy.PrivacyPolicy(redact=False).scrub({"x": "a@b.io"}) == {"x": "a@b.io"}
 
+    def test_json_text_stays_json(self):
+        policy = privacy.PrivacyPolicy()
+        raw = '{"received_ns": 1798431965940123456, "who": "a@b.io", "ok": true, "n": 3}'
+        out = json.loads(policy.scrub({"decision_rationale": raw})["decision_rationale"])
+        assert out["who"] == "[REDACTED:email]" and out["ok"] is True and out["n"] == 3
+        assert "1798431965940123456" not in json.dumps(out)
+        clean = '{"b": 1,  "a": "fine"}'
+        assert policy.scrub({"x": clean}) == {"x": clean}
+
     def test_policy_from_env(self, monkeypatch):
         monkeypatch.setenv("ATTESTIX_LOG_PRIVATE", "1")
         monkeypatch.setenv("ATTESTIX_LOG_CLEAR_FIELDS", "input_summary")
