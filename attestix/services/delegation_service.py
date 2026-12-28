@@ -81,19 +81,26 @@ def _claims_problem(header, claims) -> Optional[str]:
     return None
 
 
+_BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
+# Bits of the last character that encode no data, by length mod 4.
+_UNUSED_BITS = {0: 0, 2: 0b1111, 3: 0b11}
 # The header fields create_delegation writes.
 _HEADER_FIELDS = {"alg", "typ", "ucv"}
 
 
 def _segment(text: str) -> bytes:
-    """An unpadded base64url segment in its one canonical encoding, else ValueError."""
-    if len(text) % 4 == 1 or not _BASE64URL.fullmatch(text):
+    """An unpadded base64url segment in its one canonical encoding, else ValueError.
+
+    Canonical (what PyJWT checks by re-encoding) means the unused low bits of
+    the last character are zero.
+    """
+    unused = _UNUSED_BITS.get(len(text) % 4)
+    if unused is None or not _BASE64URL.fullmatch(text) or (
+        text and _BASE64URL_ALPHABET.index(text[-1]) & unused
+    ):
         raise ValueError("not canonical base64url")
-    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != text:
-        raise ValueError("not canonical base64url")
-    return raw
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def _decode_once(token, public_key) -> Optional[dict]:
