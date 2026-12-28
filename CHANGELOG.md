@@ -4,6 +4,11 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Tests
+- `spec/verify/v1.1`: conformance vectors for the experimental post-quantum suites (`mldsa65-jcs-2026`, `hybrid-ed25519-mldsa65-jcs-2026`), separate from the v1 vectors the other SDKs vendor. CI now installs the `pqc` extra, so these tests run instead of being skipped.
+
 ## [0.6.0] - 2026-12-29
 
 Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
