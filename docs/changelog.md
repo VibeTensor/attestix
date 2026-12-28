@@ -14,7 +14,8 @@ Minor release. Read "Changed" before upgrading; the migration notes are in `docs
 - The 14 deprecated flat compatibility modules (`cli`, `config`, `errors`, `main`, `api`, `audit`, `auth`, `blockchain`, `idempotency`, `services`, `signing`, `storage`, `tenancy`, `tools`) are still installed in 0.6.0 and now name the removal release in their `DeprecationWarning`: they are removed in 0.7.0, because generic top-level names such as `cli` and `config` clash with other projects' modules. Import from `attestix.<name>`; the `attestix` command and every `attestix.*` import are unchanged.
 - `attestix-core` is a required dependency: one wheel holds the Merkle and checkpoint code, DSSE, anchoring, the VC 2.0 suite and the OSCAL/CycloneDX converter. Wheels: Linux x86_64 and aarch64 (manylinux and musllinux), macOS x86_64 and arm64, Windows x86_64 and arm64. Other platforms build it from the sdist with a Rust toolchain.
 - The Docker image builds `attestix-core` from the same checkout and starts `attestix.api.main:app` (was the deprecated `api.main:app`).
-- **Log appends are appends.** The action log, the audit event chain and credential issuance no longer rewrite their whole JSON file on every entry (each append was O(N) in bytes and fsynced the full file). A change is now one fsynced JSON line in `<file>.json.journal` next to the file; reads apply the journal, and after 4,096 lines it is folded back into the JSON file. A line cut short by a crash was never acknowledged and is dropped; a damaged whole line is reported, not skipped. Back up the `.journal` files together with the JSON files, or run any `attestix` command that rewrites the collection first. `purge_agent_data` folds the journal in before erasing, so no copy is left in it.
+- **Log appends are appends.** The action log, the audit event chain and credential issuance no longer rewrite their whole JSON file on every entry (each append was O(N) in bytes and fsynced the full file). A change is now one fsynced JSON line in `<file>.json.journal` next to the file; reads apply the journal, and after 4,096 lines it is folded back into the JSON file. A line cut short by a crash was never acknowledged and is dropped; a damaged whole line is reported, not skipped. Back up the `.journal` files together with the JSON files. `purge_agent_data` folds the journal in before erasing, so no copy is left in it.
+- Faster verification: a delegation chain decodes and checks each token once per call and reads the store once; offline credential verification no longer copies the credential store, and the Attestix canonical JSON form and the Ed25519 check run in the Rust core (byte-identical to the Python form, which remains the fallback). Every check is unchanged.
 - `ATTESTIX_STORAGE` other than `file` and `ATTESTIX_SIGNER` other than `inprocess` still stop startup with an error, as in 0.5.2.
 
 ### Security
@@ -43,6 +44,9 @@ Minor release. Read "Changed" before upgrading; the migration notes are in `docs
 - `Signer.sign_bytes` (optional; `InProcessSigner` implements it).
 
 ### Fixed
+- An instance that verifies a VC 2.0 credential issued elsewhere no longer answers from its own status list when both use the same list URL (for example the default); it needs the issuer's list, else the revocation status is `unknown`.
+- Log redaction keeps JSON text in log fields parseable (a redacted number becomes a string).
+- The Semantic Kernel and Google ADK examples and the fintech demo run again (VC 2.0 field names; issuer capabilities since 0.5.2).
 - Importing a revoked VC 2.0 credential from a cloud bundle keeps its body as signed and records the revocation beside it.
 
 ## [0.5.2] - 2026-12-28
