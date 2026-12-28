@@ -579,8 +579,9 @@ def attest(subjects, output, agent_ids, public_key_out):
 @click.option("--type", "credential_type", default="AgentIdentityCredential", show_default=True, help="Credential type (for --issue).")
 @click.option("--issuer", default="", help="Issuer name (for --issue).")
 @click.option("--claims", default="{}", help="JSON string of claims (for --issue).")
+@click.option("--vc-version", type=click.Choice(["2.0", "1.1"]), default="2.0", show_default=True, help="VC data model for --issue; 1.1 is the legacy Ed25519Signature2020 form.")
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON (CI/CD). --verify-cred exits 1 if invalid.")
-def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id, credential_type, issuer, claims, as_json):
+def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id, credential_type, issuer, claims, vc_version, as_json):
     """Issue, verify, list, or revoke W3C Verifiable Credentials.
 
     Examples:
@@ -612,6 +613,7 @@ def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id
             credential_type=credential_type,
             issuer_name=issuer,
             claims=parsed_claims,
+            vc_version=vc_version,
         )
         if as_json:
             _print_json(result)

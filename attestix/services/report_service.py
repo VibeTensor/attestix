@@ -677,7 +677,7 @@ class ReportService:
                 f"<tr>"
                 f"<td class='mono'>{self._esc(cred.get('id', ''))}</td>"
                 f"<td>{self._esc(type_str)}</td>"
-                f"<td>{self._esc(cred.get('issuanceDate', ''))}</td>"
+                f"<td>{self._esc(cred.get('validFrom', cred.get('issuanceDate', '')))}</td>"
                 f"<td class='{status_class}'>{status_label}</td>"
                 f"<td class='mono'>{self._esc(proof_type)}</td>"
                 f"<td class='mono'>{self._esc(proof_value_display)}</td>"

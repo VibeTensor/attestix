@@ -1,10 +1,12 @@
 """Credential service for Attestix.
 
-Issues, verifies, and manages W3C Verifiable Credentials: VC Data Model 1.1
-with Ed25519Signature2020 proofs (default), and VC Data Model 2.0 with a signed
-Bitstring Status List entry and a ``DataIntegrityProof`` (``eddsa-jcs-2022``) or
-an Ed25519Signature2020 proof over JCS. The VC 2.0 path needs the Rust core
-(``pip install 'attestix[vc2]'``).
+Issues, verifies, and manages W3C Verifiable Credentials. Since 0.6.0 the
+default is VC Data Model 2.0 with a signed Bitstring Status List entry and a
+``DataIntegrityProof`` (``eddsa-jcs-2022``); an Ed25519Signature2020 proof over
+JCS is the other 2.0 option. The earlier VC 1.1 form (Ed25519Signature2020 over
+the payload without ``credentialStatus``) is the legacy suite: it is issued only
+when asked for (``vc_version="1.1"``) and always verified. The VC 2.0 path
+runs in the Rust core (``attestix_core.vc``).
 """
 
 from attestix.config import storage_transactional
@@ -175,10 +177,10 @@ class CredentialService:
         expiry_days: int = 365,
         *,
         agent_id: Optional[str] = None,
-        vc_version: str = "1.1",
+        vc_version: str = "2.0",
         proof_type: Optional[str] = None,
     ) -> dict:
-        """Issue a W3C Verifiable Credential with Ed25519Signature2020 proof.
+        """Issue a W3C Verifiable Credential (VC 2.0, eddsa-jcs-2022 by default).
 
         Args:
             agent_id: Preferred parameter - the agent DID or identifier for the
@@ -189,9 +191,11 @@ class CredentialService:
             issuer_name: Name of the issuing authority.
             claims: Dict of credential claims to embed.
             expiry_days: Days until the credential expires (default 365).
-            vc_version: "1.1" (default, unchanged) or "2.0". A 2.0 credential
+            vc_version: "2.0" (default) or "1.1" (legacy). A 2.0 credential
                 carries a BitstringStatusListEntry in this instance's list and
-                is signed whole, ``credentialStatus`` included.
+                is signed whole, ``credentialStatus`` included. Use "1.1" for
+                verifiers that read only Ed25519Signature2020 over VC 1.1, such
+                as the Attestix 0.4/0.5 SDKs.
             proof_type: For 2.0: "eddsa-jcs-2022" (default, W3C Data Integrity)
                 or "Ed25519Signature2020" (JCS form, read by KYA-OS verifiers).
         """
@@ -850,9 +854,9 @@ class CredentialService:
 
         now = datetime.now(timezone.utc)
         until = credential.get("validUntil", credential.get("expirationDate"))
-        start = credential.get("validFrom", credential.get("issuanceDate"))
         checks["not_expired"] = until is None or now < _utc(until)
-        checks["not_before_valid_from"] = start is None or _utc(start) <= now
+        # Same 60 s tolerance as every other not-before check (0.5.2, A6).
+        checks["not_before"] = not_before_ok(credential)
 
         url = credential["credentialStatus"].get("statusListCredential")
         lists = dict(status_lists)

@@ -28,7 +28,8 @@ class IssueCredentialRequest(BaseModel):
     issuer_name: str = Field(..., description="Name of the credential issuer")
     claims: Dict = Field(..., description="Claims to include in the credential subject")
     expiry_days: int = Field(365, description="Days until the credential expires")
-    vc_version: Literal["1.1", "2.0"] = Field("1.1", description="VC data model version")
+    vc_version: Literal["1.1", "2.0"] = Field(
+        "2.0", description="VC data model version; 1.1 is the legacy Ed25519Signature2020 form")
     proof_type: Optional[Literal["eddsa-jcs-2022", "Ed25519Signature2020"]] = Field(
         None, description="VC 2.0 proof suite (default eddsa-jcs-2022)")
 
@@ -61,7 +62,7 @@ def issue_credential(
     body: IssueCredentialRequest,
     svc: CredentialService = Depends(get_credential_service),
 ):
-    """Issue a W3C Verifiable Credential with Ed25519Signature2020 proof."""
+    """Issue a W3C Verifiable Credential (VC 2.0, eddsa-jcs-2022 by default)."""
     result = svc.issue_credential(
         subject_id=body.subject_id,
         credential_type=body.credential_type,

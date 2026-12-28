@@ -25,8 +25,9 @@ def register(mcp):
         issuer_name: str,
         claims_json: str,
         expiry_days: int = 365,
+        vc_version: str = "2.0",
     ) -> str:
-        """Issue a W3C Verifiable Credential with Ed25519Signature2020 proof.
+        """Issue a W3C Verifiable Credential (VC 2.0 with an eddsa-jcs-2022 proof by default).
 
         Args:
             agent_id: The Attestix agent ID this credential is about.
@@ -34,6 +35,7 @@ def register(mcp):
             issuer_name: Name of the issuing authority.
             claims_json: JSON string of credential claims (e.g., {"compliant": true, "risk_level": "high"}).
             expiry_days: Days until credential expires (default 365).
+            vc_version: "2.0" (default) or "1.1" (legacy Ed25519Signature2020 form, for older verifiers).
         """
         err = _validate_required({"agent_id": agent_id,
                                    "credential_type": credential_type,
@@ -56,6 +58,7 @@ def register(mcp):
             issuer_name=issuer_name,
             claims=claims,
             expiry_days=expiry_days,
+            vc_version=vc_version,
         )
         return json.dumps(result, indent=2, default=str)
 
