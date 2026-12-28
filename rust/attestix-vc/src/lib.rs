@@ -73,7 +73,9 @@ fn as_list(value: &Value) -> Vec<Value> {
 fn exact_integers(value: &Value) -> bool {
     match value {
         Value::Number(n) => {
-            n.is_f64() || n.as_i64().is_some_and(|i| i.unsigned_abs() <= MAX_SAFE_INTEGER)
+            n.is_f64()
+                || n.as_i64()
+                    .is_some_and(|i| i.unsigned_abs() <= MAX_SAFE_INTEGER)
         }
         Value::Array(items) => items.iter().all(exact_integers),
         Value::Object(map) => map.values().all(exact_integers),
