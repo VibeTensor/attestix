@@ -132,6 +132,24 @@ def known_revoked_ids(data: dict) -> set:
     }
 
 
+def _store_status(cred_id) -> tuple:
+    """(known, revoked) for one credential id, as known_revoked_ids answers it.
+
+    One locked read of the live store, not a deep copy of every credential.
+    """
+    def read(data):
+        rows = data["credentials"]
+        known = bool(cred_id) and any(c.get("id") == cred_id for c in rows)
+        revoked = isinstance(cred_id, str) and (
+            cred_id in data.get("revoked_ids", []) or any(
+                c.get("id") == cred_id and (status_revoked(c) or c.get("_cloud_revoked") is True)
+                for c in rows
+            )
+        )
+        return known, revoked
+    return config.peek_document("credentials", read)
+
+
 def _stored_view(row: dict, revoked_ids: set) -> dict:
     """The credential in a stored row, with its status as known to the store."""
     credential = {k: v for k, v in row.items() if k not in _STORAGE_FIELDS}
@@ -672,11 +690,8 @@ class CredentialService:
             # reported as unknown, not as "not revoked": only the issuer can
             # answer for it, and ``valid`` then covers signature and dates only.
             cred_id = credential.get("id")
-            data = load_credentials()
-            known = bool(cred_id) and any(c.get("id") == cred_id for c in data["credentials"])
-            revoked = status_revoked(credential) or (
-                isinstance(cred_id, str) and cred_id in known_revoked_ids(data)
-            )
+            known, stored_revoked = _store_status(cred_id)
+            revoked = status_revoked(credential) or stored_revoked
             checks["not_revoked"] = False if revoked else (True if known else None)
 
             checks["not_before"] = not_before_ok(credential)
@@ -877,8 +892,7 @@ class CredentialService:
             except ValueError as e:
                 reason = str(e)
                 checks["status_list_valid"] = False
-        data = load_credentials()
-        if isinstance(cred_id, str) and cred_id in known_revoked_ids(data):
+        if _store_status(cred_id)[1]:
             revoked = True
         checks["not_revoked"] = None if revoked is None else not revoked
         valid = all(v for v in checks.values() if isinstance(v, bool))
