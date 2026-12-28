@@ -36,7 +36,7 @@ Attestix is not KYA-OS Core Conformant. Do not claim it: Core needs all 86.
 
 | Case | Expected | 0.5.1 | branch |
 |---|---|---|---|
-| I1 VC 1.1 default credential, signature | fail | fail | fail (1.1 default unchanged) |
+| I1 VC 1.1 credential (the 0.5.1 default; legacy suite since 0.6.0), signature | fail | fail | fail (legacy suite unchanged) |
 | I2 VC 2.0, Ed25519Signature2020, signature over `credentialStatus` | pass | n/a | pass |
 | I3 same, active bit in the signed public list | pass | n/a | pass |
 | I4 same, `statusListIndex` edited | fail | n/a | fail |

@@ -59,9 +59,12 @@ def record(case, expected, got, note):
     results.append({"id": case, "expected": expected, "got": got, "match": expected == got, "note": note})
 
 
-legacy = issue()
-record("I1-vc11-default-signature", "fail", "pass" if kya_signature(legacy) else "fail",
-       "VC 1.1 default leaves credentialStatus unsigned; KYA-OS signs all but proof")
+try:
+    legacy = issue(vc_version="1.1")  # legacy suite; the default since 0.6.0 is VC 2.0
+except TypeError:  # 0.5.1 has no vc_version; its default is the VC 1.1 form
+    legacy = issue()
+record("I1-vc11-legacy-signature", "fail", "pass" if kya_signature(legacy) else "fail",
+       "VC 1.1 legacy suite leaves credentialStatus unsigned; KYA-OS signs all but proof")
 
 # 0.5.1 has no vc_version and raises TypeError.
 try:
