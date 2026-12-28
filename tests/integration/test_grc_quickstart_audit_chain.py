@@ -114,6 +114,8 @@ def test_grc_quickstart_audit_chain_is_nonempty(tmp_attestix):
         "audit.json must be created by the per-service audit emitter — "
         "if this fails the safe_emit wiring is broken (FR-015)."
     )
+    # Recent events sit in the append journal until compaction; fold it in.
+    _attestix_config._repo().compact("audit")
     audit_doc = json.loads(audit_file.read_text(encoding="utf-8"))
     events = audit_doc.get("events", [])
     assert len(events) > 0, (

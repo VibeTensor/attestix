@@ -35,6 +35,9 @@ def _events(n, **kw):
 
 
 def _edit(fn):
+    # Fold the append journal in first, so the edit sees every event (an
+    # attacker with write access edits the journal or the file alike).
+    config._repo().compact("audit")
     doc = json.loads(config.AUDIT_FILE.read_text(encoding="utf-8"))
     fn(doc)
     config.AUDIT_FILE.write_text(json.dumps(doc), encoding="utf-8")

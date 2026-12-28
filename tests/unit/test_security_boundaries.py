@@ -271,8 +271,9 @@ def test_unknown_revocation_state_is_reported_as_unknown(credential_service, del
     token = delegation_service.create_delegation("A", "B", ["read"])["token"]
     assert credential_service.verify_credential_external(credential)["revocation_status"] == "not_revoked"
     assert delegation_service.verify_delegation(token)["revocation_status"] == "not_revoked"
-    config.CREDENTIALS_FILE.unlink()
-    config.DELEGATIONS_FILE.unlink()
+    for store in (config.CREDENTIALS_FILE, config.DELEGATIONS_FILE):
+        store.unlink()
+        store.with_name(store.name + ".journal").unlink(missing_ok=True)
     result = credential_service.verify_credential_external(credential)
     assert result["revocation_status"] == "unknown" and result["checks"]["not_revoked"] is None
     assert result["issuer"] == credential["issuer"]["id"]

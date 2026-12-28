@@ -25,8 +25,50 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from filelock import FileLock
+
 from attestix import config
 from attestix.storage.repository import DEFAULT_TENANT, Repository
+
+#: Appends go to ``<file>.journal`` (one fsynced JSON line per change) instead of
+#: rewriting the whole document. The document key below records the last journal
+#: line folded into the JSON file, so a crash between compaction and truncating
+#: the journal never applies a line twice.
+JOURNAL_SEQ_KEY = "_journal_seq"
+#: Fold the journal into the document after this many lines (amortized O(1)).
+JOURNAL_COMPACT_LINES = 4096
+
+
+def _journal_path(file_path) -> Path:
+    return Path(str(file_path) + ".journal")
+
+
+def _apply_ops(doc: dict, ops: list) -> None:
+    """Apply journal operations to ``doc`` in place (the same code writes and replays)."""
+    for op in ops:
+        kind, key = op[0], op[1]
+        rows = doc.setdefault(key, [])
+        if kind == "append":
+            rows.append(op[2])
+        elif kind == "put_by":  # replace the first row whose fields match, else append
+            match, rec = op[2], op[3]
+            for i, row in enumerate(rows):
+                if all(row.get(k) == v for k, v in match.items()):
+                    rows[i] = rec
+                    break
+            else:
+                rows.append(rec)
+        elif kind in ("put_row", "del_row"):  # by id field and tenant (legacy rows = default)
+            id_field, record_id, tenant_id = op[2], op[3], op[4]
+            for i, row in enumerate(rows):
+                if row.get(id_field) == record_id and _tenant_of(row) == tenant_id:
+                    if kind == "put_row":
+                        rows[i] = op[5]
+                    else:
+                        del rows[i]
+                    break
+        else:
+            raise config.StorageCorruptionError(f"unknown journal operation {kind!r}")
 
 #: Maps a logical collection name to the metadata needed to read/write it in the
 #: legacy file layout: the ``config`` attribute holding the file path, the
@@ -153,6 +195,9 @@ class FileRepository(Repository):
         self._doc_cache: Dict[str, Tuple[dict, Optional[Tuple[int, int]]]] = {}
         # file paths with un-flushed in-memory writes (fast mode only).
         self._dirty: Set[str] = set()
+        # file path -> last journal sequence applied / journal lines on disk.
+        self._seq: Dict[str, int] = {}
+        self._lines: Dict[str, int] = {}
         if self._durability == DURABILITY_FAST:
             # Best-effort: never lose a batched tail on a clean interpreter exit.
             atexit.register(self.flush)
@@ -160,13 +205,105 @@ class FileRepository(Repository):
     # --- document cache -------------------------------------------------------
 
     @staticmethod
-    def _stat_token(file_path) -> Optional[Tuple[int, int]]:
-        """Return ``(st_mtime_ns, st_size)`` for ``file_path`` or ``None``."""
-        try:
-            st = os.stat(file_path)
-        except OSError:
-            return None
-        return (st.st_mtime_ns, st.st_size)
+    def _stat_token(file_path) -> Optional[Tuple[int, ...]]:
+        """``(mtime_ns, size)`` of the document and of its journal, or ``None``."""
+        token: Tuple[int, ...] = ()
+        for path in (file_path, _journal_path(file_path)):
+            try:
+                st = os.stat(path)
+                token += (st.st_mtime_ns, st.st_size)
+            except OSError:
+                token += (-1, -1)
+        return None if token == (-1, -1, -1, -1) else token
+
+    def _replay(self, file_path, doc: dict) -> None:
+        """Apply the journal lines the document does not include yet.
+
+        A line cut short by a crash (no newline) was never acknowledged: it is
+        dropped and the file truncated to the last whole line. A whole line that
+        does not parse is corruption and is reported, never guessed around.
+        """
+        key = str(file_path)
+        seq = int(doc.get(JOURNAL_SEQ_KEY, 0))
+        lines = 0
+        path = _journal_path(file_path)
+        if path.exists():
+            raw = path.read_bytes()
+            good = raw.rfind(b"\n") + 1
+            if good < len(raw):
+                with open(path, "r+b") as stream:
+                    stream.truncate(good)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            for n, line in enumerate(raw[:good].splitlines(), 1):
+                try:
+                    entry = json.loads(line)
+                    line_seq = int(entry["seq"])
+                except (ValueError, KeyError, TypeError) as e:
+                    raise config.StorageCorruptionError(
+                        f"{path} line {n} is not a valid journal entry; restore from your backup"
+                    ) from e
+                lines += 1
+                if line_seq > seq:
+                    _apply_ops(doc, entry["ops"])
+                    seq = line_seq
+        self._seq[key] = seq
+        self._lines[key] = lines
+
+    def _commit(self, file_path, data: dict, ops: list) -> None:
+        """Persist ``ops`` (already applied to ``data``) as one journal line."""
+        key = str(file_path)
+        if self._durability == DURABILITY_FAST or not Path(file_path).exists():
+            # The first write creates the JSON file itself, so readers that only
+            # check for the file (status, backups) see the collection at once.
+            self._write_document(file_path, data)
+            return
+        seq = self._seq.get(key, int(data.get(JOURNAL_SEQ_KEY, 0))) + 1
+        line = (json.dumps({"seq": seq, "ops": ops}, ensure_ascii=False, allow_nan=False,
+                           separators=(",", ":")) + "\n").encode("utf-8")
+        path = _journal_path(file_path)
+        created = not path.exists()
+        with FileLock(str(file_path) + ".lock", timeout=5):
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                view = memoryview(line)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if created and hasattr(os, "O_DIRECTORY"):
+            dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        self._seq[key] = seq
+        self._lines[key] = self._lines.get(key, 0) + 1
+        self._doc_cache[key] = (data, self._stat_token(file_path))
+        if self._lines[key] >= JOURNAL_COMPACT_LINES:
+            self._write_document(file_path, data)
+
+    @config.storage_transactional
+    def compact(self, collection: str) -> None:
+        """Fold ``collection``'s journal into its JSON file (backups, erasure)."""
+        file_path, _, default = _resolve(collection)
+        if _journal_path(file_path).exists():
+            self._write_document(file_path, self._cached_document(file_path, default))
+
+    @config.storage_transactional
+    def apply_ops(self, collection: str, ops: list) -> None:
+        """Apply journal operations to ``collection`` and persist them as one append."""
+        file_path, _, default = _resolve(collection)
+        data = self._cached_document(file_path, default)
+        _apply_ops(data, ops)
+        self._commit(file_path, data, ops)
+
+    @config.storage_transactional
+    def peek_document(self, collection: str) -> dict:
+        """The live cached document, NOT a copy: read it, never mutate it."""
+        file_path, _, default = _resolve(collection)
+        return self._cached_document(file_path, default)
 
     def _cached_document(self, file_path, default: dict) -> dict:
         """Return the *live* cached document for ``file_path`` (reload if stale).
@@ -187,8 +324,10 @@ class FileRepository(Repository):
             # what we last saw (cheap stat, not a full re-read).
             if token == self._stat_token(file_path):
                 return doc
-        # Cold or stale: read through the shared safe loader (filelock + recovery).
+        # Cold or stale: read through the shared safe loader (filelock + recovery),
+        # then apply the journal lines appended since the last compaction.
         doc = config._safe_load(file_path, default)
+        self._replay(file_path, doc)
         self._doc_cache[key] = (doc, self._stat_token(file_path))
         self._dirty.discard(key)
         return doc
@@ -201,7 +340,15 @@ class FileRepository(Repository):
             self._doc_cache[key] = (data, None)
             self._dirty.add(key)
             return
+        journal = _journal_path(file_path)
+        if journal.exists() or key in self._seq and self._seq[key]:
+            # Whole-document save: the file now holds every journal line, so
+            # record how far it goes, then empty the journal.
+            data[JOURNAL_SEQ_KEY] = self._seq.get(key, int(data.get(JOURNAL_SEQ_KEY, 0)))
         config._safe_save(file_path, data)
+        if journal.exists():
+            journal.unlink()
+        self._lines[key] = 0
         # Refresh the stat token to the just-written file so subsequent reads hit
         # the cache instead of re-parsing.
         self._doc_cache[key] = (data, self._stat_token(file_path))
@@ -261,9 +408,9 @@ class FileRepository(Repository):
         collections (``credentials``, ``identities``, ...). Returns the stored
         record (the same object that was appended).
         """
-        data, records, file_path, _ = self._load_list(collection)
+        data, records, file_path, list_key = self._load_list(collection)
         records.append(record)
-        self._save(file_path, data)
+        self._commit(file_path, data, [["append", list_key, record]])
         return record
 
     @config.storage_transactional
@@ -316,7 +463,7 @@ class FileRepository(Repository):
         # on-disk shape is a strict superset of v0.3.0 (Complexity Tracking item).
         stored["tenant_id"] = tenant_id
         records.append(stored)
-        self._save(file_path, data)
+        self._commit(file_path, data, [["append", _resolve(collection)[1], stored]])
         # The stored dict is now owned by the cache; return a copy.
         return deepcopy(stored)
 
@@ -384,7 +531,8 @@ class FileRepository(Repository):
                 stored[id_field] = record_id
                 stored["tenant_id"] = tenant_id
                 records[idx] = stored
-                self._save(file_path, data)
+                self._commit(file_path, data, [["put_row", _resolve(collection)[1], id_field,
+                                                record_id, tenant_id, stored]])
                 return deepcopy(stored)
         return None
 
@@ -401,7 +549,8 @@ class FileRepository(Repository):
         for idx, rec in enumerate(records):
             if rec.get(id_field) == record_id and _tenant_of(rec) == tenant_id:
                 del records[idx]
-                self._save(file_path, data)
+                self._commit(file_path, data, [["del_row", _resolve(collection)[1], id_field,
+                                                record_id, tenant_id]])
                 return True
         return False
 
@@ -432,6 +581,9 @@ class FileRepository(Repository):
         file_path, _, default = _resolve(collection)
         for repository in tuple(_FILE_REPOSITORIES):
             repository.flush()
+        # Fold the journal in first: it holds records the scrub must reach, and
+        # deleting it with the compaction leaves no copy of erased data behind.
+        self.compact(collection)
         live = config._safe_load(file_path, default)
         clean_live, counts = scrub(deepcopy(live))
         try:

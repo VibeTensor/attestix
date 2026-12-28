@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.audit import checkpoint as cp
 from attestix.audit import privacy
+from attestix import config as config_module
 from attestix.config import load_provenance, save_provenance
 from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -255,25 +256,29 @@ class ProvenanceService:
             else:
                 log_entry.update(text)
 
-            # Hash-chain: link this entry to the previous one for tamper evidence
-            data = load_provenance()
-            prev_hash = self._get_last_chain_hash(data["audit_log"], agent_id)
+            # Hash-chain: link this entry to the previous one for tamper evidence.
+            # Read the live document (no copy) and persist only this change as
+            # one journal append, not a rewrite of the whole log.
+            repo = config_module._repo()
+            data = repo.peek_document("provenance")
+            prev_hash = self._get_last_chain_hash(data.get("audit_log", []), agent_id)
             log_entry["prev_hash"] = prev_hash
             log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
 
             signable = {k: v for k, v in log_entry.items() if k != "signature"}
             log_entry["signature"] = self._signer.sign(signable)
 
-            data["audit_log"].append(log_entry)
-            if sealed is not None:
-                data.setdefault("payloads", []).append(
-                    {"log_id": log_id, "agent_id": agent_id, "sealed": sealed})
             # Sign a fresh checkpoint over the agent's whole log, so cutting the
             # newest entry off is detected (the chain alone cannot show it).
-            agent_log = [e for e in data["audit_log"] if e.get("agent_id") == agent_id]
-            cp.put(data.setdefault("checkpoints", []), agent_id,
-                   cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log))
-            save_provenance(data)
+            agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+            agent_log.append(log_entry)
+            ops = [["append", "audit_log", log_entry]]
+            if sealed is not None:
+                ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
+            ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
+                "agent_id": agent_id,
+                "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
+            repo.apply_ops("provenance", ops)
 
             safe_emit(
                 self._emitter,
@@ -380,7 +385,7 @@ class ProvenanceService:
                 related_target_ids.discard("")
 
                 if AUDIT_FILE.exists():
-                    audit_doc = _json.loads(AUDIT_FILE.read_text(encoding="utf-8"))
+                    audit_doc = config_module._repo().peek_document("audit")
                     for ev in audit_doc.get("events", []):
                         if ev.get("target_id") in related_target_ids:
                             audit_events_count += 1

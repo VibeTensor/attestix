@@ -754,8 +754,9 @@ def status(as_json):
     audit_data: dict = {}
     if AUDIT_FILE.exists():
         try:
-            audit_data = json.loads(AUDIT_FILE.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            from attestix import config as _config
+            audit_data = _config._repo().load_document("audit")
+        except (ValueError, OSError):
             audit_data = {}
     audit_entries = audit_data.get("events", [])
 

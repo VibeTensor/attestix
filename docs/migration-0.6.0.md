@@ -45,6 +45,12 @@ Anchoring is optional. With no `anchoring.toml` the provider is `none` and nothi
 - `ATTESTIX_STORAGE` other than `file` and `ATTESTIX_SIGNER` other than `inprocess` stop startup, as since 0.5.2.
 - New: `ATTESTIX_LOG_PRIVATE=1` (encrypted private action log), `ATTESTIX_LOG_REDACT=0` and `ATTESTIX_LOG_REDACT_PATTERNS` (redaction of secrets and personal data in log summaries, on by default).
 
-## 5. Docker
+## 5. Data files and backups
+
+Appends (action log, audit events, credentials) go to `<name>.json.journal` beside each JSON file and are folded into the JSON file every 4,096 lines. Back up the journals with the JSON files. Tools that read the JSON files directly see only the folded part.
+
+Revocation lists for VC 2.0 are served at `GET /v1/status-lists/revocation`; set `ATTESTIX_STATUS_LIST_URL` to the public URL of that route before issuing, because the URL is written into every credential. The default points at localhost, so outside verifiers cannot reach it.
+
+## 6. Docker
 
 The image builds `attestix-core` from the same source and starts `attestix.api.main:app`. Keys and records stay in `/data`; mount a volume there.
