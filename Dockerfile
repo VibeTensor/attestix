@@ -5,6 +5,18 @@
 # 2026-05-28. Dependabot's docker ecosystem (configured in .github/
 # dependabot.yml) refreshes the digest when a newer python:3.12-slim is
 # published. See .github/scorecard-pinned-deps.md for the coverage matrix.
+# Stage 1: the attestix-core wheel (Rust) from this checkout, so the image does
+# not wait for PyPI and matches the source it ships. Official maturin image
+# (manylinux2014, Rust 1.100.1), pinned by digest like the base image below.
+FROM ghcr.io/pyo3/maturin:v1.17.1@sha256:0187f355defe5eefc512a3ec3db3bad912244a666738a5d95bc49143839a3b6d AS core
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY attestix-core attestix-core
+COPY attestix-anchor attestix-anchor
+COPY crates crates
+COPY rust rust
+RUN maturin build --release --locked -m crates/attestix-py/Cargo.toml -o /wheels
+
 FROM python:3.12-slim@sha256:090ba77e2958f6af52a5341f788b50b032dd4ca28377d2893dcf1ecbdfdfe203
 
 WORKDIR /app
@@ -21,6 +33,10 @@ COPY requirements-runtime.txt ./
 # Hash-pinned lockfile (pip-compile --generate-hashes of pyproject.toml
 # [api,blockchain,sbom]) so OpenSSF Scorecard Pinned-Dependencies passes.
 RUN pip install --no-cache-dir --require-hashes -r requirements-runtime.txt
+
+# The native core built in stage 1 (one abi3 wheel; the lockfile leaves it out).
+COPY --from=core /wheels /tmp/wheels
+RUN pip install --no-cache-dir --no-deps /tmp/wheels/attestix_core-*.whl && rm -rf /tmp/wheels
 
 # Copy application code
 COPY . .
