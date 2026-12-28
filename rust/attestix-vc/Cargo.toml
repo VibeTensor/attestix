@@ -1,0 +1,27 @@
+[package]
+name = "attestix-vc"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "VC 2.0 Data Integrity (eddsa-jcs-2022), RFC 8785 JCS and W3C Bitstring Status List core for Attestix"
+repository = "https://github.com/VibeTensor/attestix"
+publish = false
+
+[lib]
+name = "attestix_vc"
+crate-type = ["rlib"]
+
+[features]
+# crates/attestix-py turns this on; `cargo test` builds the pure Rust core without Python.
+python = ["dep:pyo3"]
+
+[dependencies]
+base64 = "0.22"
+bs58 = "0.5"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ed25519-dalek = "2.1"
+flate2 = "1.0"
+pyo3 = { version = "0.25", optional = true }
+serde_json = "1.0"
+serde_json_canonicalizer = "0.3"
+sha2 = "0.10"

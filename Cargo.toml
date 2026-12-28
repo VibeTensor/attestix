@@ -1,0 +1,16 @@
+# One Cargo workspace and one lockfile for the Rust parts of Attestix.
+# crates/attestix-py builds them into a single Python wheel, attestix-core.
+[workspace]
+resolver = "2"
+members = [
+    "attestix-core",
+    "attestix-anchor",
+    "crates/attestix-export",
+    "crates/attestix-py",
+    "rust/attestix-vc",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
