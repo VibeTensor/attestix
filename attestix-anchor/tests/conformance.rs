@@ -1037,7 +1037,7 @@ fn kv_stub() -> (String, String) {
                 let digest = URL_SAFE_NO_PAD
                     .decode(v["value"].as_str().unwrap())
                     .unwrap();
-                let (sig, _) = key.sign_prehash_recoverable(&digest).unwrap();
+                let (sig, _) = key.sign_prehash_recoverable(&digest);
                 let mut raw = sig.to_bytes().to_vec();
                 flip = !flip;
                 if flip {
@@ -1047,7 +1047,7 @@ fn kv_stub() -> (String, String) {
                 }
                 json!({"kid": "x", "value": URL_SAFE_NO_PAD.encode(raw)})
             } else if u.starts_with("/keys/anchor") {
-                let p = key.verifying_key().to_encoded_point(false);
+                let p = key.verifying_key().to_sec1_point(false);
                 json!({"key": {"kid": "https://vt/keys/anchor/v1abc", "kty": "EC-HSM", "crv": "P-256K",
                                "x": URL_SAFE_NO_PAD.encode(p.x().unwrap()), "y": URL_SAFE_NO_PAD.encode(p.y().unwrap())}})
             } else {

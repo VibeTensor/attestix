@@ -28,7 +28,7 @@ pub fn keccak(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn address_of(vk: &VerifyingKey) -> [u8; 20] {
-    let p = vk.to_encoded_point(false);
+    let p = vk.to_sec1_point(false);
     keccak(&p.as_bytes()[1..])[12..].try_into().unwrap()
 }
 
@@ -41,7 +41,7 @@ fn pack(sig: &Signature, rec: u8) -> [u8; 65] {
 
 /// Low-s and the recovery id that yields `vk` (remote signers return only r || s).
 pub fn normalise(digest: &[u8; 32], sig: Signature, vk: &VerifyingKey) -> Result<[u8; 65], String> {
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
     for rec in 0..2u8 {
         let id = RecoveryId::from_byte(rec).unwrap();
         if VerifyingKey::recover_from_prehash(digest, &sig, id)
@@ -71,10 +71,7 @@ impl LocalKey {
 
 impl ExternalSigner for LocalKey {
     fn secp256k1_sign(&self, digest: [u8; 32]) -> Result<[u8; 65], String> {
-        let (sig, rec) = self
-            .key
-            .sign_prehash_recoverable(&digest)
-            .map_err(|_| "signing failed".to_string())?;
+        let (sig, rec) = self.key.sign_prehash_recoverable(&digest);
         normalise(&digest, sig, self.key.verifying_key()).or(Ok(pack(&sig, rec.to_byte())))
     }
     fn address(&self) -> [u8; 20] {
@@ -272,7 +269,7 @@ mod tests {
             let d = keccak(&[i]);
             let sig = s.secp256k1_sign(d).unwrap();
             let parsed = Signature::from_slice(&sig[..64]).unwrap();
-            assert!(parsed.normalize_s().is_none(), "low-s");
+            assert!(parsed.normalize_s() == parsed, "low-s");
             let vk = VerifyingKey::recover_from_prehash(
                 &d,
                 &parsed,
