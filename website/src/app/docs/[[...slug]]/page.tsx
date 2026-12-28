@@ -63,7 +63,8 @@ export async function generateMetadata(props: {
   if (!page) notFound();
 
   return {
-    title: `${page.data.title} - Attestix Docs`,
+    // The root layout template adds " | Attestix"; the docs index is just "Docs".
+    title: params.slug?.length ? `${page.data.title} - Docs` : "Docs",
     description: page.data.description,
   };
 }
