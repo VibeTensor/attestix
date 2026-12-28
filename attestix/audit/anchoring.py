@@ -355,9 +355,11 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
             problems.append(f"tick {record.get('time')}: anchored checkpoint is not a prefix of the local deployment log")
         ticks.append((record, opening["checkpoint"].get("tree_size", 0), ok, receipts))
 
+    # --require-anchor needs the current checkpoint itself: the deployment's newest tick.
+    latest = data["anchor_ticks"][-1].get("anchor") if data.get("anchor_ticks") else None
     report = {"state": "NOT ANCHORED" if configured else "NOT CONFIGURED", "policy": policy.get("policy", "any"),
-              "entries": len(entries), "covered": 0, "newest_anchored": None, "receipts": [],
-              "local_cosignatures": 0, "problems": problems}
+              "entries": len(entries), "covered": 0, "newest_anchored": None, "newest_tick_verified": False,
+              "receipts": [], "local_cosignatures": 0, "problems": problems}
     newest = None
     for record, size, ok, receipts in reversed(ticks):
         vs = [verify(r, record["root"], trust, offline) for r in receipts]
@@ -375,7 +377,11 @@ def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dic
             times = [t for t in (_parse(v.get("proven_time")) for v in vs if v["status"] == "verified") if t]
             when = max(times) if times else _parse(record.get("time"))
             report.update(state="VERIFIED", covered=size, newest_anchored=when.isoformat() if when else None,
-                          receipts=vs, local_cosignatures=len(record.get("witnesses", [])))
+                          receipts=vs, local_cosignatures=len(record.get("witnesses", [])),
+                          newest_tick_verified=record is latest)
+            if record is not latest:
+                problems.append(f"newest tick {(latest or {}).get('time')} is not covered by a receipt that "
+                                "verifies; coverage is from an older tick (--require-anchor fails)")
             if when and (now - when).total_seconds() > 2 * interval_s:
                 report["state"] = "STALE"
             break

@@ -4,6 +4,11 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- `attestix audit --require-anchor` now requires the newest anchor tick (the current checkpoint) to have a receipt that verifies under the verify policy; verified coverage from an older tick alone exits 3 and is reported. Correction to the 0.6.0 "Limit" note: a rollback of the log together with its checkpoint is shown by an exported checkpoint (`--export-checkpoint`, then `--checkpoint`) or a witness's own state, not by a timestamp authority or a chain anchor.
+
 ## [0.6.0] - 2026-12-29
 
 Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.

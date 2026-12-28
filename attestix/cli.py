@@ -276,7 +276,7 @@ def compliance(agent_id, create_profile, risk_category, provider_name, intended_
 @click.option("--require", "require", multiple=True, help="Provider type or instance name that must verify (repeatable).")
 @click.option("--interval", "interval", default=None, help="Expected anchor interval (1h, 30m, 1d); anchoring older than twice this is STALE.")
 @click.option("--offline", is_flag=True, help="Verify anchor receipts without network access (EVM receipts report UNAVAILABLE).")
-@click.option("--require-anchor", is_flag=True, help="Exit 3 unless anchoring is VERIFIED under the verify policy.")
+@click.option("--require-anchor", is_flag=True, help="Exit 3 unless the newest anchor tick is VERIFIED under the verify policy.")
 @click.option("--strict", is_flag=True, help="Fail (exit 1) on any INVALID anchor receipt, even if another verifies.")
 @click.option("--json", "as_json", is_flag=True, help="Print the integrity and anchoring reports as JSON.")
 def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file, trust_file, policy_name, at_least,
@@ -287,8 +287,9 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     under EU AI Act Article 12 automatic logging requirements, and checks
     it against its signed checkpoint, so removed newest entries are
     reported. A rollback of the log together with its stored checkpoint
-    still verifies; only a checkpoint kept off this host (--checkpoint) or
-    an anchor detects it.
+    still verifies; a checkpoint kept off this host (--checkpoint) shows it.
+    --require-anchor needs the newest anchor tick to have a receipt that
+    verifies under the verify policy.
     """
     svc = get_service(ProvenanceService)
     entries = svc.get_audit_trail(agent_id, action_type=action_type, limit=limit)
@@ -399,10 +400,11 @@ def _anchoring_report(svc, agent_id, trust_file, offline, strict, overrides=None
 
 
 def _audit_exit(report, anchoring_report, require_anchor, strict):
-    """1: integrity failure, or --strict with an invalid receipt; 3: --require-anchor unmet."""
+    """1: integrity failure, or --strict with an invalid receipt; 3: --require-anchor unmet
+    (anchoring not VERIFIED, or the newest tick not covered by a verifying receipt)."""
     if not report["valid"] or (strict and anchoring_report["state"] == "INVALID"):
         return 1
-    if require_anchor and anchoring_report["state"] != "VERIFIED":
+    if require_anchor and (anchoring_report["state"] != "VERIFIED" or not anchoring_report["newest_tick_verified"]):
         return 3
     return 0
 
