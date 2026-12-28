@@ -121,3 +121,20 @@ def test_purge_leaves_no_copy_in_the_journal(svc):
     for path in config.DATA_DIR.iterdir():
         if path.is_file():
             assert b"secret-marker-7731" not in path.read_bytes(), path.name
+
+
+def test_log_entry_is_not_committed_when_its_audit_event_cannot_be(svc, monkeypatch):
+    # A full disk can let the small journal line through while the audit event
+    # write fails; the log must not report success with no event behind it.
+    provenance, agent = svc
+    provenance.log_action(agent, "inference", input_summary="before")
+
+    def full_disk(**kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(provenance._emitter, "emit", full_disk)
+    result = provenance.log_action(agent, "inference", input_summary="during")
+    assert "error" in result, result
+    _fresh_repo()
+    entries = [e for e in config.load_provenance()["audit_log"] if e["agent_id"] == agent]
+    assert [e["input_summary"] for e in entries] == ["before"]
