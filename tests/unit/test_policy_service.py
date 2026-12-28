@@ -256,6 +256,23 @@ def test_unknown_revocation_status_refuse_or_warn(principal, monkeypatch):
         assert rec["revocation"]["result"] == "unknown" and rec["on_unknown"] == mode
 
 
+def test_corrupt_revocation_store_is_unknown_not_fresh(principal):
+    (a, b, c), (t1, t2, t3) = _paid_chain(principal)
+    svc = PolicyService(RuleEngine(RULES), trust={"root_principals": [principal[1]]})
+    svc._revocation_path.write_bytes(b"\xff\xfe not utf-8")
+    d = svc.before_action(tool_request(c[1], "payments.send", {"amount": 1, "currency": "USD", "payee": "acct:v1"},
+                                       delegation=t3))
+    assert not d.allowed and d.reason_code == "revocation_status_unknown"
+
+
+def test_junk_tokens_raise_value_error(principal):
+    for junk in ("", "a.b", "x.!!!.y", 5):
+        with pytest.raises(ValueError):
+            cd.claims(junk)
+    with pytest.raises(ValueError):
+        PolicyService(RuleEngine(RULES)).add_revocation("a.b.c")
+
+
 def test_require_delegation_denies_a_call_without_a_chain(principal):
     svc = PolicyService(RuleEngine(RULES), trust={"root_principals": [principal[1]]}, require_delegation=True)
     assert svc.before_action(_pay(1)).reason_code == "delegation_required"

@@ -90,6 +90,11 @@ def test_cedar_erroring_forbid_denies():
     assert d.outcome == "deny" and d.reason_code == "engine_error", d.response
 
 
+def test_cedar_non_ascii_ids_are_not_denied_by_escaping():
+    svc = PolicyService(CedarEngine(POLICIES))
+    assert svc.before_action(tool_request("agent-\u00e9\u4e2d", "payments.send", {"amount": 5})).outcome == "allow"
+
+
 def test_cedar_ask_policies():
     eng = CedarEngine(POLICIES, ask_policies='permit(principal, action, resource) when { context.args.amount > 100 };')
     svc = PolicyService(eng)

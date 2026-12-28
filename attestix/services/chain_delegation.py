@@ -148,7 +148,13 @@ def load_key(path):
 
 def claims(token: str) -> dict:
     """The claims of a token, NOT verified (for display and for chaining)."""
-    return json.loads(_unb64(token.split(".")[1]))
+    try:
+        out = json.loads(_unb64(token.split(".")[1]))
+    except (IndexError, ValueError, AttributeError) as e:
+        raise ValueError("not a compact JWS") from e
+    if not isinstance(out, dict):
+        raise ValueError("not a compact JWS")
+    return out
 
 
 def _capabilities(caps: Iterable) -> list:

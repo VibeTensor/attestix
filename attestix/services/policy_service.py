@@ -315,7 +315,7 @@ class PolicyService:
             try:
                 revs = self._revocations()
                 body["revocation"] = {"result": "fresh", "checked_at": now, "max_age": 0}
-            except OSError:
+            except Exception:  # noqa: BLE001 - an unreadable store is unknown status, never "fresh"
                 body["revocation"] = {"result": "unknown", "checked_at": None, "max_age": None}
                 if self._on_unknown == "refuse":
                     return "deny", "revocation_status_unknown", extra

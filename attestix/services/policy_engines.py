@@ -211,10 +211,12 @@ class CedarEngine(PolicyEngine):
     def _decide(self, policies: str, request: dict) -> str:
         import cedarpy
         ctx = {k: v for k, v in (request.get("context") or {}).items() if k not in ("delegation", "approval")}
+        def lit(s: str) -> str:  # Cedar string literal: quotes and backslashes escaped, text kept raw
+            return json.dumps(s, ensure_ascii=False)
         q = {
-            "principal": f'{request["subject"]["type"]}::{json.dumps(request["subject"]["id"])}',
-            "action": f'Action::{json.dumps(request["action"]["name"])}',
-            "resource": f'{request["resource"]["type"]}::{json.dumps(request["resource"]["id"])}',
+            "principal": f'{request["subject"]["type"]}::{lit(request["subject"]["id"])}',
+            "action": f'Action::{lit(request["action"]["name"])}',
+            "resource": f'{request["resource"]["type"]}::{lit(request["resource"]["id"])}',
             "context": ctx,
         }
         result = cedarpy.is_authorized(q, policies, self._entities)
