@@ -6,6 +6,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+Patch release candidate. Security fixes are described in the advisories published with the release.
+
+### Security
+- VC 2.0 credentials: issuance refuses integers outside plus or minus (2^53 - 1) (the I-JSON range that the JCS form assumes), and verification reports such a credential as invalid (`checks.integers_in_range`). Encode larger numbers as strings.
+- `attestix audit --trust FILE` takes the anchor verify policy only from the verifier: the trust file's optional `[verify]` table (`policy`, `at_least`, `require`, `interval`) or the new flags `--policy`, `--at-least`, `--require` and `--interval`. The audited data directory's `[verify]` table is not read, and the report says where the policy came from. Without an interval the STALE check uses 1 hour, so set one if you anchor less often.
+- Anchoring plugins (`attestix.anchor_providers`) go through the same native receipt checks as the built-in providers before the plugin is asked. A plugin runs only when the verifier's trust file names it, and duplicate or reserved names are refused. `verify` now receives the checkpoint digest, the same value `publish` receives. Plugin receipts stored by 0.6.0 must be republished.
+- `verify_delegation(..., on_unknown_revocation="refuse")` refuses a chain with a token this store has no record of. The result reports `chain_revocation_status` for the whole chain. The default stays `"accept"` until 0.7.0.
+- Audit events erased by `purge_agent_data` are bound to a chained `audit.erase` record. `AuditEventEmitter.verify` reports `erased_unbound`, and `require_bound_erasure=True` (CLI `attestix audit-events --strict`) fails on unbound erased events. Events erased by 0.6.0 are reported as unbound, not invalid.
+
+### Added
+- `verify_delegation` returns `root_principal` and `lineage` from the signed chain; `expected_root` refuses a chain rooted elsewhere.
+- `attestix.services.receiver_checks.check_chain` (receiver-side chain checks) and `attestix.auth.jcs` (RFC 8785 bytes beside the Attestix signing form; what Attestix signs does not change).
+
+### Changed
+- A child delegation's `exp` is clamped to its parent's at issuance; verification of existing tokens is unchanged.
+- The CrewAI adapter records a SHA-256 of task inputs unless `store_inputs=True`.
+- `verify_redacted_export` reports `count_and_order` instead of `verified`, because a redacted export cannot bind the row fields it keeps; it reports `missing` when rows are marked as checkpointed and the checkpoint is gone.
+- The `attestix-core` recovery dispatch accepts only a numeric run id.
+
 ### Fixed
 - `attestix audit --require-anchor` now requires the newest anchor tick (the current checkpoint) to have a receipt that verifies under the verify policy; verified coverage from an older tick alone exits 3 and is reported. Correction to the 0.6.0 "Limit" note: a rollback of the log together with its checkpoint is shown by an exported checkpoint (`--export-checkpoint`, then `--checkpoint`) or a witness's own state, not by a timestamp authority or a chain anchor.
 
