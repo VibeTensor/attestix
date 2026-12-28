@@ -55,7 +55,7 @@ Anchoring is optional. With no `anchoring.toml` the provider is `none` and nothi
 
 Appends (action log, audit events, credentials) go to `<name>.json.journal` beside each JSON file and are folded into the JSON file every 4,096 lines. Tools that read the JSON files directly see only the folded part.
 
-Back up `<name>.json.journal` and `.log_keys.json` (the private log keys) together with the JSON files. Do not run 0.5.x on a 0.6.0 data directory: 0.5.x does not read the journals, and there is no command that folds them for it. `erase_payloads` and `purge_agent_data` delete a private log key from the live store only; erase it from your backups as well.
+Back up `<name>.json.journal` and `.log_keys.json` (the private log keys) together with the JSON files. Do not run 0.5.x on a 0.6.0 data directory: 0.5.x does not read the journals, and there is no command that folds them for it. `erase_payloads` and `purge_agent_data` delete a private log key from the live store only; erase it from your backups as well. A purged private log keeps its entries, with the agent id, so it still verifies; only the key and ciphertexts are deleted.
 
 A checkpoint stored next to a log stops a cut of the log. It cannot stop a rollback of the log and its checkpoint together to an earlier consistent state: cutting a journal at a line boundary, deleting it, or restoring a `.json.bak` copy all still verify. Only a checkpoint kept off the host (`attestix audit --export-checkpoint`, or anchoring) detects that. `log_action` refuses to write to a log that fails its checkpoint; restore the log and its checkpoint from a backup.
 
