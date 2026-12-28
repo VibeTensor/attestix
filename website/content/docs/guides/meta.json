@@ -9,6 +9,7 @@
     "langchain",
     "openai-agents-sdk",
     "crewai",
+    "e2b",
     "offline-verify",
     "base-l2-anchor",
     "migration-v0.6.0",

@@ -1,0 +1,38 @@
+---
+title: E2B sandboxed runs
+description: Run an agent's commands in an E2B sandbox and keep evidence of the run that verifies offline.
+---
+
+`attestix.integrations.e2b` runs a list of commands in one [E2B](https://e2b.dev) sandbox, logs each command to the Attestix hash-chained action log, and exports the run as an evidence directory that anyone can check without network access. The sandbox is always killed at the end, also when a command fails.
+
+## Install
+
+```bash
+pip install 'attestix[e2b]'
+export E2B_API_KEY=...   # from your E2B account; keep it out of source and logs
+```
+
+## Run and export
+
+```python
+from attestix.integrations.e2b import E2BEvidenceRunner, verify_evidence
+
+runner = E2BEvidenceRunner(display_name="ReportAgent")   # template "base", 120 s sandbox lifetime
+run = runner.run(["uname -sr", "python3 -c 'print(1 + 1)'"])
+runner.export_evidence(run, "e2b-evidence")
+print(verify_evidence("e2b-evidence")["valid"])
+```
+
+Each command is logged with the command text, its exit code, the SHA-256 of its stdout and stderr, its start and end time, and the sandbox id and template. The output itself is not in the action log; it is stored in `evidence.json` (up to 64 KiB per stream, longer output is cut and marked as truncated) so a verifier can recompute the hashes. Do not run commands whose output holds secrets.
+
+## What the evidence directory holds
+
+1. `bundle.tar.gz`, the Attestix portability bundle of the agent's identity, action log and audit events.
+2. `evidence.json`, the sandbox id and template, and each command with its exit code, timestamps, output and output hashes.
+
+`verify_evidence` checks the bundle manifest, the audit event chain, the action log chain and signatures, and that every stored output matches its logged hash. The bundle alone can also be checked with `attestix import --verify-only e2b-evidence/bundle.tar.gz`.
+
+## Limits
+
+1. The evidence shows what the runner sent to the sandbox and what came back. It does not prove what E2B ran inside the sandbox; that rests on E2B.
+2. Without `E2B_API_KEY` the runner raises `E2BNotConfigured`, and the example `examples/06_e2b_sandboxed_evidence.py` exits with SKIP.
