@@ -1,0 +1,5 @@
+# The release builds (publish-core.yml, Dockerfile) and CI use this toolchain.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt"]
