@@ -395,19 +395,24 @@ def _audit_exit(report, anchoring_report, require_anchor, strict):
 @cli.command(name="audit-events")
 @click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere.")
 @click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
-def audit_events(checkpoint_file, export_file):
+@click.option("--strict", is_flag=True, help="Fail when an erased event is not bound to an erasure record.")
+def audit_events(checkpoint_file, export_file, strict):
     """Verify the structured audit event chain (audit.json) and its signed checkpoint."""
     from attestix.audit import AuditEventEmitter
 
     emitter = AuditEventEmitter()
     external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
-    report = emitter.verify(external_checkpoint=external)
+    report = emitter.verify(external_checkpoint=external, require_bound_erasure=strict)
     for problem in report["problems"]:
         click.echo(click.style(f"  {problem}", fg="red"))
     if not report["valid"]:
         click.echo(click.style("Audit event chain: BROKEN", fg="red"), err=True)
         sys.exit(1)
-    _success(f"Audit event chain: VERIFIED ({report['events_checked']} events)")
+    erased = f", {report['erased_events']} erased" if report["erased_events"] else ""
+    _success(f"Audit event chain: VERIFIED ({report['events_checked']} events{erased})")
+    if report["erased_unbound"]:
+        _warn(f"{report['erased_unbound']} erased events are not bound to an erasure record "
+              "(erased by 0.6.0, or edited by hand); --strict fails on them")
     for key, label in (("checkpoint", "Checkpoint"), ("external_checkpoint", "External checkpoint")):
         cp_report = report.get(key)
         if cp_report is None:

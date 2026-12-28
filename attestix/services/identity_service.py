@@ -7,6 +7,7 @@ revoke, verify, and sign operations.
 from attestix.config import storage_transactional
 
 import hashlib
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -437,6 +438,9 @@ class IdentityService:
         shred_log = bool(own_log) and all(
             e.get("commitment") and not any(e.get(f) for f in text_fields) for e in own_log)
 
+        # Stubs name this erasure; a chained record pins their ids (review F1).
+        erasure_ref = "erasure:" + secrets.token_hex(8)
+        erased_ids: dict = {}
         purged = {
             "agent_id": agent_id,
             "purged_at": datetime.now(timezone.utc).isoformat(),
@@ -466,14 +470,18 @@ class IdentityService:
                         # tenant chain and its checkpoint still verify.
                         erased = [
                             {**{k: row.get(k) for k in ("event_id", "tenant_id", "prev_hash", "chain_hash")},
-                             "erased": True}
+                             "erased": True, "erased_by": erasure_ref}
                             if isinstance(row, dict) and not row.get("erased") and mentions(row, references)
                             else row
                             for row in value
                         ]
                         document[field] = erased
                         if collection == "audit":
-                            counts["audit_events"] = sum(a is not b for a, b in zip(erased, value))
+                            new = [a for a, b in zip(erased, value) if a is not b]
+                            for row in new:
+                                # A set: the scrub also runs on the recovery (.bak) copy.
+                                erased_ids.setdefault(row.get("tenant_id") or DEFAULT_TENANT, set()).add(row["event_id"])
+                            counts["audit_events"] = len(new)
                         continue
                     if isinstance(value, list):
                         keep_own = shred_log and collection == "provenance" and field in ("audit_log", "checkpoints")
@@ -493,6 +501,11 @@ class IdentityService:
 
             # Propagate failures so partial erasure cannot look successful.
             purged["counts"].update(repository.erase_from_document(collection, scrub))
+        from attestix.audit.events import ERASURE_ACTION
+        for tenant, ids in erased_ids.items():
+            # Not safe_emit: an erasure whose record is lost must not look complete.
+            self._emitter.emit(action=ERASURE_ACTION, target_id=erasure_ref, target_collection="audit",
+                               actor=self._server_did, tenant_id=tenant, after={"erased": sorted(ids)})
         from attestix.audit.privacy import KeyStore
         KeyStore().shred(agent_id)
         return purged

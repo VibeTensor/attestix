@@ -465,7 +465,9 @@ class TestPurgeShredsInsteadOfDeleting:
         assert out["counts"]["audit_events"] == 2
         report = AuditEventEmitter().verify()
         assert report["valid"], report["problems"]
-        assert report["events_checked"] == before and report["erased_events"] == 2
+        # 0.6.1: purge adds one audit.erase record that binds the two stubs.
+        assert report["events_checked"] == before + 1 and report["erased_events"] == 2
+        assert report["erased_unbound"] == 0
         assert report["checkpoint"]["status"] == "verified"
         assert agent not in config.AUDIT_FILE.read_text(encoding="utf-8")
         assert keep in config.AUDIT_FILE.read_text(encoding="utf-8")
