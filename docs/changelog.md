@@ -44,6 +44,7 @@ Minor release. Read "Changed" before upgrading; the migration notes are in `docs
 - `Signer.sign_bytes` (optional; `InProcessSigner` implements it).
 
 ### Fixed
+- `log_action` writes its audit event first and returns an error if that fails (for example on a full disk), so no log entry is stored without its audit event.
 - An instance that verifies a VC 2.0 credential issued elsewhere no longer answers from its own status list when both use the same list URL (for example the default); it needs the issuer's list, else the revocation status is `unknown`.
 - Log redaction keeps JSON text in log fields parseable (a redacted number becomes a string).
 - The Semantic Kernel and Google ADK examples and the fintech demo run again (VC 2.0 field names; issuer capabilities since 0.5.2).
