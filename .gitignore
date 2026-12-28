@@ -101,4 +101,5 @@ specs/**/reviews/
 
 # Rust core: keep its lockfile (the *.lock rule above is for file locks)
 attestix-core/target/
+attestix-anchor/target/
 !attestix-core/Cargo.lock

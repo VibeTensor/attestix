@@ -1,0 +1,1047 @@
+//! Provider conformance (design section 12), against local infrastructure only:
+//! Anvil with AnchorLog and EAS, an OpenSSL test TSA, the witness service in
+//! process, a Key Vault stub. No real funds. Run `tests/infra/setup.sh` first;
+//! tests that need missing infrastructure say so and skip.
+
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use attestix_anchor::journal::{Entry, FileJournal, Journal, MemJournal, State};
+use attestix_anchor::provider::*;
+use attestix_anchor::receipt::*;
+use attestix_anchor::signer::address_of;
+use attestix_anchor::trust::Trust;
+use attestix_anchor::witness::WitnessService;
+use attestix_anchor::{build, evm, publish_json, rfc3161, verify, verify_text};
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+
+macro_rules! need {
+    ($($k:literal),*) => {{
+        $(if std::env::var($k).is_err() { eprintln!("skipped: {} not set (run tests/infra/setup.sh)", $k); return; })*
+    }};
+}
+
+fn env(k: &str) -> String {
+    std::env::var(k).unwrap()
+}
+
+fn rand32() -> [u8; 32] {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b).unwrap();
+    b
+}
+
+fn tmp(name: &str) -> String {
+    let d = std::env::temp_dir().join(format!(
+        "atx-conf-{}-{}-{}",
+        std::process::id(),
+        name,
+        hex::encode(&rand32()[..4])
+    ));
+    d.to_string_lossy().into_owned()
+}
+
+fn instance() -> (SigningKey, String) {
+    let k = SigningKey::from_bytes(&rand32());
+    let did = ed25519_did_key(&k.verifying_key().to_bytes());
+    (k, did)
+}
+
+fn record(key: &SigningKey, did: &str) -> PublicRecord {
+    let mut r = PublicRecord {
+        record_type: RECORD_TYPE.into(),
+        root: hex::encode(rand32()),
+        time: rfc3339(now() / 60 * 60),
+        signer: did.into(),
+        signature: String::new(),
+        witnesses: vec![],
+    };
+    r.signature = sign_json(key, &r.body());
+    r
+}
+
+fn rpc(url: &str, method: &str, params: Value) -> Value {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let resp = ureq::post(url)
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .unwrap();
+    let v: Value = serde_json::from_reader(resp.into_reader()).unwrap();
+    assert!(v.get("error").is_none(), "{method}: {v}");
+    v["result"].clone()
+}
+
+fn tx_count(url: &str, addr: &str) -> u64 {
+    u64::from_str_radix(
+        rpc(url, "eth_getTransactionCount", json!([addr, "latest"]))
+            .as_str()
+            .unwrap()
+            .trim_start_matches("0x"),
+        16,
+    )
+    .unwrap()
+}
+
+/// A fresh funded test key per test, so parallel tests never share a nonce.
+fn evm_key(url: &str) -> (String, String) {
+    let seed = rand32();
+    let key = k256::ecdsa::SigningKey::from_slice(&seed).unwrap();
+    let addr = format!("0x{}", hex::encode(address_of(key.verifying_key())));
+    let path = tmp("key");
+    std::fs::write(&path, hex::encode(seed)).unwrap();
+    rpc(
+        url,
+        "anvil_setBalance",
+        json!([addr, "0x56BC75E2D63100000"]),
+    );
+    (path, addr)
+}
+
+fn trust(v: Value) -> Trust {
+    Trust::parse(&v.to_string()).unwrap()
+}
+
+/// Forwards every request to `target` (path dropped), records bodies, and can
+/// swallow the answer to the next eth_sendRawTransaction (a timeout after submit).
+struct Proxy {
+    url: String,
+    seen: Arc<Mutex<Vec<Vec<u8>>>>,
+    stall_send: Arc<AtomicBool>,
+}
+
+fn proxy(target: String) -> Proxy {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let stall = Arc::new(AtomicBool::new(false));
+    let (s2, st2) = (seen.clone(), stall.clone());
+    std::thread::spawn(move || {
+        for mut req in server.incoming_requests() {
+            let mut body = Vec::new();
+            req.as_reader().read_to_end(&mut body).unwrap();
+            s2.lock().unwrap().push(body.clone());
+            let ct = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("Content-Type"))
+                .map(|h| h.value.to_string())
+                .unwrap_or_else(|| "application/json".into());
+            let (code, out) = match ureq::post(&target)
+                .set("Content-Type", &ct)
+                .send_bytes(&body)
+            {
+                Ok(r) | Err(ureq::Error::Status(_, r)) => {
+                    let code = r.status();
+                    let mut b = Vec::new();
+                    r.into_reader().read_to_end(&mut b).unwrap();
+                    (code, b)
+                }
+                Err(_) => (502, vec![]),
+            };
+            if st2.load(Ordering::SeqCst)
+                && String::from_utf8_lossy(&body).contains("eth_sendRawTransaction")
+            {
+                st2.store(false, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+            let _ = req.respond(tiny_http::Response::from_data(out).with_status_code(code));
+        }
+    });
+    Proxy {
+        url,
+        seen,
+        stall_send: stall,
+    }
+}
+
+fn bump(c: char) -> char {
+    match c {
+        '0'..='8' | 'a'..='y' | 'A'..='Y' => (c as u8 + 1) as char,
+        '9' => '0',
+        'z' => 'a',
+        'Z' => 'A',
+        _ => 'x',
+    }
+}
+
+fn mutate(v: &Value) -> Value {
+    match v {
+        Value::String(s) => {
+            let mut c: Vec<char> = s.chars().collect();
+            let i = c.len() / 2;
+            c[i] = bump(c[i]);
+            Value::String(c.into_iter().collect())
+        }
+        Value::Number(n) => json!(n.as_u64().unwrap() + 1),
+        other => other.clone(),
+    }
+}
+
+/// Checks 1, 2, 3, 10 and 11 for any provider: round trip, Verified, wrong
+/// root, every proof field changed, wrong and missing trust, duplicate keys,
+/// oversize, and verification with no writer config at all.
+fn conformance(r: &Receipt, good: &Trust, wrong: &Trust, offline: bool) {
+    let text = r.to_json();
+    assert_eq!(&Receipt::parse(&text).unwrap(), r, "JSON round trip");
+    let root = Root::from_hex(&r.root).unwrap();
+    let v = verify(r, &root, good, offline);
+    assert_eq!(v.status, Status::Verified, "{}: {}", r.provider, v.detail);
+    assert!(v.proven_time.is_some() && v.time_source.is_some());
+    assert_eq!(
+        verify_text(&text, &r.root, good, offline).status,
+        Status::Verified,
+        "from text, no config"
+    );
+    assert_ne!(
+        verify(r, &Root([0x11; 32]), good, offline).status,
+        Status::Verified,
+        "wrong root"
+    );
+    for k in r.proof.keys() {
+        let mut t = r.clone();
+        t.proof.insert(k.clone(), mutate(&r.proof[k]));
+        let v = verify(&t, &root, good, offline);
+        assert_ne!(
+            v.status,
+            Status::Verified,
+            "{}: changed proof.{k} still verifies",
+            r.provider
+        );
+    }
+    let mut extra = r.clone();
+    extra.proof.insert("x".into(), json!(1));
+    assert_ne!(
+        verify(&extra, &root, good, offline).status,
+        Status::Verified,
+        "unknown proof field"
+    );
+    if let Some(rec) = &r.record {
+        let mut t = r.clone();
+        let mut rec = rec.clone();
+        rec.time = rfc3339(now() + 7200);
+        t.record = Some(rec);
+        assert_ne!(
+            verify(&t, &root, good, offline).status,
+            Status::Verified,
+            "changed record"
+        );
+    }
+    let w = verify(r, &root, wrong, offline);
+    assert_eq!(
+        w.status,
+        Status::Untrusted,
+        "wrong trust anchor: {}",
+        w.detail
+    );
+    assert_eq!(
+        verify(r, &root, &Trust::default(), offline).status,
+        Status::Untrusted,
+        "missing trust anchor"
+    );
+    let dup = text.replacen("\"provider\":", "\"provider\":\"x\",\"provider\":", 1);
+    assert!(Receipt::parse(&dup).unwrap_err().contains("duplicate"));
+    assert_eq!(
+        verify_text(&dup, &r.root, good, offline).status,
+        Status::Invalid
+    );
+    let big = text.replacen(
+        "\"created\":\"",
+        &format!("\"created\":\"{}", "9".repeat(MAX_STRING + 1)),
+        1,
+    );
+    assert_eq!(
+        verify_text(&big, &r.root, good, offline).status,
+        Status::Invalid,
+        "oversized field"
+    );
+    let mut v2 = r.clone();
+    v2.provider_version = 2;
+    assert!(
+        Receipt::parse(&v2.to_json()).is_err(),
+        "unknown major version"
+    );
+}
+
+fn no_secret(haystack: &str, secrets: &[&str]) {
+    for s in secrets {
+        assert!(!haystack.contains(s), "secret or URL leaked: {s}");
+    }
+}
+
+// --- none ----------------------------------------------------------------------
+
+#[test]
+fn none_is_never_verified() {
+    let (k, did) = instance();
+    let rec = record(&k, &did);
+    let out = publish_json(
+        "off",
+        &json!({"type": "none"}),
+        &rec,
+        &mut MemJournal::default(),
+    );
+    let r: Receipt = serde_json::from_value(out["receipt"].clone()).unwrap();
+    let v = verify(&r, &rec.root().unwrap(), &Trust::default(), true);
+    assert_eq!(
+        (v.status, v.detail.as_str()),
+        (Status::Unsupported, "not anchored")
+    );
+    assert!(build("off", &json!({"type": "none", "x": 1})).is_err());
+    assert!(build("x", &json!({"type": "carrier-pigeon"}))
+        .err()
+        .unwrap()
+        .contains("unknown provider type"));
+    assert!(build(
+        "x",
+        &json!({"type": "witness", "url": "https://w", "extra": 1})
+    )
+    .err()
+    .unwrap()
+    .contains("unknown field"));
+}
+
+// --- witness ---------------------------------------------------------------------
+
+fn witness(allow: Vec<String>) -> (String, String, String) {
+    let log = tmp("wlog");
+    let svc = Arc::new(WitnessService::new(rand32(), allow, &log).unwrap());
+    let did = svc.did().to_string();
+    let addr = svc.spawn("127.0.0.1:0").unwrap();
+    (format!("http://{addr}"), did, log)
+}
+
+#[test]
+fn witness_conformance() {
+    let (k, did) = instance();
+    let (url, wdid, log) = witness(vec![did.clone()]);
+    let p = proxy(format!("{url}/v1/cosign"));
+    let cfg = json!({"type": "witness", "url": format!("{}/v1", p.url), "allow_private": true});
+    let rec = record(&k, &did);
+    let out = publish_json("office", &cfg, &rec, &mut MemJournal::default());
+    assert_eq!(out["ok"], true, "{out}");
+    let r: Receipt = serde_json::from_value(out["receipt"].clone()).unwrap();
+    let good = trust(json!({"witness": [{"did": wdid}]}));
+    let (_, other) = instance();
+    let wrong = trust(json!({"witness": [{"did": other}]}));
+    conformance(&r, &good, &wrong, true);
+    // Expired witness key window gives Untrusted, not Verified.
+    let old = trust(json!({"witness": [{"did": wdid, "valid_to": "2020-01-01"}]}));
+    assert_eq!(
+        verify(&r, &rec.root().unwrap(), &old, true).status,
+        Status::Untrusted
+    );
+    // 8: the witness saw exactly the public record fields, nothing else.
+    let seen = p.seen.lock().unwrap().clone();
+    let body: Value = serde_json::from_slice(&seen[0]).unwrap();
+    let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        ["root", "signature", "signer", "time", "type", "witnesses"]
+    );
+    // Append-only list of what it signed.
+    assert!(std::fs::read_to_string(&log).unwrap().contains(&rec.root));
+    // A signer not on the allowlist, or a forged record, is refused.
+    let (k2, did2) = instance();
+    let out = publish_json(
+        "office",
+        &cfg,
+        &record(&k2, &did2),
+        &mut MemJournal::default(),
+    );
+    assert_eq!(
+        (out["ok"].clone(), out["error"].clone()),
+        (json!(false), json!("permanent")),
+        "{out}"
+    );
+    let mut forged = record(&k, &did);
+    forged.root = hex::encode(rand32());
+    assert_eq!(
+        publish_json("office", &cfg, &forged, &mut MemJournal::default())["error"],
+        "permanent"
+    );
+    // Witness down: retryable, and no URL in the error.
+    let down = json!({"type": "witness", "url": "http://127.0.0.1:9/v1?token=SECRETWIT", "allow_private": true, "timeout_secs": 2});
+    let out = publish_json("office", &down, &rec, &mut MemJournal::default());
+    assert_eq!(out["error"], "retryable");
+    no_secret(&out.to_string(), &["SECRETWIT", "127.0.0.1"]);
+    // Without allow_private the guard refuses loopback and plain http.
+    assert!(build("w", &json!({"type": "witness", "url": format!("{url}/v1")})).is_err());
+    let guarded = json!({"type": "witness", "url": "https://127.0.0.1:1/v1", "timeout_secs": 2});
+    assert_eq!(
+        publish_json("w", &guarded, &rec, &mut MemJournal::default())["error"],
+        "retryable"
+    );
+}
+
+// --- RFC 3161 ----------------------------------------------------------------------
+
+fn tsa_trust(var: &str) -> Trust {
+    trust(json!({"rfc3161": [{"roots": [std::fs::read_to_string(env(var)).unwrap()]}]}))
+}
+
+fn raw_receipt(path: &str, rec: &PublicRecord) -> Receipt {
+    let nonce = rfc3161::new_nonce();
+    let req = rfc3161::request(&rec.root().unwrap().0, &nonce);
+    let mut out = Vec::new();
+    ureq::post(&format!("{}/{path}", env("TSA_URL")))
+        .set("Content-Type", "application/timestamp-query")
+        .send_bytes(&req)
+        .unwrap()
+        .into_reader()
+        .read_to_end(&mut out)
+        .unwrap();
+    let token = rfc3161::token_from_reply(&out).unwrap();
+    let mut proof = serde_json::Map::new();
+    use base64::Engine;
+    proof.insert(
+        "token".into(),
+        json!(base64::engine::general_purpose::STANDARD.encode(&token)),
+    );
+    proof.insert("nonce".into(), json!(hex::encode(nonce)));
+    proof.insert("policy".into(), json!("1.2.3.4.1"));
+    proof.insert("gen_time".into(), json!(rfc3339(now())));
+    Receipt::new("rfc3161", "tsa", rec, true, proof)
+}
+
+#[test]
+fn rfc3161_conformance() {
+    need!("TSA_URL", "TSA_ROOT", "OTHER_ROOT");
+    let (k, did) = instance();
+    let p = proxy(format!("{}/good", env("TSA_URL")));
+    let cfg = json!({"type": "rfc3161", "url": p.url, "allow_private": true});
+    let rec = record(&k, &did);
+    let jpath = tmp("tsa-journal");
+    let mut j = FileJournal::open(&jpath).unwrap();
+    let out = publish_json("tsa", &cfg, &rec, &mut j);
+    assert_eq!(out["ok"], true, "{out}");
+    let r: Receipt = serde_json::from_value(out["receipt"].clone()).unwrap();
+    conformance(&r, &tsa_trust("TSA_ROOT"), &tsa_trust("OTHER_ROOT"), true);
+    let v = verify(&r, &rec.root().unwrap(), &tsa_trust("TSA_ROOT"), true);
+    assert_eq!(v.mode, Mode::Offline);
+    // 8: the TSA saw a 77-byte request: the root as imprint and a nonce, nothing else.
+    let seen = p.seen.lock().unwrap().clone();
+    assert_eq!(seen[0].len(), 77);
+    assert_eq!(&seen[0][24..56], &rec.root().unwrap().0);
+    // Publishing the same root again returns the journalled receipt without a new request.
+    let again = publish_json("tsa", &cfg, &rec, &mut FileJournal::open(&jpath).unwrap());
+    assert_eq!(again["receipt"], out["receipt"]);
+    assert_eq!(p.seen.lock().unwrap().len(), 1);
+    // Wrong nonce from the TSA: refused at publish.
+    let bad = json!({"type": "rfc3161", "url": format!("{}/badnonce", env("TSA_URL")), "allow_private": true});
+    let out = publish_json("tsa", &bad, &record(&k, &did), &mut MemJournal::default());
+    assert!(out["detail"].as_str().unwrap().contains("nonce"), "{out}");
+    // Wrong EKU: refused at publish, and Invalid at verify.
+    let weku = json!({"type": "rfc3161", "url": format!("{}/wrongeku", env("TSA_URL")), "allow_private": true});
+    let out = publish_json("tsa", &weku, &record(&k, &did), &mut MemJournal::default());
+    assert!(out["detail"].as_str().unwrap().contains("EKU"), "{out}");
+    let r = raw_receipt("wrongeku", &rec);
+    let v = verify(&r, &rec.root().unwrap(), &tsa_trust("TSA_ROOT"), true);
+    assert_eq!(v.status, Status::Invalid, "{}", v.detail);
+    // Expired TSA certificate at genTime: Invalid.
+    let r = raw_receipt("expired", &rec);
+    let v = verify(&r, &rec.root().unwrap(), &tsa_trust("TSA_ROOT"), true);
+    assert_eq!(v.status, Status::Invalid, "{}", v.detail);
+    assert!(
+        v.detail.contains("Expired") || v.detail.contains("expired"),
+        "{}",
+        v.detail
+    );
+    // 7: crash after journalling the request; the retry sends the same nonce.
+    let rec2 = record(&k, &did);
+    let mut crash = Crash::new(State::Prepared);
+    let first = publish_json("tsa", &cfg, &rec2, &mut crash);
+    assert_eq!(first["error"], "retryable");
+    let nonce = crash.inner.entries[0].data["nonce"].clone();
+    let out = publish_json("tsa", &cfg, &rec2, &mut crash.inner);
+    assert_eq!(out["receipt"]["proof"]["nonce"], nonce);
+    // TSA down: retryable.
+    let down = json!({"type": "rfc3161", "url": "http://127.0.0.1:9/tsr", "allow_private": true, "timeout_secs": 2});
+    assert_eq!(
+        publish_json("tsa", &down, &rec, &mut MemJournal::default())["error"],
+        "retryable"
+    );
+}
+
+/// Writes the entry, then fails once on `on`: a crash right after that journal state.
+struct Crash {
+    inner: MemJournal,
+    on: State,
+    armed: bool,
+}
+
+impl Crash {
+    fn new(on: State) -> Crash {
+        Crash {
+            inner: MemJournal::default(),
+            on,
+            armed: true,
+        }
+    }
+}
+
+impl Journal for Crash {
+    fn record(&mut self, e: Entry) -> Result<(), String> {
+        let hit = self.armed && e.state == self.on;
+        self.inner.record(e)?;
+        if hit {
+            self.armed = false;
+            return Err("simulated crash".into());
+        }
+        Ok(())
+    }
+    fn entries(&self) -> &[Entry] {
+        self.inner.entries()
+    }
+}
+
+// --- EVM -------------------------------------------------------------------------
+
+fn evm_cfg(url: &str, key: &str, extra: Value) -> Value {
+    let mut c = json!({"type": "evm", "chain_id": 31337, "rpc_url": url, "signer": format!("keyfile:{key}"), "allow_private": true,
+                       "confirmations": 0, "timeout_secs": 5, "receipt_wait_secs": 10});
+    c.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    c
+}
+
+fn evm_trust(url: &str, attester: &str, extra: Value) -> Trust {
+    let mut c = json!({"chain_id": 31337, "rpc_url": url, "allow_private": true, "confirmations": 0, "attesters": [{"address": attester}]});
+    c.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    trust(json!({"evm": [c]}))
+}
+
+fn published(out: &Value) -> Receipt {
+    assert_eq!(out["ok"], true, "{out}");
+    serde_json::from_value(out["receipt"].clone()).unwrap()
+}
+
+#[test]
+fn evm_calldata_conformance() {
+    need!("ANVIL_URL");
+    let a = env("ANVIL_URL");
+    let (key, addr) = evm_key(&a);
+    // The RPC URL carries a fake API key in its path; it must never leak.
+    let p = proxy(a.clone());
+    let url = format!("{}/v1/SECRETRPCKEY", p.url);
+    let (k, did) = instance();
+    let rec = record(&k, &did);
+    let jpath = tmp("evm-journal");
+    let mut j = FileJournal::open(&jpath).unwrap();
+    let r = published(&publish_json(
+        "base",
+        &evm_cfg(&url, &key, json!({})),
+        &rec,
+        &mut j,
+    ));
+    assert_eq!(
+        (r.status.as_str(), r.proof["mode"].as_str()),
+        ("final", Some("calldata"))
+    );
+    let (_, other) = evm_key(&a);
+    conformance(
+        &r,
+        &evm_trust(&a, &addr, json!({})),
+        &evm_trust(&a, &other, json!({})),
+        false,
+    );
+    // EVM is online only: offline gives Unavailable; a down RPC gives Unavailable, never Invalid.
+    let root = rec.root().unwrap();
+    assert_eq!(
+        verify(&r, &root, &evm_trust(&a, &addr, json!({})), true).status,
+        Status::Unavailable
+    );
+    assert_eq!(
+        verify(
+            &r,
+            &root,
+            &evm_trust("http://127.0.0.1:9", &addr, json!({})),
+            false
+        )
+        .status,
+        Status::Unavailable
+    );
+    // Attester rotation: a key valid only before this block is not trusted for it.
+    let rotated = evm_trust(
+        &a,
+        &addr,
+        json!({"attesters": [{"address": addr, "valid_to": "2020-01-01"}]}),
+    );
+    assert_eq!(verify(&r, &root, &rotated, false).status, Status::Untrusted);
+    // 8: the only transaction data on the wire is "ATX1" || root.
+    let sent: Vec<String> = p
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .filter(|b| b.contains("eth_sendRawTransaction"))
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains(&format!("{}{}", hex::encode(b"ATX1"), rec.root)));
+    // 9: no RPC URL or key in receipts, journal or errors.
+    let key_hex = std::fs::read_to_string(&key).unwrap();
+    let journal_text = std::fs::read_to_string(&jpath).unwrap();
+    for text in [r.to_json(), journal_text.clone()] {
+        no_secret(&text, &["SECRETRPCKEY", &p.url, &key_hex, "http"]);
+    }
+    let dead = publish_json(
+        "base",
+        &evm_cfg("http://127.0.0.1:9/v1/SECRETRPCKEY", &key, json!({})),
+        &record(&k, &did),
+        &mut MemJournal::default(),
+    );
+    assert_eq!(dead["error"], "retryable");
+    no_secret(&dead.to_string(), &["SECRETRPCKEY", "127.0.0.1", &key_hex]);
+    let d = build("base", &evm_cfg(&url, &key, json!({})))
+        .unwrap()
+        .describe();
+    no_secret(
+        &serde_json::to_string(&d).unwrap(),
+        &["SECRETRPCKEY", &p.url],
+    );
+    // Publishing the same root again reuses the journal: no second transaction.
+    let n = tx_count(&a, &addr);
+    let again = published(&publish_json(
+        "base",
+        &evm_cfg(&url, &key, json!({})),
+        &rec,
+        &mut FileJournal::open(&jpath).unwrap(),
+    ));
+    assert_eq!(
+        (again.proof["tx_hash"].clone(), tx_count(&a, &addr)),
+        (r.proof["tx_hash"].clone(), n)
+    );
+}
+
+#[test]
+fn evm_timeout_after_submit_sends_one_transaction() {
+    need!("ANVIL_URL");
+    let a = env("ANVIL_URL");
+    let (key, addr) = evm_key(&a);
+    let p = proxy(a.clone());
+    let cfg = evm_cfg(&p.url, &key, json!({"timeout_secs": 2}));
+    let (k, did) = instance();
+    let rec = record(&k, &did);
+    let mut j = MemJournal::default();
+    p.stall_send.store(true, Ordering::SeqCst);
+    let first = publish_json("base", &cfg, &rec, &mut j);
+    assert_eq!(first["error"], "unknown", "{first}");
+    assert_eq!(j.entries.last().unwrap().state, State::Submitted);
+    let r = published(&publish_json("base", &cfg, &rec, &mut j));
+    assert_eq!(r.status, "final");
+    assert_eq!(
+        tx_count(&a, &addr),
+        1,
+        "a timeout after submit must not create a second anchor"
+    );
+}
+
+#[test]
+fn evm_crash_at_each_journal_state_resumes() {
+    need!("ANVIL_URL");
+    let a = env("ANVIL_URL");
+    for state in [
+        State::Prepared,
+        State::Submitted,
+        State::Pending,
+        State::Final,
+    ] {
+        let (key, addr) = evm_key(&a);
+        let confirmations = if state == State::Pending { 1000 } else { 0 };
+        let cfg = evm_cfg(&a, &key, json!({"confirmations": confirmations}));
+        let (k, did) = instance();
+        let rec = record(&k, &did);
+        let mut crash = Crash::new(state);
+        let first = publish_json("base", &cfg, &rec, &mut crash);
+        assert_eq!(first["ok"], false, "{state:?}: {first}");
+        let mut out = publish_json("base", &cfg, &rec, &mut crash.inner);
+        if state == State::Pending {
+            assert_eq!(out["status"], "pending", "{out}");
+            rpc(&a, "anvil_mine", json!([1000]));
+            out = publish_json("base", &cfg, &rec, &mut crash.inner);
+        }
+        assert_eq!(published(&out).status, "final", "{state:?}");
+        assert_eq!(tx_count(&a, &addr), 1, "{state:?}: exactly one anchor");
+    }
+}
+
+#[test]
+fn evm_contract_and_eas_modes() {
+    need!("ANVIL_URL", "ANCHOR_LOG", "EAS_ADDR");
+    let a = env("ANVIL_URL");
+    let (key, addr) = evm_key(&a);
+    let (k, did) = instance();
+    let log = env("ANCHOR_LOG");
+    let rec = record(&k, &did);
+    let r = published(&publish_json(
+        "base",
+        &evm_cfg(&a, &key, json!({"mode": "contract", "contract": log})),
+        &rec,
+        &mut MemJournal::default(),
+    ));
+    let good = evm_trust(&a, &addr, json!({"anchor_log": [log]}));
+    conformance(&r, &good, &evm_trust(&a, &addr, json!({})), false);
+
+    let eas = env("EAS_ADDR");
+    let schema = format!(
+        "0x{}",
+        hex::encode(evm::eas_schema_uid(evm::LEGACY_SCHEMA, &[0u8; 20], true))
+    );
+    let rec = record(&k, &did);
+    let cfg = evm_cfg(
+        &a,
+        &key,
+        json!({"mode": "eas", "contract": eas, "schema_uid": schema}),
+    );
+    let r = published(&publish_json(
+        "base-eas",
+        &cfg,
+        &rec,
+        &mut MemJournal::default(),
+    ));
+    assert!(r.proof["attestation_uid"].as_str().unwrap().len() == 66);
+    let good = evm_trust(
+        &a,
+        &addr,
+        json!({"eas": [{"contract": eas, "schema_uid": schema}]}),
+    );
+    let wrong = evm_trust(
+        &a,
+        &addr,
+        json!({"eas": [{"contract": eas, "schema_uid": format!("0x{}", "00".repeat(32))}]}),
+    );
+    conformance(&r, &good, &wrong, false);
+
+    // Legacy anchors.json entry: tx_hash stored without 0x; and a uid alone.
+    let entry = json!({"artifact_hash": rec.root, "attestation_uid": r.proof["attestation_uid"], "chain_id": 31337, "eas_contract": eas,
+                       "tx_hash": r.proof["tx_hash"].as_str().unwrap().trim_start_matches("0x"), "attester": addr, "schema_uid": schema,
+                       "block_number": r.proof["block_number"], "anchored_at": "2026-12-28T00:00:00+00:00"});
+    let legacy = evm::legacy_receipt(&entry).unwrap();
+    let v = verify(&legacy, &rec.root().unwrap(), &good, false);
+    assert_eq!(v.status, Status::Verified, "{}", v.detail);
+    assert!(v.detail.contains("ids in clear"));
+    let uid_only = evm::legacy_receipt(&json!({"artifact_hash": rec.root, "attestation_uid": r.proof["attestation_uid"], "chain_id": 31337, "eas_contract": eas})).unwrap();
+    assert_eq!(
+        verify(&uid_only, &rec.root().unwrap(), &good, false).status,
+        Status::Verified
+    );
+    assert_eq!(
+        verify(&uid_only, &rec.root().unwrap(), &wrong, false).status,
+        Status::Untrusted
+    );
+    assert_eq!(
+        verify(&uid_only, &Root([7; 32]), &good, false).status,
+        Status::Invalid
+    );
+}
+
+#[test]
+fn evm_budgets_fee_spike_reorg_finality_and_chain_id() {
+    need!("ANVIL_URL_SIDE", "ANVIL_URL_1337");
+    let a = env("ANVIL_URL_SIDE");
+    let (key, addr) = evm_key(&a);
+    let (k, did) = instance();
+    // Budgets: anchors per day, and worst-case fee per day.
+    let mut j = MemJournal::default();
+    let cfg = evm_cfg(&a, &key, json!({"max_anchors_per_day": 1}));
+    published(&publish_json("base", &cfg, &record(&k, &did), &mut j));
+    assert_eq!(
+        publish_json("base", &cfg, &record(&k, &did), &mut j)["error"],
+        "budget_exceeded"
+    );
+    let tight = evm_cfg(&a, &key, json!({"max_fee_per_day_wei": "1000"}));
+    assert_eq!(
+        publish_json(
+            "base",
+            &tight,
+            &record(&k, &did),
+            &mut MemJournal::default()
+        )["error"],
+        "budget_exceeded"
+    );
+    // Fee spike above the per-gas cap: skipped this tick, nothing sent.
+    let n = tx_count(&a, &addr);
+    rpc(
+        &a,
+        "anvil_setNextBlockBaseFeePerGas",
+        json!(["0x2540BE400000"]),
+    );
+    rpc(&a, "evm_mine", json!([]));
+    let capped = evm_cfg(&a, &key, json!({"max_fee_per_gas_wei": "100000000000"}));
+    let out = publish_json(
+        "base",
+        &capped,
+        &record(&k, &did),
+        &mut MemJournal::default(),
+    );
+    assert_eq!(out["error"], "retryable", "{out}");
+    assert_eq!(tx_count(&a, &addr), n);
+    rpc(&a, "anvil_setNextBlockBaseFeePerGas", json!(["0x3B9ACA00"]));
+    rpc(&a, "evm_mine", json!([]));
+
+    // Finality: pending under 3 confirmations; reorged out, then resent with the same bytes.
+    let rec = record(&k, &did);
+    let cfg = evm_cfg(&a, &key, json!({"confirmations": 3}));
+    let snap = rpc(&a, "evm_snapshot", json!([]));
+    let mut j = MemJournal::default();
+    let pending = published(&publish_json("base", &cfg, &rec, &mut j));
+    assert_eq!(pending.status, "pending");
+    let t3 = evm_trust(&a, &addr, json!({"confirmations": 3}));
+    assert_eq!(
+        verify(&pending, &rec.root().unwrap(), &t3, false).status,
+        Status::Pending
+    );
+    let p = build("base", &cfg).unwrap();
+    assert!(matches!(
+        p.refresh(&pending, &mut j).unwrap(),
+        Outcome::Pending(_)
+    ));
+    rpc(&a, "evm_revert", json!([snap]));
+    let v = verify(&pending, &rec.root().unwrap(), &t3, false);
+    assert_eq!(
+        v.status,
+        Status::Pending,
+        "dropped pending tx: {}",
+        v.detail
+    );
+    assert!(
+        p.refresh(&pending, &mut j).is_err(),
+        "refresh never resubmits"
+    );
+    let mut fin_receipt = pending.clone();
+    fin_receipt.status = "final".into();
+    assert_eq!(
+        verify(&fin_receipt, &rec.root().unwrap(), &t3, false).status,
+        Status::Invalid,
+        "reorged-out final receipt"
+    );
+    let resent = published(&publish_json("base", &cfg, &rec, &mut j));
+    assert_eq!(
+        resent.proof["tx_hash"], pending.proof["tx_hash"],
+        "same bytes, same hash"
+    );
+    rpc(&a, "anvil_mine", json!([3]));
+    let fin = published(&publish_json("base", &cfg, &rec, &mut j));
+    assert_eq!(fin.status, "final");
+    assert_eq!(
+        verify(&fin, &rec.root().unwrap(), &t3, false).status,
+        Status::Verified
+    );
+    // The default rule is the `finalized` tag.
+    let tag = evm_trust(&a, &addr, json!({}));
+    let tag = Trust {
+        evm: vec![attestix_anchor::trust::TrustedChain {
+            confirmations: None,
+            ..tag.evm[0].clone()
+        }],
+        ..tag
+    };
+    rpc(&a, "anvil_mine", json!([200]));
+    let v = verify(&fin, &rec.root().unwrap(), &tag, false);
+    assert_eq!(v.status, Status::Verified, "finalized tag: {}", v.detail);
+
+    // Wrong chain id: the publisher refuses; a verifier on the wrong RPC reports Unavailable.
+    let wrong = evm_cfg(&a, &key, json!({"chain_id": 1337}));
+    assert_eq!(
+        publish_json(
+            "base",
+            &wrong,
+            &record(&k, &did),
+            &mut MemJournal::default()
+        )["error"],
+        "permanent"
+    );
+    let other_rpc = evm_trust(&env("ANVIL_URL_1337"), &addr, json!({}));
+    let v = verify(&fin, &rec.root().unwrap(), &other_rpc, false);
+    assert_eq!(v.status, Status::Unavailable, "{}", v.detail);
+    // Hot keys are refused outside test chains.
+    assert!(build(
+        "base",
+        &evm_cfg(
+            &a,
+            &key,
+            json!({"chain_id": 8453, "max_fee_per_day_wei": "1"})
+        )
+    )
+    .err()
+    .unwrap()
+    .contains("test chain"));
+    assert!(build(
+        "base",
+        &json!({"type": "evm", "preset": "base", "signer": "azurekv://v/keys/k"})
+    )
+    .err()
+    .unwrap()
+    .contains("max_fee_per_day_wei"));
+}
+
+// --- Key Vault signer (stub) ---------------------------------------------------------
+
+fn sub_n(s: &[u8]) -> Vec<u8> {
+    let n =
+        hex::decode("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141").unwrap();
+    let mut out = [0u8; 32];
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let d = n[i] as i16 - s[i] as i16 - borrow;
+        borrow = if d < 0 { 1 } else { 0 };
+        out[i] = (d + if d < 0 { 256 } else { 0 }) as u8;
+    }
+    out.to_vec()
+}
+
+/// Managed-identity token endpoint and Key Vault keys API, returning high-s
+/// signatures every other time so the signer must normalise.
+fn kv_stub() -> (String, String) {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    let key = k256::ecdsa::SigningKey::from_slice(&rand32()).unwrap();
+    let addr = format!("0x{}", hex::encode(address_of(key.verifying_key())));
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    std::thread::spawn(move || {
+        let mut flip = false;
+        for mut req in server.incoming_requests() {
+            let auth = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("Authorization"))
+                .map(|h| h.value.to_string());
+            let mut body = String::new();
+            req.as_reader().read_to_string(&mut body).unwrap();
+            let u = req.url().to_string();
+            let resp = if u.starts_with("/metadata/identity/oauth2/token") {
+                json!({"access_token": "stub-token"})
+            } else if auth.as_deref() != Some("Bearer stub-token") {
+                let _ = req.respond(tiny_http::Response::from_string("{}").with_status_code(401));
+                continue;
+            } else if u.starts_with("/keys/anchor/v1abc/sign") {
+                let v: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(v["alg"], "ES256K");
+                let digest = URL_SAFE_NO_PAD
+                    .decode(v["value"].as_str().unwrap())
+                    .unwrap();
+                let (sig, _) = key.sign_prehash_recoverable(&digest).unwrap();
+                let mut raw = sig.to_bytes().to_vec();
+                flip = !flip;
+                if flip {
+                    let hi = sub_n(&raw[32..]);
+                    raw.truncate(32);
+                    raw.extend(hi);
+                }
+                json!({"kid": "x", "value": URL_SAFE_NO_PAD.encode(raw)})
+            } else if u.starts_with("/keys/anchor") {
+                let p = key.verifying_key().to_encoded_point(false);
+                json!({"key": {"kid": "https://vt/keys/anchor/v1abc", "kty": "EC-HSM", "crv": "P-256K",
+                               "x": URL_SAFE_NO_PAD.encode(p.x().unwrap()), "y": URL_SAFE_NO_PAD.encode(p.y().unwrap())}})
+            } else {
+                json!({})
+            };
+            let _ = req.respond(tiny_http::Response::from_string(resp.to_string()));
+        }
+    });
+    (url, addr)
+}
+
+#[test]
+fn key_vault_signer_anchors_with_low_s() {
+    need!("ANVIL_URL");
+    let a = env("ANVIL_URL");
+    let (kv, addr) = kv_stub();
+    std::env::set_var("ATTESTIX_AZUREKV_ENDPOINT", &kv);
+    std::env::set_var("ATTESTIX_AZURE_IMDS_ENDPOINT", &kv);
+    rpc(&a, "anvil_setBalance", json!([addr, "0x56BC75E2D63100000"]));
+    let cfg = json!({"type": "evm", "chain_id": 31337, "rpc_url": a, "signer": "azurekv://testvault/keys/anchor", "allow_private": true,
+                     "confirmations": 0, "timeout_secs": 5});
+    let (k, did) = instance();
+    for _ in 0..4 {
+        let rec = record(&k, &did);
+        let r = published(&publish_json("kv", &cfg, &rec, &mut MemJournal::default()));
+        assert_eq!(r.proof["attester"], json!(addr));
+        assert_eq!(
+            verify(
+                &r,
+                &rec.root().unwrap(),
+                &evm_trust(&a, &addr, json!({})),
+                false
+            )
+            .status,
+            Status::Verified
+        );
+    }
+    assert_eq!(tx_count(&a, &addr), 4);
+}
+
+// --- multi-anchor -------------------------------------------------------------------
+
+#[test]
+fn one_failure_never_blocks_another_and_old_receipts_outlive_config() {
+    let (k, did) = instance();
+    let (url, wdid, _) = witness(vec![did.clone()]);
+    let rec = record(&k, &did);
+    let providers = [
+        (
+            "down",
+            json!({"type": "witness", "url": "http://127.0.0.1:9/v1", "allow_private": true, "timeout_secs": 1}),
+        ),
+        (
+            "bad",
+            json!({"type": "evm", "chain_id": 31337, "signer": "nope"}),
+        ),
+        (
+            "office",
+            json!({"type": "witness", "url": format!("{url}/v1"), "allow_private": true}),
+        ),
+    ];
+    let mut j = MemJournal::default();
+    let outs: Vec<Value> = providers
+        .iter()
+        .map(|(n, c)| publish_json(n, c, &rec, &mut j))
+        .collect();
+    assert_eq!(
+        outs.iter().map(|o| o["ok"] == true).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    // 11: the provider is gone from every config; the receipt still verifies from trust alone.
+    let r: Receipt = serde_json::from_value(outs[2]["receipt"].clone()).unwrap();
+    drop(providers);
+    let v = verify_text(
+        &r.to_json(),
+        &rec.root,
+        &trust(json!({"witness": [{"did": wdid}]})),
+        true,
+    );
+    assert_eq!(v.status, Status::Verified);
+}
+
+#[test]
+fn receipt_parser_never_panics_or_verifies_on_fuzz() {
+    let (k, did) = instance();
+    let rec = record(&k, &did);
+    let base = Receipt::new("witness", "w", &rec, true, serde_json::Map::new()).to_json();
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let t = Trust::default();
+    for _ in 0..20_000 {
+        let mut b = base.clone().into_bytes();
+        for _ in 0..(1 + next() % 4) {
+            let i = (next() as usize) % b.len();
+            b[i] = (next() % 256) as u8;
+        }
+        let s = String::from_utf8_lossy(&b);
+        let v = verify_text(&s, &rec.root, &t, true);
+        assert_ne!(v.status, Status::Verified);
+    }
+}
