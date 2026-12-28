@@ -237,6 +237,8 @@ class AuditEventEmitter:
         it catches a chain cut back together with its stored checkpoint. Chains
         written before checkpoints existed report status ``none``.
         """
+        # Verify what is on disk, not a cached copy (an out-of-band edit must show).
+        getattr(self._repo, "invalidate", lambda _c: None)(AUDIT_COLLECTION)
         records = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
         chain = verify_chain(records)
         problems = [] if chain.valid else [f"Chain BROKEN: {chain.failure_reason}"]

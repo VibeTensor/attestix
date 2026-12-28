@@ -526,6 +526,8 @@ class ProvenanceService:
         """
         problems = []
         prev = self.GENESIS_HASH
+        # Verify what is on disk, not a cached copy (an out-of-band edit must show).
+        getattr(config_module._repo(), "invalidate", lambda _c: None)("provenance")
         data = load_provenance()
         entries = self._entries(data, agent_id)
         public_key = did_key_to_public_key(self._server_did)

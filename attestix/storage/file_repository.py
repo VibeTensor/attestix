@@ -206,15 +206,16 @@ class FileRepository(Repository):
 
     @staticmethod
     def _stat_token(file_path) -> Optional[Tuple[int, ...]]:
-        """``(mtime_ns, size)`` of the document and of its journal, or ``None``."""
+        """``(mtime_ns, ctime_ns, size, inode)`` of the document and of its journal,
+        or ``None``. ctime and inode catch a same-size edit with mtime restored."""
         token: Tuple[int, ...] = ()
         for path in (file_path, _journal_path(file_path)):
             try:
                 st = os.stat(path)
-                token += (st.st_mtime_ns, st.st_size)
+                token += (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
             except OSError:
-                token += (-1, -1)
-        return None if token == (-1, -1, -1, -1) else token
+                token += (-1, -1, -1, -1)
+        return None if all(t == -1 for t in token) else token
 
     def _replay(self, file_path, doc: dict) -> None:
         """Apply the journal lines the document does not include yet.
@@ -284,6 +285,13 @@ class FileRepository(Repository):
         if self._lines[key] >= JOURNAL_COMPACT_LINES:
             self._write_document(file_path, data)
 
+    def invalidate(self, collection: str) -> None:
+        """Drop the cached document, so the next read comes from disk (verify paths).
+        Un-flushed fast-mode writes are kept."""
+        key = str(_resolve(collection)[0])
+        if key not in self._dirty:
+            self._doc_cache.pop(key, None)
+
     @config.storage_transactional
     def compact(self, collection: str) -> None:
         """Fold ``collection``'s journal into its JSON file (backups, erasure)."""
@@ -326,10 +334,12 @@ class FileRepository(Repository):
             if token == self._stat_token(file_path):
                 return doc
         # Cold or stale: read through the shared safe loader (filelock + recovery),
-        # then apply the journal lines appended since the last compaction.
+        # then apply the journal lines appended since the last compaction. Stat
+        # first, so a write racing the read leaves a stale token, not a stale doc.
+        token = self._stat_token(file_path)
         doc = config._safe_load(file_path, default)
         self._replay(file_path, doc)
-        self._doc_cache[key] = (doc, self._stat_token(file_path))
+        self._doc_cache[key] = (doc, token)
         self._dirty.discard(key)
         return doc
 
