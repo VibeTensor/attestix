@@ -1,16 +1,17 @@
 //! Attestix verification core. Pure Rust; the Python bindings below are built by
 //! maturin with `--features python` and imported as `attestix_core`.
 
+pub mod canonical;
 pub mod merkle;
 pub mod privacy;
 pub mod verify;
 
 #[cfg(feature = "python")]
 pub mod python {
-    use crate::{merkle, privacy, verify};
+    use crate::{canonical, merkle, privacy, verify};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
-    use pyo3::types::PyBytes;
+    use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
 
     fn hash(b: &[u8]) -> PyResult<merkle::Hash> {
         b.try_into()
@@ -189,6 +190,133 @@ pub mod python {
         Ok((t, PyBytes::new(py, &p)))
     }
 
+    // Deeper values go to the Python path (and its own recursion limit).
+    const CANONICAL_MAX_DEPTH: usize = 100;
+
+    /// The Attestix canonical bytes of a JSON value, byte-identical to
+    /// `attestix.auth.crypto` (see `canonical.rs`). None when the value holds
+    /// anything but exact dict, list, str, int, float, bool and None, a key that
+    /// is not a str or collides with another after NFC, a non-finite float, a
+    /// lone surrogate or nesting deeper than 100: the Python path then gives
+    /// the bytes or the error.
+    #[pyfunction]
+    fn canonical_json<'py>(
+        py: Python<'py>,
+        value: &Bound<'py, PyAny>,
+    ) -> Option<Bound<'py, PyBytes>> {
+        let mut out = Vec::with_capacity(512);
+        canon(py, value, &mut out, 0, &mut None)?;
+        Some(PyBytes::new(py, &out))
+    }
+
+    /// NFC through Python's own unicodedata, so the Unicode version matches.
+    fn nfc<'py>(
+        py: Python<'py>,
+        s: &Bound<'py, PyString>,
+        normalize: &mut Option<Bound<'py, PyAny>>,
+    ) -> Option<String> {
+        let raw = s.to_str().ok()?;
+        if raw.is_ascii() {
+            return Some(raw.to_owned());
+        }
+        if normalize.is_none() {
+            *normalize = Some(py.import("unicodedata").ok()?.getattr("normalize").ok()?);
+        }
+        let composed = normalize.as_ref()?.call1(("NFC", s)).ok()?;
+        let composed = composed.downcast_exact::<PyString>().ok()?;
+        composed.to_str().ok().map(str::to_owned)
+    }
+
+    fn push_text(out: &mut Vec<u8>, text: &Bound<'_, PyString>) -> Option<()> {
+        out.extend_from_slice(text.to_str().ok()?.as_bytes());
+        Some(())
+    }
+
+    fn canon<'py>(
+        py: Python<'py>,
+        v: &Bound<'py, PyAny>,
+        out: &mut Vec<u8>,
+        depth: usize,
+        normalize: &mut Option<Bound<'py, PyAny>>,
+    ) -> Option<()> {
+        if depth > CANONICAL_MAX_DEPTH {
+            return None;
+        }
+        if v.is_none() {
+            out.extend_from_slice(b"null");
+        } else if v.is_exact_instance_of::<PyBool>() {
+            out.extend_from_slice(if v.is_truthy().ok()? {
+                b"true"
+            } else {
+                b"false"
+            });
+        } else if v.is_exact_instance_of::<PyInt>() {
+            match v.extract::<i64>() {
+                Ok(n) => out.extend_from_slice(n.to_string().as_bytes()),
+                Err(_) => push_text(out, &v.str().ok()?)?,
+            }
+        } else if let Ok(f) = v.downcast_exact::<PyFloat>() {
+            let x = f.value();
+            if !x.is_finite() {
+                return None;
+            }
+            if x == x.trunc() && !(x == 0.0 && x.is_sign_negative()) {
+                // A whole float is written as the integer int(x) gives.
+                if x.abs() < 9.0e18 {
+                    out.extend_from_slice((x as i64).to_string().as_bytes());
+                } else {
+                    push_text(out, &py.get_type::<PyInt>().call1((f,)).ok()?.str().ok()?)?;
+                }
+            } else {
+                // json.dumps writes float.__repr__.
+                push_text(out, &f.repr().ok()?)?;
+            }
+        } else if let Ok(s) = v.downcast_exact::<PyString>() {
+            canonical::push_str(out, &nfc(py, s, normalize)?);
+        } else if let Ok(list) = v.downcast_exact::<PyList>() {
+            out.push(b'[');
+            for (i, item) in list.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                canon(py, &item, out, depth + 1, normalize)?;
+            }
+            out.push(b']');
+        } else if let Ok(dict) = v.downcast_exact::<PyDict>() {
+            let mut items = Vec::with_capacity(dict.len());
+            for (k, val) in dict.iter() {
+                items.push((
+                    nfc(py, k.downcast_exact::<PyString>().ok()?, normalize)?,
+                    val,
+                ));
+            }
+            // Code point order is UTF-8 byte order.
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            if items.windows(2).any(|w| w[0].0 == w[1].0) {
+                return None;
+            }
+            out.push(b'{');
+            for (i, (k, val)) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                canonical::push_str(out, k);
+                out.push(b':');
+                canon(py, val, out, depth + 1, normalize)?;
+            }
+            out.push(b'}');
+        } else {
+            return None;
+        }
+        Some(())
+    }
+
+    /// Ed25519 (strict RFC 8032) over raw bytes; False for malformed input.
+    #[pyfunction]
+    fn ed25519_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+        canonical::ed25519_verify(public_key, message, signature)
+    }
+
     /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("CHECKPOINT_TYPE", verify::CHECKPOINT_TYPE)?;
@@ -208,6 +336,8 @@ pub mod python {
         m.add_function(wrap_pyfunction!(open, m)?)?;
         m.add_function(wrap_pyfunction!(dsse_pae, m)?)?;
         m.add_function(wrap_pyfunction!(dsse_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(canonical_json, m)?)?;
+        m.add_function(wrap_pyfunction!(ed25519_verify, m)?)?;
         Ok(())
     }
 }

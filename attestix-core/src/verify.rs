@@ -63,7 +63,7 @@ fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))
 }
 
-fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
+pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
     let vk = key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
         return Ok(false);
