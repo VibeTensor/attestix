@@ -19,4 +19,5 @@ def test_shim_warns_with_removal_release(name):
             "print('|'.join(str(x.message) for x in w if issubclass(x.category, DeprecationWarning)))\n")
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
-    assert "removed in Attestix 0.7.0" in out.stdout, out.stdout
+    # `main` routes warnings through logging (stderr), so read both streams.
+    assert "removed in Attestix 0.7.0" in out.stdout + out.stderr, (out.stdout, out.stderr)
