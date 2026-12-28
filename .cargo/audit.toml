@@ -1,0 +1,10 @@
+# cargo audit configuration for the Rust workspace.
+[advisories]
+# RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend): curve25519-dalek 4.1.4
+# is the upstream security backport of the 5.1.0 fix (CHANGELOG 4.1.4,
+# issue #934), but the advisory lists only >= 5.1.0 as patched. The 4.x
+# AVX-512 backend is also built only on nightly; this workspace builds on
+# stable (rust-toolchain.toml). ed25519-dalek 3 is blocked by signed_note
+# =0.2.0. Expires 2027-03-31: remove then, or earlier when the advisory lists
+# 4.1.4 as patched or the workspace moves to curve25519-dalek 5.
+ignore = ["RUSTSEC-2026-0620"]
