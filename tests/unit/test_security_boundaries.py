@@ -98,7 +98,8 @@ def test_broken_chain_minted_earlier_is_rejected(delegation_service, claim, valu
     child = delegation_service.create_delegation("B", "D", ["read"], parent_token=root["token"])
     claims = jwt.decode(child["token"], options={"verify_signature": False})
     claims[claim] = value
-    forged = jwt.encode(claims, delegation_service._private_key, algorithm="EdDSA")
+    from attestix.services.delegation_service import _jws
+    forged = _jws(claims, delegation_service._signer)
     assert delegation_service.verify_delegation(child["token"])["valid"] is True
     assert delegation_service.verify_delegation(forged)["valid"] is False
 

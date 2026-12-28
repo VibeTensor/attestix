@@ -16,6 +16,7 @@ from attestix.auth.crypto import (
     did_key_fragment,
     verify_json_signature,
     did_key_to_public_key,
+    key_alg,
 )
 from attestix.auth.token_parser import extract_identity_from_token
 from attestix.config import (
@@ -27,7 +28,8 @@ from attestix.config import (
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.services.credential_service import known_revoked_ids, status_revoked
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
+from attestix.signing import history as key_history
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -53,12 +55,12 @@ class IdentityService:
         # in-process Ed25519 signer, which wraps load_or_create_signing_key and
         # reproduces v0.3.0 signatures byte-for-byte. Passing an alternate Signer
         # (e.g. KMS) swaps the backend with no change to this method's signature.
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="credentials")
         self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context. The
         # emitter is a side channel (see audit.service_hook); tenant defaults to
         # "default" so single-tenant self-host behavior is byte-identical.
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
 
     def _signable_payload(self, uait: dict) -> dict:
@@ -130,6 +132,8 @@ class IdentityService:
             "issuer": {
                 "name": issuer_name or "self",
                 "did": self._server_did,
+                # Absent means EdDSA, so 0.6 tokens stay byte-identical.
+                **({"alg": self._signer.alg} if self._signer.alg != "EdDSA" else {}),
             },
             "created_at": now.isoformat(),
             "expires_at": expires_at,
@@ -316,10 +320,12 @@ class IdentityService:
         if signature:
             signable = self._signable_payload(agent)
             try:
-                server_pub = did_key_to_public_key(self._server_did)
-                checks["signature_valid"] = verify_json_signature(
-                    server_pub, signable, signature
-                )
+                issuer = agent.get("issuer") or {}
+                server_pub = key_history.trusted_key(
+                    issuer.get("did"), agent.get("created_at"), "credentials", self._server_did)
+                checks["signature_valid"] = server_pub is not None and (
+                    issuer.get("alg", "EdDSA") == key_alg(server_pub)
+                ) and verify_json_signature(server_pub, signable, signature)
             except ValueError:
                 checks["signature_valid"] = False
             except Exception as e:

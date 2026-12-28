@@ -1106,5 +1106,106 @@ def export_cmd(output_path, fmt, agent_id, workspace, include_anchors, include_a
     )
 
 
+# --- keys (docs/keys.md) ---
+
+
+@cli.group()
+def keys():
+    """Signing keys: show, upgrade the key file, rotate, key history."""
+
+
+@keys.command(name="show")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def keys_show(as_json):
+    """The key each purpose signs with (no private material is read out)."""
+    from attestix.signing import PURPOSES, resolve_reference, select_signer
+
+    rows = []
+    for purpose in PURPOSES:
+        ref = resolve_reference(purpose)[0]
+        try:
+            s = select_signer(purpose=purpose)
+            info = s.describe() if hasattr(s, "describe") else {"did": s.did, "alg": s.alg, "provider": "inprocess"}
+            rows.append({"purpose": purpose, "reference": ref, **info})
+        except Exception as e:
+            rows.append({"purpose": purpose, "reference": ref, "error": str(e)})
+    if as_json:
+        _print_json(rows)
+        return
+    for r in rows:
+        click.echo(f"  {r['purpose']:<12} {r['reference']:<28} {r.get('alg', ''):<6} {r.get('did') or r.get('error')}")
+
+
+@keys.command(name="upgrade")
+@click.option("--path", "key_path", default=None, help="Key file (default: the signing key file).")
+def keys_upgrade(key_path):
+    """Rewrite a local key file in the v2 format (Argon2id, random salt).
+
+    The new file must decrypt to the same key before it replaces the old one.
+    Needs ATTESTIX_KEY_PASSWORD (or [keys] password)."""
+    import attestix_core
+    from attestix import config
+    from attestix.signing import _password, _tables
+
+    path = key_path or str(config.SIGNING_KEY_FILE)
+    password = _password(_tables(None)[0])
+    if not password:
+        _error("set ATTESTIX_KEY_PASSWORD (or [keys] password) first")
+    try:
+        with config.storage_transaction():
+            changed = attestix_core.keys.upgrade_local(path, password)
+    except RuntimeError as e:
+        _error(str(e))
+    _success(f"{path}: upgraded to v2" if changed else f"{path}: already v2, nothing to do")
+
+
+@keys.command(name="rotate")
+@click.option("--purpose", "purposes", multiple=True, help="Purpose(s) to rotate (default: all).")
+@click.option("--to", "new_ref", required=True, help="Provider reference of the new key, e.g. local:/path/new.json.")
+@click.option("--alg", default="EdDSA", type=click.Choice(["EdDSA", "ES256"]), show_default=True,
+              help="Algorithm when a new local key file is created.")
+def keys_rotate(purposes, new_ref, alg):
+    """Rotate to a new key: the history entry is signed by the outgoing and the
+    incoming key. Then point the purpose's configuration at the new reference."""
+    from attestix.signing import PURPOSES, select_signer
+    from attestix.signing import history
+
+    purposes = list(purposes) or list(PURPOSES)
+    try:
+        olds = {p: select_signer(purpose=p) for p in purposes}
+        if len({o.did for o in olds.values()}) != 1:
+            _error("these purposes use different keys now; rotate them one at a time")
+        from attestix.signing import ProviderSigner, _open, resolve_reference
+
+        ref, opts, _ = resolve_reference(None, {"signer": new_ref})
+        new = ProviderSigner(_open(ref, {**opts, "alg": alg}, None, "config"), reference=ref)
+        entry = history.rotate(next(iter(olds.values())), new, purposes)
+    except Exception as e:
+        _error(str(e))
+    _success(f"rotated {', '.join(purposes)} to {entry['did']} ({entry['alg']}) from {entry['valid_from']}")
+    _warn(f"now set the key reference for {', '.join(purposes)} to {new_ref!r} "
+          "(ATTESTIX_SIGNER[_PURPOSE] or [keys.<purpose>] provider)")
+
+
+@keys.command(name="history")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def keys_history(as_json):
+    """The published key history, verified (signatures and chain)."""
+    from attestix.signing import history
+
+    try:
+        rows = history.describe()
+    except history.KeyHistoryError as e:
+        _error(f"key history does not verify: {e}")
+    if as_json:
+        _print_json(rows)
+        return
+    if not rows:
+        click.echo("  no key history yet (one key for every purpose)")
+    for r in rows:
+        click.echo(f"  {r['purpose']:<12} {r['alg']:<6} {r['provider']:<14} {r['valid_from']} -> "
+                   f"{r['valid_to'] or 'now'}  {r['did']}")
+
+
 if __name__ == "__main__":
     cli()

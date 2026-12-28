@@ -17,9 +17,10 @@ from attestix.audit import checkpoint as cp
 from attestix.audit import privacy
 from attestix import config as config_module
 from attestix.config import load_provenance, save_provenance
-from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
+from attestix.auth.crypto import key_alg, verify_json_signature
+from attestix.signing import history as key_history
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -41,13 +42,13 @@ class ProvenanceService:
     ):
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0).
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="log")
         self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context. NOTE:
         # this service keeps its OWN hash-chained `audit_log` (Article 12) intact;
         # the shared AuditEvent emission here is the additive structured-audit
         # side channel and does not replace the existing provenance chain.
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
         self._privacy = privacy_policy or privacy.PrivacyPolicy.from_env()
 
@@ -256,6 +257,7 @@ class ProvenanceService:
                 "human_override": human_override,
                 "timestamp": now,
                 "logged_by": self._server_did,
+                **({"alg": self._signer.alg} if self._signer.alg != "EdDSA" else {}),
                 cp.REQUIRED_FIELD: True,
             }
             payload = sealed = None
@@ -530,7 +532,6 @@ class ProvenanceService:
         getattr(config_module._repo(), "invalidate", lambda _c: None)("provenance")
         data = load_provenance()
         entries = self._entries(data, agent_id)
-        public_key = did_key_to_public_key(self._server_did)
         for i, entry in enumerate(entries):
             where = f"entry {i} ({entry.get('log_id', 'N/A')})"
             body = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
@@ -539,22 +540,29 @@ class ProvenanceService:
             if self._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
                 problems.append(f"Hash mismatch at {where}")
             try:
-                signed = verify_json_signature(
-                    public_key, {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"]
-                )
+                # The key this server used for logs at the entry's time (key history).
+                public_key = key_history.trusted_key(
+                    entry.get("logged_by"), entry.get("timestamp"), "log", self._server_did,
+                    # private entries carry a floored time bucket
+                    slack_seconds=86400 if "commitment" in entry else 0)
+                signed = public_key is not None and entry.get("alg", "EdDSA") == key_alg(public_key) \
+                    and verify_json_signature(
+                        public_key, {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"]
+                    )
             except Exception:
                 signed = False
             if not signed:
                 problems.append(f"Invalid signature at {where}")
             prev = entry.get("chain_hash")
         log_id = cp.log_id_for(entries)
+        stored_cp = cp.find(data.get("checkpoints", []), agent_id)
         stored = cp.verify_checkpoint(
-            cp.find(data.get("checkpoints", []), agent_id), self._server_did, log_id, entries
+            stored_cp, cp.trusted_signer(stored_cp, self._server_did), log_id, entries
         )
         result = {"checkpoint": stored}
         if external_checkpoint is not None:
             result["external_checkpoint"] = cp.verify_checkpoint(
-                external_checkpoint, self._server_did, log_id, entries
+                external_checkpoint, cp.trusted_signer(external_checkpoint, self._server_did), log_id, entries
             )
         for name, report in result.items():
             if report["status"] in cp.FAILED:

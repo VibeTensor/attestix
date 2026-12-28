@@ -35,7 +35,9 @@ def _mint(svc, claims):
             "att": CAP, "prf": [], "typ": "ucan/delegation"}
     body.update(claims)
     body.setdefault("sub", body.get("aud"))
-    return jwt.encode(body, svc._private_key, algorithm="EdDSA", headers={"typ": "JWT", "ucv": "0.9.0"})
+    # The service holds no private key since 0.7.0: sign through its signer.
+    from attestix.services.delegation_service import _jws
+    return _jws(body, svc._signer)
 
 
 class TestRootPrincipal:

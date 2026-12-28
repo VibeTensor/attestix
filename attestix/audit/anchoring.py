@@ -177,10 +177,18 @@ def origin(signer, cfg: Optional[dict] = None) -> str:
     return (cfg or {}).get("anchoring", {}).get("origin") or f"attestix/{signer.did}"
 
 
+def _ed25519_only(signer) -> None:
+    if getattr(signer, "alg", "EdDSA") != "EdDSA":
+        raise ValueError(
+            f"the deployment log is a C2SP signed note, which Attestix signs with Ed25519 only; "
+            f"the log key is {signer.alg}. Configure an EdDSA key for [keys.log] to anchor.")
+
+
 def log_vkey(signer, cfg: Optional[dict] = None) -> str:
     """C2SP verifier key of the deployment log, for witnesses and trust files."""
     from attestix.auth.crypto import public_key_to_bytes
 
+    _ed25519_only(signer)
     return _native().log_vkey(origin(signer, cfg), public_key_to_bytes(signer.public_key()))
 
 
@@ -195,6 +203,7 @@ def deployment_checkpoint(data: dict, signer, cfg: Optional[dict] = None) -> dic
     publish input ``{"checkpoint", "index", "leaves"}`` for the newest tick."""
     from attestix.auth.crypto import public_key_to_bytes
 
+    _ed25519_only(signer)
     leaves = tick_roots(data)
     body = _native().checkpoint_body(origin(signer, cfg), leaves)
     note = _native().checkpoint_note(body, public_key_to_bytes(signer.public_key()), signer.sign_bytes(body))

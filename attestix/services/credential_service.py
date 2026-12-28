@@ -34,7 +34,8 @@ from attestix.config import (
     save_credentials, save_status_list,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
+from attestix.signing import history as key_history
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -188,11 +189,11 @@ class CredentialService:
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0). An injected Signer (e.g.
         # KMS) swaps the backend with no change to public method signatures.
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="credentials")
         self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
         # Where outsiders fetch this instance's signed revocation list.
         self.status_list_url = status_list_url or config.STATUS_LIST_URL
@@ -299,7 +300,7 @@ class CredentialService:
 
             # Create Ed25519Signature2020 proof (exclude mutable fields)
             proof_payload = {k: v for k, v in credential.items() if k not in self.MUTABLE_FIELDS}
-            signature = self._signer.sign(proof_payload)
+            signature = self._eddsa_signer().sign(proof_payload)
 
             credential["proof"] = {
                 "type": "Ed25519Signature2020",
@@ -513,7 +514,7 @@ class CredentialService:
 
             # Sign the presentation (includes challenge/domain for replay protection)
             proof_payload = {k: v for k, v in vp.items() if k != "proof"}
-            signature = self._signer.sign(proof_payload)
+            signature = self._eddsa_signer().sign(proof_payload)
 
             vp["proof"] = {
                 "type": "Ed25519Signature2020",
@@ -542,6 +543,18 @@ class CredentialService:
         if isinstance(issuer, dict):
             return issuer.get("id", "")
         return issuer or ""
+
+    def _eddsa_signer(self) -> Signer:
+        """The signer, refused loudly unless it is Ed25519: every credential proof
+        suite here (Ed25519Signature2020, eddsa-jcs-2022) is EdDSA, and an ES256
+        signature under those names would be mislabelled. ecdsa-jcs-2019 is not
+        implemented yet."""
+        if self._signer.alg != "EdDSA":
+            raise ValueError(
+                f"credentials need an EdDSA key: the configured credentials key is {self._signer.alg}, "
+                "and ecdsa-jcs-2019 (P-256 Data Integrity) is not implemented. Configure an Ed25519 "
+                "key for [keys.credentials] (local, vault-transit, pkcs11, awskms or gcpkms).")
+        return self._signer
 
     def _verify_proof_bound(self, expected_did: str, proof: dict, payload: dict) -> bool:
         """Verify ``proof.proofValue`` over ``payload`` against ``expected_did``.
@@ -595,8 +608,12 @@ class CredentialService:
                     # Presentations are signed by the server on behalf of the
                     # holder; the server DID is the trust anchor, not the
                     # attacker-controlled verificationMethod.
+                    signer_did = str(proof.get("verificationMethod", "")).split("#")[0]
+                    if key_history.trusted_key(signer_did, proof.get("created"), "credentials",
+                                               self._server_did) is None:
+                        signer_did = self._server_did  # an older key only per the key history
                     checks["vp_signature_valid"] = self._verify_proof_bound(
-                        self._server_did, proof, proof_payload
+                        signer_did, proof, proof_payload
                     )
                 except Exception:
                     checks["vp_signature_valid"] = False
@@ -771,7 +788,7 @@ class CredentialService:
         if proof_type == EDDSA_JCS_2022:
             proof["@context"] = document["@context"]
         data = vc.signing_input(_json(document), _json(proof))
-        proof["proofValue"] = vc.encode_proof_value(proof_type, self._signer.sign_bytes(data))
+        proof["proofValue"] = vc.encode_proof_value(proof_type, self._eddsa_signer().sign_bytes(data))
         return {**document, "proof": proof}
 
     @staticmethod
