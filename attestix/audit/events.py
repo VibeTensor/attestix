@@ -50,6 +50,11 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+#: Action of the chained record ``purge_agent_data`` writes for the events it
+#: erased; its ``change_digest`` pins their ids (see AuditEventEmitter.verify).
+ERASURE_ACTION = "audit.erase"
+
+
 def compute_change_digest(before: Optional[dict], after: Optional[dict]) -> str:
     """SHA-256 over the JCS-canonical form of ``{before?, after}`` (data-model §4).
 
