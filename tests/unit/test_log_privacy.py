@@ -448,7 +448,7 @@ class TestPurgeShredsInsteadOfDeleting:
 
     def test_revocations_are_honoured_after_purge_with_logs(self, svc, identity_service,
                                                             credential_service, delegation_service):
-        agent = identity_service.create_identity("A", "mcp")["agent_id"]
+        agent = identity_service.create_identity("A", "mcp", capabilities=["read"])["agent_id"]
         credential = credential_service.issue_credential(agent, "Test", "i", {})
         credential_service.revoke_credential(credential["id"], "r")
         delegation = delegation_service.create_delegation(agent, "B", ["read"])
