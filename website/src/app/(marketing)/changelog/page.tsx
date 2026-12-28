@@ -17,7 +17,7 @@ interface Release {
 const RELEASES: Release[] = [
   {
     version: "0.6.0",
-    date: "Unreleased",
+    date: "2026-12-29",
     headline: "VC 2.0 credentials, signed log checkpoints, optional anchoring and evidence export",
     items: [
       "Credentials default to VC 2.0 with eddsa-jcs-2022 and a signed status list; the VC 1.1 suite is legacy, still issued on request and verified",
