@@ -32,6 +32,7 @@ def tmp_attestix(tmp_path, monkeypatch):
         "DELEGATIONS_FILE",
         "COMPLIANCE_FILE",
         "CREDENTIALS_FILE",
+        "STATUS_LIST_FILE",
         "PROVENANCE_FILE",
         "ANCHORS_FILE",
         "AUDIT_FILE",

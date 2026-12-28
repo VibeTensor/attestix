@@ -30,7 +30,8 @@ from attestix.auth.crypto import (
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix import config
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, save_credentials,
+    CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, load_status_list,
+    save_credentials, save_status_list,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
@@ -751,8 +752,9 @@ class CredentialService:
 
     def _allocate_status_index(self) -> int:
         """A random unused list index (W3C herd privacy), recorded before issuance."""
-        data = load_credentials()
-        state = data.setdefault("status_list", {"allocated": [], "revoked": []})
+        # ponytail: the allocated set is read and written whole (ints only); keep a
+        # counter with a keyed permutation instead if lists ever rotate past one.
+        state = load_status_list()
         taken = set(state["allocated"])
         if len(taken) >= STATUS_LIST_BITS:
             raise RuntimeError("The status list is full")
@@ -760,7 +762,7 @@ class CredentialService:
         while index in taken:
             index = secrets.randbelow(STATUS_LIST_BITS)
         state["allocated"].append(index)
-        save_credentials(data)
+        save_status_list(state)
         return index
 
     def _issue_vc2(self, cred_id, vc_type, issuer_name, subject_id, claims,
@@ -793,7 +795,7 @@ class CredentialService:
         """
         if proof_type not in VC2_PROOF_TYPES:
             raise ValueError(f"Unsupported proof_type {proof_type!r}")
-        revoked = load_credentials().get("status_list", {}).get("revoked", [])
+        revoked = load_status_list().get("revoked", [])
         now = datetime.now(timezone.utc).replace(microsecond=0)
         url = self.status_list_url
         document = {
@@ -817,10 +819,11 @@ class CredentialService:
         entry = cred["credentialStatus"]
         if entry.get("statusListCredential") != self.status_list_url:
             return {"error": f"Credential {credential_id} is on a list this instance does not keep"}
-        state = data.setdefault("status_list", {"allocated": [], "revoked": []})
+        state = load_status_list()
         index = int(entry["statusListIndex"])
         if index not in state["revoked"]:
             state["revoked"].append(index)
+            save_status_list(state)
         data["revoked_ids"] = sorted({*data.get("revoked_ids", []), credential_id})
         save_credentials(data)
         safe_emit(

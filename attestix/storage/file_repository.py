@@ -38,6 +38,8 @@ _FILE_REPOSITORIES = WeakSet()
 _COLLECTIONS = {
     "identities": ("IDENTITIES_FILE", "agents", {"agents": []}),
     "credentials": ("CREDENTIALS_FILE", "credentials", {"credentials": []}),
+    # 0.6.0: VC 2.0 status list indexes (ints only), so issuing appends.
+    "status_list": ("STATUS_LIST_FILE", "allocated", {"allocated": [], "revoked": []}),
     "delegations": ("DELEGATIONS_FILE", "delegations", {"delegations": []}),
     "compliance": (
         "COMPLIANCE_FILE",

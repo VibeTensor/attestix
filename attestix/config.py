@@ -31,6 +31,9 @@ REPUTATION_FILE = DATA_DIR / "reputation.json"
 DELEGATIONS_FILE = DATA_DIR / "delegations.json"
 COMPLIANCE_FILE = DATA_DIR / "compliance.json"
 CREDENTIALS_FILE = DATA_DIR / "credentials.json"
+# VC 2.0 revocation list state (allocated and revoked indexes), kept apart from
+# credentials.json so issuance appends instead of rewriting the store (#108).
+STATUS_LIST_FILE = DATA_DIR / "status_list.json"
 PROVENANCE_FILE = DATA_DIR / "provenance.json"
 ANCHORS_FILE = DATA_DIR / "anchors.json"
 # v0.4.0 extensibility layer (US2 structured audit events, US3 idempotency keys).
@@ -285,6 +288,14 @@ def append_credential(credential: dict) -> dict:
     unchanged (the record is written verbatim, no tenant tagging).
     """
     return _repo().append_to_document("credentials", credential)
+
+
+def load_status_list() -> dict:
+    return _repo().load_document("status_list")
+
+
+def save_status_list(data: dict):
+    _repo().save_document("status_list", data)
 
 
 # --- Provenance storage ---
