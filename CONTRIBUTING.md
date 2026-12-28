@@ -8,6 +8,7 @@ Thank you for your interest in contributing to Attestix. This guide covers how t
 
 - Python 3.11+
 - Git
+- Rust through rustup, for the native core (`crates/attestix-py`). `rust-toolchain.toml` pins Rust 1.100.1; rustup installs it on first use. With an offline or read-only rustup, set `RUSTUP_TOOLCHAIN=1.100.1-x86_64-unknown-linux-gnu` (your platform's triple).
 
 ### Setup
 

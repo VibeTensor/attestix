@@ -110,6 +110,8 @@ Language-specific verifier repositories share conformance fixtures, but their tr
 and delegation-chain checks differ. Read each verifier README and pin a reviewed version.
 Cryptographic validity is separate from issuer trust, authorization, revocation and replay policy.
 
+Python 0.6.0 issues VC 2.0 credentials (`eddsa-jcs-2022`) by default. The JS, Go, Rust, Java and R verifiers below check only the legacy `Ed25519Signature2020` suite and reject VC 2.0; for them, issue with `vc_version="1.1"` (see the [upgrade guide](docs/migration-0.6.0.md)).
+
 | Language | Install | Status |
 |----------|---------|--------|
 | **Python** | `pip install attestix==0.6.0` | PyPI 0.6.0 published; verify release files |

@@ -7,6 +7,8 @@ description: VC 2.0 credentials by default, the flat modules removed in 0.7.0, a
 
 Attestix 0.6.0 needs Python 3.11 or later and installs one native dependency, `attestix-core` (Rust; wheels for Linux, macOS and Windows on x86_64 and arm64). Pin the version you reviewed: `pip install attestix==0.6.0`.
 
+**Before you upgrade:** new credentials are VC 2.0 (`eddsa-jcs-2022`), which the Attestix JS, Go, Rust, Java and R SDKs cannot verify yet (they reject it). If any of your verifiers uses one of them, issue with `vc_version="1.1"` (section 1).
+
 ## 1. Credentials are VC 2.0 by default
 
 New credentials use the W3C VC Data Model 2.0 with an `eddsa-jcs-2022` Data Integrity proof:
@@ -29,9 +31,13 @@ What to check in your code:
 
 Existing credentials are not changed and keep verifying. Legacy verification has no end date.
 
+Two limits in 0.6.0: a presentation is still signed in the legacy envelope (`Ed25519Signature2020` over the VC 1.1 context), also when it carries VC 2.0 credentials; and a bundle export does not carry the revocation of a VC 2.0 credential revoked on this instance (that bit lives in this instance's status list, which a verifier of the imported copy needs).
+
 ## 2. Flat compatibility modules are removed in 0.7.0
 
 `import services`, `from config import ...`, `uvicorn api.main:app` and the other 12 top-level names still work in 0.6.0 and warn that they are removed in 0.7.0. Move to `attestix.<name>` now (see the [namespace migration guide](https://attestix.io/docs/guides/migration-v0.4.0-namespace)). Run your tests with `-W error::DeprecationWarning` to find the imports.
+
+The wheel installs these 14 modules at the top level of site-packages, so they can shadow your own modules with the same name (`config`, `cli`, `main` and the rest): keep your own package names distinct, or import them by package path.
 
 ## 3. New commands
 
@@ -59,7 +65,7 @@ Back up `<name>.json.journal` and `.log_keys.json` (the private log keys) togeth
 
 A checkpoint stored next to a log stops a cut of the log. It cannot stop a rollback of the log and its checkpoint together to an earlier consistent state: cutting a journal at a line boundary, deleting it, or restoring a `.json.bak` copy all still verify. Only a checkpoint kept off the host (`attestix audit --export-checkpoint`, or anchoring) detects that. `log_action` refuses to write to a log that fails its checkpoint; restore the log and its checkpoint from a backup.
 
-Revocation lists for VC 2.0 are served at `GET /v1/status-lists/revocation`; set `ATTESTIX_STATUS_LIST_URL` to the public URL of that route before issuing, because the URL is written into every credential. The default points at localhost, so outside verifiers cannot reach it. Each credential keeps the URL it was issued with: after a change it stays revocable, and you can route the earlier URL to `GET /v1/status-lists/revocation?url=<earlier URL>` so outside verifiers can still check it.
+Revocation lists for VC 2.0 are served at `GET /v1/status-lists/revocation`; set `ATTESTIX_STATUS_LIST_URL` to the public URL of that route before issuing, because the URL is written into every credential. The default points at localhost, so outside verifiers cannot reach it; while it is unset, the REST API warns at start and every VC 2.0 issuance logs a warning (0.7.0 will refuse to issue). Each credential keeps the URL it was issued with: after a change it stays revocable, and you can route the earlier URL to `GET /v1/status-lists/revocation?url=<earlier URL>` so outside verifiers can still check it.
 
 ## 6. Docker
 
