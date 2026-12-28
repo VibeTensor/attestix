@@ -190,3 +190,14 @@ def test_pinned_root_list(svc):
     result = outsider().verify_credential_external(
         cred, status_lists={URL: pinned}, trusted_root_issuer=root._server_did, trusted_root_status_list=URL)
     assert result["revocation_status"] == "not_revoked" and result["valid"] is True
+
+
+def test_outsider_with_the_same_list_url_does_not_use_its_own_list(svc):
+    # Two instances left on the same (default) list URL: the outsider must not
+    # sign its own list and read the issuer's bit from it.
+    cred = issue(svc)
+    from attestix.signing import InProcessSigner as _S
+    key, _ = generate_ed25519_keypair()
+    twin = CredentialService(signer=_S(key, public_key_to_did_key(key.public_key())), status_list_url=URL)
+    r = twin.verify_credential_external(cred)
+    assert r["valid"] is True and r["revocation_status"] == "unknown", r
