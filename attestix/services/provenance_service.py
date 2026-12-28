@@ -225,6 +225,21 @@ class ProvenanceService:
                     f"Must be one of: {', '.join(sorted(VALID_ACTION_TYPES))}"
                 }
 
+            # Read the live document (no copy). Check the stored checkpoint first:
+            # signing a fresh one over a cut or edited log would make it verify.
+            repo = config_module._repo()
+            data = repo.peek_document("provenance")
+            agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+            stored = cp.verify_checkpoint(cp.find(data.get("checkpoints", []), agent_id),
+                                          self._server_did, cp.log_id_for(agent_log), agent_log)
+            if stored["status"] in cp.FAILED:
+                return {
+                    "error": f"The action log of {agent_id} fails its checkpoint "
+                             f"({stored['status'].upper()}: {stored['detail']}); nothing was written. "
+                             "Restore the log and its checkpoint from a backup, then run attestix audit.",
+                    "checkpoint_status": stored["status"],
+                }
+
             log_id = f"audit:{uuid.uuid4().hex[:12]}"
             now = datetime.now(timezone.utc).isoformat()
 
@@ -256,21 +271,17 @@ class ProvenanceService:
             else:
                 log_entry.update(text)
 
-            # Hash-chain: link this entry to the previous one for tamper evidence.
-            # Read the live document (no copy) and persist only this change as
-            # one journal append, not a rewrite of the whole log.
-            repo = config_module._repo()
-            data = repo.peek_document("provenance")
-            prev_hash = self._get_last_chain_hash(data.get("audit_log", []), agent_id)
+            # Hash-chain: link this entry to the previous one for tamper evidence,
+            # and persist only this change as one journal append.
+            prev_hash = self._get_last_chain_hash(agent_log, agent_id)
             log_entry["prev_hash"] = prev_hash
             log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
 
             signable = {k: v for k, v in log_entry.items() if k != "signature"}
             log_entry["signature"] = self._signer.sign(signable)
 
-            # Sign a fresh checkpoint over the agent's whole log, so cutting the
-            # newest entry off is detected (the chain alone cannot show it).
-            agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+            # Sign a fresh checkpoint over the agent's whole (verified) log, so
+            # cutting the newest entry off is detected (the chain alone cannot).
             agent_log.append(log_entry)
             ops = [["append", "audit_log", log_entry]]
             if sealed is not None:
