@@ -272,6 +272,10 @@ class DelegationService:
 
             now = int(time.time())
             exp = int(now + expiry_hours * 3600)
+            if parent_token is not None:
+                # A child may not outlive its parent (UCAN 0.9 time bounds).
+                parent_exp = datetime.fromisoformat(parent_result["expires_at"]).timestamp()
+                exp = min(exp, int(parent_exp))
             jti = secrets.token_urlsafe(16)
 
             payload = {
@@ -345,6 +349,8 @@ class DelegationService:
         _seen: Optional[set] = None,
         expected_audience: Optional[str] = None,
         _store: Optional[dict] = None,
+        expected_root: Optional[str] = None,
+        on_unknown_revocation: str = "accept",
     ) -> dict:
         """Verify a UCAN delegation token.
 
@@ -365,7 +371,17 @@ class DelegationService:
                 recursion on malicious/looped proof chains.
             _store: Internal. The jtis known to the store, read once per
                 call (not per hop) and only once a signature has verified.
+            expected_root: The principal the receiver expects at the root of
+                the chain. The root principal is taken from the signed chain,
+                never from what an agent wrote; a different root is refused.
+                The result always reports ``root_principal`` and ``lineage``.
+            on_unknown_revocation: ``"accept"`` (default, as before) or
+                ``"refuse"``. A token this store has no record of has revocation
+                status ``unknown``; with ``"refuse"`` such a chain is invalid
+                with reason code ``revocation_status_indeterminate``.
         """
+        if on_unknown_revocation not in ("accept", "refuse"):
+            return {"valid": False, "reason": "on_unknown_revocation must be 'accept' or 'refuse'"}
         # Track jtis seen in this verification run to prevent cycles.
         if _seen is None:
             _seen = set()
@@ -424,6 +440,9 @@ class DelegationService:
             # this token to downstream consumers who rely on the chain
             # for authority. Any invalid ancestor invalidates the whole
             # chain.
+            root_principal = claims.get("delegator")
+            lineage = []
+            chain_status = "not_revoked" if record else "unknown"
             for parent_token in claims.get("prf", []):
                 parent_result = self.verify_delegation(parent_token, _seen=_seen, _store=_store)
                 if not parent_result.get("valid"):
@@ -453,6 +472,26 @@ class DelegationService:
                         "valid": False,
                         "reason": "Broken proof chain: capabilities exceed the parent's",
                     }
+                root_principal = parent_result.get("root_principal")
+                lineage = list(parent_result.get("lineage") or [])
+                if parent_result.get("chain_revocation_status") == "unknown":
+                    chain_status = "unknown"
+
+            if jti:
+                lineage.append(jti)
+            if on_unknown_revocation == "refuse" and chain_status == "unknown":
+                return {
+                    "valid": False,
+                    "reason": "Revocation status indeterminate: a token in the chain is unknown to this store",
+                    "reason_code": "revocation_status_indeterminate",
+                }
+            if expected_root is not None and root_principal != expected_root:
+                return {
+                    "valid": False,
+                    "reason": "Root principal of the chain is not the expected principal",
+                    "reason_code": "root_principal_mismatch",
+                    "root_principal": root_principal,
+                }
 
             return {
                 "valid": True,
@@ -461,6 +500,9 @@ class DelegationService:
                 "audience": claims.get("aud"),
                 "audience_checked": expected_audience is not None,
                 "revocation_status": "not_revoked" if record else "unknown",
+                "chain_revocation_status": chain_status,
+                "root_principal": root_principal,
+                "lineage": lineage,
                 "capabilities": claims.get("att", []),
                 "proof_chain": claims.get("prf", []),
                 "issued_at": datetime.fromtimestamp(
