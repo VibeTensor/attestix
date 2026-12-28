@@ -278,18 +278,24 @@ class ProvenanceService:
             ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
                 "agent_id": agent_id,
                 "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
+            # The action log is itself the audit record: write its audit.json
+            # event first and fail the call if that is impossible (a full disk
+            # can let the small journal line through while the event fails),
+            # so no committed entry is left without its event.
+            if self._emitter is not None:
+                self._emitter.emit(
+                    action="provenance.log_action",
+                    target_id=log_id,
+                    target_collection="provenance",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"log_id": log_id, "agent_id": agent_id,
+                           "action_type": action_type},
+                )
+            # ponytail: a failure after the event leaves an event for an entry that
+            # was never stored (reported as an error); one shared transaction log
+            # for both documents is the storage-stage fix (S5).
             repo.apply_ops("provenance", ops)
-
-            safe_emit(
-                self._emitter,
-                action="provenance.log_action",
-                target_id=log_id,
-                target_collection="provenance",
-                actor=self._server_did,
-                tenant_id=self._tenant_id,
-                after={"log_id": log_id, "agent_id": agent_id,
-                       "action_type": action_type},
-            )
 
             return {**log_entry, "payload": payload} if payload is not None else log_entry
         except Exception as e:
