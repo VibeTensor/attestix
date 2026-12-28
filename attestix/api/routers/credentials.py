@@ -124,10 +124,17 @@ def verify_credential_external(
 @router.get("/status-lists/revocation")
 def revocation_status_list(
     proof_type: Literal["eddsa-jcs-2022", "Ed25519Signature2020"] = "eddsa-jcs-2022",
+    url: Optional[str] = None,
     svc: CredentialService = Depends(get_credential_service),
 ):
-    """This instance's signed Bitstring Status List. Public: verifiers need no key."""
-    return svc.status_list_credential(proof_type=proof_type)
+    """This instance's signed Bitstring Status List. Public: verifiers need no key.
+
+    ``url`` selects the list of an earlier ``ATTESTIX_STATUS_LIST_URL`` (route
+    the old URL here with ``?url=`` so credentials issued before stay checkable).
+    """
+    if url is not None and url not in svc.status_list_urls():
+        raise HTTPException(status_code=404, detail="Unknown status list")
+    return svc.status_list_credential(proof_type=proof_type, url=url)
 
 
 @router.get("/credentials/{credential_id:path}")

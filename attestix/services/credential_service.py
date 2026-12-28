@@ -777,8 +777,17 @@ class CredentialService:
         while index in taken:
             index = secrets.randbelow(STATUS_LIST_BITS)
         state["allocated"].append(index)
+        # Every list URL this instance has written into a credential, so changing
+        # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
+        if self.status_list_url not in state.setdefault("urls", []):
+            state["urls"].append(self.status_list_url)
         save_status_list(state)
         return index
+
+    def status_list_urls(self) -> List[str]:
+        """The current list URL and every earlier one named by a credential here."""
+        urls = load_status_list().get("urls", [])
+        return urls + [self.status_list_url] if self.status_list_url not in urls else list(urls)
 
     def _issue_vc2(self, cred_id, vc_type, issuer_name, subject_id, claims,
                    now, expires, proof_type) -> dict:
@@ -803,16 +812,19 @@ class CredentialService:
 
     def status_list_credential(
         self, proof_type: str = EDDSA_JCS_2022, valid_for: timedelta = timedelta(days=1),
+        url: Optional[str] = None,
     ) -> dict:
         """This instance's signed BitstringStatusListCredential, for anyone to fetch.
 
-        ``validUntil`` bounds how stale a copy a verifier will accept.
+        ``validUntil`` bounds how stale a copy a verifier will accept. ``url``
+        names an earlier list URL (see :meth:`status_list_urls`): one index
+        space backs every URL, so the list for an old URL carries the same bits.
         """
         if proof_type not in VC2_PROOF_TYPES:
             raise ValueError(f"Unsupported proof_type {proof_type!r}")
         revoked = load_status_list().get("revoked", [])
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        url = self.status_list_url
+        url = url or self.status_list_url
         document = {
             "@context": self._context(proof_type),
             "id": url,
@@ -832,7 +844,10 @@ class CredentialService:
     def _revoke_listed(self, data: dict, cred: dict, reason: str) -> dict:
         credential_id = cred["id"]
         entry = cred["credentialStatus"]
-        if entry.get("statusListCredential") != self.status_list_url:
+        # Our own credential (signed by this instance's key) stays revocable
+        # after ATTESTIX_STATUS_LIST_URL changes: the index is in the credential.
+        if (entry.get("statusListCredential") != self.status_list_url
+                and self._issuer_did(cred) != self._server_did):
             return {"error": f"Credential {credential_id} is on a list this instance does not keep"}
         state = load_status_list()
         index = int(entry["statusListIndex"])
@@ -880,8 +895,8 @@ class CredentialService:
         lists = dict(status_lists)
         # Only the issuing instance may answer from its own list; a verifier that
         # merely shares the URL (e.g. the default) has no say over the bit.
-        if url == self.status_list_url and url not in lists and issuer == self._server_did:
-            lists[url] = self.status_list_credential()
+        if url not in lists and issuer == self._server_did and isinstance(url, str):
+            lists[url] = self.status_list_credential(url=url)
         revoked = None
         reason = None
         if url in lists:
