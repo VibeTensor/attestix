@@ -75,6 +75,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
+      - name: Rust witness test (Windows file handling)
+        if: runner.os == 'Windows'
+        run: cargo test -p attestix-anchor --lib --locked witness
+
       - name: Run pytest with coverage
         env:
           PYTHONIOENCODING: utf-8

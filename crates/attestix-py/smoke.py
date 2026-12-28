@@ -3,6 +3,7 @@
 Run outside the source tree: python -I crates/attestix-py/smoke.py RECORDS_JSON
 """
 import hashlib
+import importlib.metadata
 import json
 import sys
 
@@ -17,4 +18,5 @@ assert anchor.legacy_schema_uid().startswith("0x")
 records = open(sys.argv[1], encoding="utf-8").read()
 assert "attestix-assessment-results.json" in json.loads(export.to_oscal(records))
 assert json.loads(export.to_cyclonedx(records))["bomFormat"] == "CycloneDX"
+assert core.__version__ == importlib.metadata.version("attestix-core"), core.__version__
 print(f"attestix-core {core.__version__} OK on Python {sys.version.split()[0]}")
