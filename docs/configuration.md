@@ -10,8 +10,12 @@ Attestix is configured via environment variables. No config file is needed for b
 | `BASE_NETWORK` | No | `sepolia` | `sepolia` or `mainnet` |
 | `BASE_RPC_URL` | No | Public endpoint of the network | Base L2 RPC endpoint |
 | `EVM_PRIVATE_KEY` | For blockchain | - | Private key that pays for and signs anchors |
-| `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts new signing and DID keys at rest. `ATTESTIX_KEY_PASSPHRASE` is accepted as an alias |
-| `ATTESTIX_DURABILITY` | No | `safe` | `fast` skips flushing each write to disk |
+| `ATTESTIX_KEY_PASSWORD` | No | - | Encrypts new signing and DID keys, and the private log keys in `.log_keys.json`, at rest. `ATTESTIX_KEY_PASSPHRASE` is accepted as an alias |
+| `ATTESTIX_DURABILITY` | No | `safe` | `fast` defers writes to disk until `flush()` or exit; one writer process only |
+| `ATTESTIX_STATUS_LIST_URL` | Before issuing VC 2.0 | `http://127.0.0.1:8000/v1/status-lists/revocation` | Public URL of `GET /v1/status-lists/revocation`, written into every VC 2.0 credential. After a change, earlier URLs are served with `?url=` |
+| `ATTESTIX_LOG_PRIVATE` | No | off | `1` encrypts action-log free text and exact times at rest under a per-agent key (`.log_keys.json`) |
+| `ATTESTIX_LOG_REDACT` | No | on | `0` turns off redaction of secrets and personal data in action-log summaries |
+| `ATTESTIX_LOG_REDACT_PATTERNS` | No | `[]` | JSON list of extra redaction regular expressions |
 | `ATTESTIX_ALLOW_UNKNOWN_DELEGATORS` | No | off | `1` signs root delegations for agent ids that are not registered identities |
 | `ATTESTIX_STORAGE` | No | `file` | Only `file` is supported; any other value stops startup with an error |
 | `ATTESTIX_SIGNER` | No | `inprocess` | Only `inprocess` is supported; any other value stops startup with an error |

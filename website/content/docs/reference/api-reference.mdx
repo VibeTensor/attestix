@@ -364,7 +364,9 @@ Verify any W3C Verifiable Credential JSON from an external source (does not need
 |-----------|------|----------|-------------|
 | `credential_json` | string | Yes | Full JSON string of the Verifiable Credential |
 
-**Returns:** `{ "valid": bool, "checks": { "structure_valid", "signature_valid", "not_expired" } }`
+**Returns:** `{ "valid": bool, "revocation_status": "revoked" | "not_revoked" | "unknown" | "unverifiable", "checks": { "structure_valid", "signature_valid", "not_expired", ... } }`
+
+`valid: true` with `revocation_status: "unknown"` means revocation was not checked: no status list for the credential was supplied. In Python, pass the issuer's list as `status_lists={url: list_credential}`.
 
 ### `verify_presentation`
 

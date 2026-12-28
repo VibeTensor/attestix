@@ -23,6 +23,7 @@ What to check in your code:
 - Code that reads `issuanceDate` or `expirationDate` from new credentials should read `validFrom` and `validUntil` (or both).
 - Code that edits `credentialStatus` of a stored credential breaks the VC 2.0 proof. Revoke through `revoke_credential`.
 - Verifiers that read only `Ed25519Signature2020`, including the Attestix JS, Go, Rust, Java and R SDKs today, cannot check VC 2.0 credentials. Issue the legacy form for them: `issue_credential(..., vc_version="1.1")`, `"vc_version": "1.1"` in `POST /v1/credentials`, `vc_version="1.1"` in the MCP tool, or `attestix credential --issue --vc-version 1.1`.
+- `verify_credential_external` returns `valid: true` with `revocation_status: "unknown"` when it was not given the issuer's status list: revocation was not checked. When revocation matters, fetch the list named in `credentialStatus.statusListCredential` and pass it in `status_lists`.
 - A custom `Signer` must implement `sign_bytes` to issue VC 2.0. Without it, keep `vc_version="1.1"`.
 - Back up `status_list.json` together with `credentials.json`.
 
@@ -52,9 +53,13 @@ Anchoring is optional. With no `anchoring.toml` the provider is `none` and nothi
 
 ## 5. Data files and backups
 
-Appends (action log, audit events, credentials) go to `<name>.json.journal` beside each JSON file and are folded into the JSON file every 4,096 lines. Back up the journals with the JSON files. Tools that read the JSON files directly see only the folded part.
+Appends (action log, audit events, credentials) go to `<name>.json.journal` beside each JSON file and are folded into the JSON file every 4,096 lines. Tools that read the JSON files directly see only the folded part.
 
-Revocation lists for VC 2.0 are served at `GET /v1/status-lists/revocation`; set `ATTESTIX_STATUS_LIST_URL` to the public URL of that route before issuing, because the URL is written into every credential. The default points at localhost, so outside verifiers cannot reach it.
+Back up `<name>.json.journal` and `.log_keys.json` (the private log keys) together with the JSON files. Do not run 0.5.x on a 0.6.0 data directory: 0.5.x does not read the journals, and there is no command that folds them for it. `erase_payloads` and `purge_agent_data` delete a private log key from the live store only; erase it from your backups as well.
+
+A checkpoint stored next to a log stops a cut of the log. It cannot stop a rollback of the log and its checkpoint together to an earlier consistent state: cutting a journal at a line boundary, deleting it, or restoring a `.json.bak` copy all still verify. Only a checkpoint kept off the host (`attestix audit --export-checkpoint`, or anchoring) detects that. `log_action` refuses to write to a log that fails its checkpoint; restore the log and its checkpoint from a backup.
+
+Revocation lists for VC 2.0 are served at `GET /v1/status-lists/revocation`; set `ATTESTIX_STATUS_LIST_URL` to the public URL of that route before issuing, because the URL is written into every credential. The default points at localhost, so outside verifiers cannot reach it. Each credential keeps the URL it was issued with: after a change it stays revocable, and you can route the earlier URL to `GET /v1/status-lists/revocation?url=<earlier URL>` so outside verifiers can still check it.
 
 ## 6. Docker
 

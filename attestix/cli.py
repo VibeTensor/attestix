@@ -280,8 +280,10 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
 
     Displays the tamper-evident, hash-chained action log recorded
     under EU AI Act Article 12 automatic logging requirements, and checks
-    it against its signed checkpoint, so removed, reordered or cut-off
-    entries are reported.
+    it against its signed checkpoint, so removed newest entries are
+    reported. A rollback of the log together with its stored checkpoint
+    still verifies; only a checkpoint kept off this host (--checkpoint) or
+    an anchor detects it.
     """
     svc = get_service(ProvenanceService)
     entries = svc.get_audit_trail(agent_id, action_type=action_type, limit=limit)
@@ -529,14 +531,13 @@ def anchor(output, witness_keys, chain, config_file, show_status):
 @click.argument("subjects", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
 @click.option("-o", "--output", required=True, type=click.Path(dir_okay=False, writable=True), help="Where to write the DSSE envelope (JSON).")
 @click.option("--agent-id", "agent_ids", multiple=True, help="Put this agent's latest signed log checkpoint in the predicate (repeatable).")
-@click.option("--public-key-out", default=None, type=click.Path(dir_okay=False, writable=True), help="Also write the signing public key as PEM, for cosign or securesystemslib.")
+@click.option("--public-key-out", default=None, type=click.Path(dir_okay=False, writable=True), help="Also write the signing public key as PEM, for DSSE verifiers.")
 def attest(subjects, output, agent_ids, public_key_out):
     """Sign an in-toto Statement over exported evidence files.
 
     Writes a DSSE envelope (payloadType application/vnd.in-toto+json) whose
     subjects are the given files and whose predicate carries the signed log
     checkpoints of the given agents. Verify with
-    ``cosign verify-blob-attestation --key KEY.pem --rekor-threshold=0`` or
     ``attestix.audit.intoto.verify_envelope``.
     """
     from attestix.audit import intoto

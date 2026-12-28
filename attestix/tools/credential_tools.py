@@ -140,6 +140,8 @@ def register(mcp):
 
         Use this when you receive a VC from another party and need to validate it
         without it being in local storage. Checks signature, expiry, and structure.
+        ``valid: true`` with ``revocation_status: "unknown"`` means revocation
+        was not checked (no status list for the credential was supplied).
 
         Args:
             credential_json: The full W3C Verifiable Credential as a JSON string.

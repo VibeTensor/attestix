@@ -1,8 +1,8 @@
 """in-toto Statement v1 attestations over exported evidence, in DSSE envelopes.
 
 The envelope is signed with the Attestix instance key, so a counterparty can
-check it with standard tools (cosign ``verify-blob-attestation``, securesystemslib
-DSSE) as well as with :func:`verify_envelope`. The predicate carries the signed
+check it with :func:`verify_envelope` or any DSSE verifier given the instance
+public key. The predicate carries the signed
 log checkpoints current at attestation time, which ties the attested files to a
 log state that a later truncation cannot rewrite.
 """
