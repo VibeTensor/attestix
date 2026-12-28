@@ -57,13 +57,17 @@ impl Status {
 }
 
 fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
-    let bytes: [u8; 32] = public_key.try_into().map_err(|_| "public key must be 32 bytes".to_string())?;
+    let bytes: [u8; 32] = public_key
+        .try_into()
+        .map_err(|_| "public key must be 32 bytes".to_string())?;
     VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))
 }
 
 fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
     let vk = key(public_key)?;
-    let Ok(sig) = Signature::from_slice(sig) else { return Ok(false) };
+    let Ok(sig) = Signature::from_slice(sig) else {
+        return Ok(false);
+    };
     Ok(vk.verify_strict(message, &sig).is_ok())
 }
 
@@ -75,7 +79,13 @@ fn printable_ascii(s: &str) -> bool {
 /// canonical form could differ from serde_json's (non-ASCII needs NFC, control
 /// characters have escape choices).
 pub fn signed_body(cp: &Checkpoint) -> Result<Vec<u8>, String> {
-    for s in [&cp.kind, &cp.log_id, &cp.root_hash, &cp.timestamp, &cp.signer] {
+    for s in [
+        &cp.kind,
+        &cp.log_id,
+        &cp.root_hash,
+        &cp.timestamp,
+        &cp.signer,
+    ] {
         if !printable_ascii(s) {
             return Err("checkpoint fields must be printable ASCII".into());
         }
@@ -93,11 +103,17 @@ pub fn signed_body(cp: &Checkpoint) -> Result<Vec<u8>, String> {
 }
 
 pub fn parse_checkpoint(json: &str) -> Result<Checkpoint, String> {
-    let cp: Checkpoint = serde_json::from_str(json).map_err(|e| format!("bad checkpoint JSON: {e}"))?;
+    let cp: Checkpoint =
+        serde_json::from_str(json).map_err(|e| format!("bad checkpoint JSON: {e}"))?;
     if cp.kind != CHECKPOINT_TYPE {
         return Err(format!("unknown checkpoint type {:?}", cp.kind));
     }
-    if cp.root_hash.len() != 64 || !cp.root_hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if cp.root_hash.len() != 64
+        || !cp
+            .root_hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return Err("root_hash must be 64 lowercase hex characters".into());
     }
     Ok(cp)
@@ -105,7 +121,12 @@ pub fn parse_checkpoint(json: &str) -> Result<Checkpoint, String> {
 
 /// Check one log against one checkpoint. `leaves` are the raw chain_hash bytes
 /// of the log entries, oldest first.
-pub fn check_log(checkpoint_json: &str, public_key: &[u8], log_id: &str, leaves: &[Vec<u8>]) -> (Status, u64, String) {
+pub fn check_log(
+    checkpoint_json: &str,
+    public_key: &[u8],
+    log_id: &str,
+    leaves: &[Vec<u8>],
+) -> (Status, u64, String) {
     let cp = match parse_checkpoint(checkpoint_json) {
         Ok(cp) => cp,
         Err(e) => return (Status::Malformed, 0, e),
@@ -116,33 +137,67 @@ pub fn check_log(checkpoint_json: &str, public_key: &[u8], log_id: &str, leaves:
         Err(e) => return (Status::Malformed, size, e),
     };
     let Ok(sig) = URL_SAFE.decode(&cp.signature) else {
-        return (Status::BadSignature, size, "signature is not base64url".into());
+        return (
+            Status::BadSignature,
+            size,
+            "signature is not base64url".into(),
+        );
     };
     match verify_sig(public_key, &body, &sig) {
         Err(e) => return (Status::Malformed, size, e),
-        Ok(false) => return (Status::BadSignature, size, "checkpoint signature does not verify".into()),
+        Ok(false) => {
+            return (
+                Status::BadSignature,
+                size,
+                "checkpoint signature does not verify".into(),
+            )
+        }
         Ok(true) => {}
     }
     if cp.log_id != log_id {
-        return (Status::WrongLog, size, format!("checkpoint is for {:?}", cp.log_id));
+        return (
+            Status::WrongLog,
+            size,
+            format!("checkpoint is for {:?}", cp.log_id),
+        );
     }
     let n = leaves.len() as u64;
     if n < size {
-        return (Status::Truncated, size, format!("log has {n} entries, checkpoint signed for {size}"));
+        return (
+            Status::Truncated,
+            size,
+            format!("log has {n} entries, checkpoint signed for {size}"),
+        );
     }
     let root = hex::encode(root_of(&leaf_hashes(&leaves[..size as usize])));
     if root != cp.root_hash {
-        return (Status::Mismatch, size, format!("first {size} entries hash to {root}, checkpoint has {}", cp.root_hash));
+        return (
+            Status::Mismatch,
+            size,
+            format!(
+                "first {size} entries hash to {root}, checkpoint has {}",
+                cp.root_hash
+            ),
+        );
     }
-    (Status::Verified, size, format!("{} of {n} entries covered", size))
+    (
+        Status::Verified,
+        size,
+        format!("{} of {n} entries covered", size),
+    )
 }
 
 /// Signature-checked (tree_size, root_hash, log_id) of one checkpoint, for a
 /// verifier that holds a single disclosed entry rather than the whole log.
-pub fn checkpoint_head(checkpoint_json: &str, public_key: &[u8]) -> Result<(u64, String, String), String> {
+pub fn checkpoint_head(
+    checkpoint_json: &str,
+    public_key: &[u8],
+) -> Result<(u64, String, String), String> {
     let cp = parse_checkpoint(checkpoint_json)?;
     let body = signed_body(&cp)?;
-    let sig = URL_SAFE.decode(&cp.signature).map_err(|_| "signature is not base64url".to_string())?;
+    let sig = URL_SAFE
+        .decode(&cp.signature)
+        .map_err(|_| "signature is not base64url".to_string())?;
     if !verify_sig(public_key, &body, &sig)? {
         return Err("checkpoint signature does not verify".into());
     }
@@ -151,7 +206,13 @@ pub fn checkpoint_head(checkpoint_json: &str, public_key: &[u8]) -> Result<(u64,
 
 /// DSSE v1 pre-authentication encoding.
 pub fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
-    let mut out = format!("DSSEv1 {} {} {} ", payload_type.len(), payload_type, payload.len()).into_bytes();
+    let mut out = format!(
+        "DSSEv1 {} {} {} ",
+        payload_type.len(),
+        payload_type,
+        payload.len()
+    )
+    .into_bytes();
     out.extend_from_slice(payload);
     out
 }
@@ -174,8 +235,11 @@ struct Envelope {
 
 /// Returns (payloadType, payload) when at least one signature verifies under `public_key`.
 pub fn dsse_verify(envelope_json: &str, public_key: &[u8]) -> Result<(String, Vec<u8>), String> {
-    let env: Envelope = serde_json::from_str(envelope_json).map_err(|e| format!("bad DSSE envelope: {e}"))?;
-    let payload = STANDARD.decode(&env.payload).map_err(|_| "payload is not base64".to_string())?;
+    let env: Envelope =
+        serde_json::from_str(envelope_json).map_err(|e| format!("bad DSSE envelope: {e}"))?;
+    let payload = STANDARD
+        .decode(&env.payload)
+        .map_err(|_| "payload is not base64".to_string())?;
     let msg = pae(&env.payload_type, &payload);
     for s in &env.signatures {
         if let Ok(sig) = STANDARD.decode(&s.sig) {
@@ -223,7 +287,10 @@ mod tests {
         let cp = parse_checkpoint(&checkpoint(&signing_key(), "a", &log(1))).unwrap();
         let body = String::from_utf8(signed_body(&cp).unwrap()).unwrap();
         assert!(body.starts_with(r#"{"log_id":"a","root_hash":""#), "{body}");
-        assert!(body.ends_with(r#"","tree_size":1,"type":"attestix.checkpoint/v1"}"#), "{body}");
+        assert!(
+            body.ends_with(r#"","tree_size":1,"type":"attestix.checkpoint/v1"}"#),
+            "{body}"
+        );
     }
 
     #[test]
@@ -247,14 +314,23 @@ mod tests {
         reordered.swap(1, 2);
         assert_eq!(st(&reordered), Status::Mismatch);
 
-        assert_eq!(check_log(&cp, &signing_key().verifying_key().to_bytes(), "log", &full).0, Status::BadSignature);
+        assert_eq!(
+            check_log(&cp, &signing_key().verifying_key().to_bytes(), "log", &full).0,
+            Status::BadSignature
+        );
         assert_eq!(check_log(&cp, &pk, "other", &full).0, Status::WrongLog);
         assert_eq!(check_log(&cp, &pk[..31], "log", &full).0, Status::Malformed);
 
         let forged = cp.replace("\"tree_size\":5", "\"tree_size\":4");
-        assert_eq!(check_log(&forged, &pk, "log", &full[..4]).0, Status::BadSignature);
+        assert_eq!(
+            check_log(&forged, &pk, "log", &full[..4]).0,
+            Status::BadSignature
+        );
         let bad_b64 = cp.replace("\"signature\":\"", "\"signature\":\"!");
-        assert_eq!(check_log(&bad_b64, &pk, "log", &full).0, Status::BadSignature);
+        assert_eq!(
+            check_log(&bad_b64, &pk, "log", &full).0,
+            Status::BadSignature
+        );
     }
 
     #[test]
@@ -266,7 +342,9 @@ mod tests {
         assert_eq!((size, id.as_str()), (3, "log"));
         assert_eq!(root, hex::encode(root_of(&leaf_hashes(&log(3)))));
         assert!(checkpoint_head(&cp, &signing_key().verifying_key().to_bytes()).is_err());
-        assert!(checkpoint_head(&cp.replace("\"signature\":\"", "\"signature\":\"!"), &pk).is_err());
+        assert!(
+            checkpoint_head(&cp.replace("\"signature\":\"", "\"signature\":\"!"), &pk).is_err()
+        );
         assert!(checkpoint_head("{}", &pk).is_err());
         let nonascii = cp.replace("\"log_id\":\"log\"", "\"log_id\":\"l\\u00e9g\"");
         assert!(checkpoint_head(&nonascii, &pk).is_err());
@@ -283,11 +361,25 @@ mod tests {
             cp.replace("\"root_hash\":\"", "\"root_hash\":\"A"),
             cp.replace("\"log_id\":\"log\"", "\"log_id\":\"l\\u00e9g\""),
             cp.replace('}', ",\"extra\":1}"),
-            cp.replace("\"log_id\":\"log\"", "\"log_id\":\"log\",\"log_id\":\"log\""),
+            cp.replace(
+                "\"log_id\":\"log\"",
+                "\"log_id\":\"log\",\"log_id\":\"log\"",
+            ),
         ] {
-            assert_eq!(check_log(&bad, &pk, "log", &log(2)).0, Status::Malformed, "{bad}");
+            assert_eq!(
+                check_log(&bad, &pk, "log", &log(2)).0,
+                Status::Malformed,
+                "{bad}"
+            );
         }
-        for s in [Status::Verified, Status::Truncated, Status::Mismatch, Status::BadSignature, Status::WrongLog, Status::Malformed] {
+        for s in [
+            Status::Verified,
+            Status::Truncated,
+            Status::Mismatch,
+            Status::BadSignature,
+            Status::WrongLog,
+            Status::Malformed,
+        ] {
             assert!(!s.as_str().is_empty());
         }
     }
@@ -303,13 +395,24 @@ mod tests {
         let env = |p: &[u8], s: &str| {
             serde_json::json!({"payloadType": t, "payload": STANDARD.encode(p), "signatures": [{"keyid": "k", "sig": s}]}).to_string()
         };
-        assert_eq!(dsse_verify(&env(payload, &sig), &pk).unwrap(), (t.to_string(), payload.to_vec()));
+        assert_eq!(
+            dsse_verify(&env(payload, &sig), &pk).unwrap(),
+            (t.to_string(), payload.to_vec())
+        );
         assert!(dsse_verify(&env(b"{}", &sig), &pk).is_err());
-        assert!(dsse_verify(&env(payload, &sig), &signing_key().verifying_key().to_bytes()).is_err());
+        assert!(dsse_verify(
+            &env(payload, &sig),
+            &signing_key().verifying_key().to_bytes()
+        )
+        .is_err());
         assert!(dsse_verify(&env(payload, "!!"), &pk).is_err());
         assert!(dsse_verify(&env(payload, &STANDARD.encode([0u8; 3])), &pk).is_err());
         assert!(dsse_verify("{}", &pk).is_err());
-        assert!(dsse_verify(&env(payload, &sig).replace(&STANDARD.encode(payload), "!"), &pk).is_err());
+        assert!(dsse_verify(
+            &env(payload, &sig).replace(&STANDARD.encode(payload), "!"),
+            &pk
+        )
+        .is_err());
         assert!(dsse_verify(&env(payload, &sig), &[0u8; 5]).is_err());
     }
 }

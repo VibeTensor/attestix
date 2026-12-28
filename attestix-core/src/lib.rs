@@ -13,7 +13,8 @@ mod python {
     use pyo3::types::PyBytes;
 
     fn hash(b: &[u8]) -> PyResult<merkle::Hash> {
-        b.try_into().map_err(|_| PyValueError::new_err("hashes must be 32 bytes"))
+        b.try_into()
+            .map_err(|_| PyValueError::new_err("hashes must be 32 bytes"))
     }
 
     fn hashes(v: &[Vec<u8>]) -> PyResult<Vec<merkle::Hash>> {
@@ -32,7 +33,12 @@ mod python {
 
     /// Append raw leaf data to the compact range of a `size`-leaf tree.
     #[pyfunction]
-    fn merkle_append(py: Python<'_>, frontier: Vec<Vec<u8>>, size: u64, leaf: Vec<u8>) -> PyResult<Vec<Bound<'_, PyBytes>>> {
+    fn merkle_append(
+        py: Python<'_>,
+        frontier: Vec<Vec<u8>>,
+        size: u64,
+        leaf: Vec<u8>,
+    ) -> PyResult<Vec<Bound<'_, PyBytes>>> {
         let mut f = hashes(&frontier)?;
         if f.len() as u32 != size.count_ones() {
             return Err(PyValueError::new_err("frontier does not match size"));
@@ -42,45 +48,92 @@ mod python {
     }
 
     #[pyfunction]
-    fn merkle_frontier_root(py: Python<'_>, frontier: Vec<Vec<u8>>) -> PyResult<Bound<'_, PyBytes>> {
-        Ok(PyBytes::new(py, &merkle::frontier_root(&hashes(&frontier)?)))
+    fn merkle_frontier_root(
+        py: Python<'_>,
+        frontier: Vec<Vec<u8>>,
+    ) -> PyResult<Bound<'_, PyBytes>> {
+        Ok(PyBytes::new(
+            py,
+            &merkle::frontier_root(&hashes(&frontier)?),
+        ))
     }
 
     #[pyfunction]
-    fn inclusion_proof(py: Python<'_>, leaves: Vec<Vec<u8>>, index: usize) -> PyResult<Vec<Bound<'_, PyBytes>>> {
+    fn inclusion_proof(
+        py: Python<'_>,
+        leaves: Vec<Vec<u8>>,
+        index: usize,
+    ) -> PyResult<Vec<Bound<'_, PyBytes>>> {
         merkle::inclusion_proof(&merkle::leaf_hashes(&leaves), index)
             .map(|p| out(py, p))
             .ok_or_else(|| PyValueError::new_err("index out of range"))
     }
 
     #[pyfunction]
-    fn verify_inclusion(leaf: &[u8], index: u64, size: u64, proof: Vec<Vec<u8>>, root: &[u8]) -> PyResult<bool> {
-        Ok(merkle::verify_inclusion(&merkle::leaf_hash(leaf), index, size, &hashes(&proof)?, &hash(root)?))
+    fn verify_inclusion(
+        leaf: &[u8],
+        index: u64,
+        size: u64,
+        proof: Vec<Vec<u8>>,
+        root: &[u8],
+    ) -> PyResult<bool> {
+        Ok(merkle::verify_inclusion(
+            &merkle::leaf_hash(leaf),
+            index,
+            size,
+            &hashes(&proof)?,
+            &hash(root)?,
+        ))
     }
 
     #[pyfunction]
-    fn consistency_proof(py: Python<'_>, leaves: Vec<Vec<u8>>, old_size: usize) -> PyResult<Vec<Bound<'_, PyBytes>>> {
+    fn consistency_proof(
+        py: Python<'_>,
+        leaves: Vec<Vec<u8>>,
+        old_size: usize,
+    ) -> PyResult<Vec<Bound<'_, PyBytes>>> {
         merkle::consistency_proof(&merkle::leaf_hashes(&leaves), old_size)
             .map(|p| out(py, p))
             .ok_or_else(|| PyValueError::new_err("old_size must be between 1 and len(leaves)"))
     }
 
     #[pyfunction]
-    fn verify_consistency(old_size: u64, new_size: u64, old_root: &[u8], new_root: &[u8], proof: Vec<Vec<u8>>) -> PyResult<bool> {
-        Ok(merkle::verify_consistency(old_size, new_size, &hash(old_root)?, &hash(new_root)?, &hashes(&proof)?))
+    fn verify_consistency(
+        old_size: u64,
+        new_size: u64,
+        old_root: &[u8],
+        new_root: &[u8],
+        proof: Vec<Vec<u8>>,
+    ) -> PyResult<bool> {
+        Ok(merkle::verify_consistency(
+            old_size,
+            new_size,
+            &hash(old_root)?,
+            &hash(new_root)?,
+            &hashes(&proof)?,
+        ))
     }
 
     /// Returns (status, tree_size, detail). Status is one of verified, truncated,
     /// mismatch, bad_signature, wrong_log, malformed.
     #[pyfunction]
-    fn check_checkpoint(checkpoint_json: &str, public_key: &[u8], log_id: &str, leaves: Vec<Vec<u8>>) -> (&'static str, u64, String) {
-        let (status, size, detail) = verify::check_log(checkpoint_json, public_key, log_id, &leaves);
+    fn check_checkpoint(
+        checkpoint_json: &str,
+        public_key: &[u8],
+        log_id: &str,
+        leaves: Vec<Vec<u8>>,
+    ) -> (&'static str, u64, String) {
+        let (status, size, detail) =
+            verify::check_log(checkpoint_json, public_key, log_id, &leaves);
         (status.as_str(), size, detail)
     }
 
     /// Returns (tree_size, root_hash, log_id); raises ValueError if the signature fails.
     #[pyfunction]
-    fn checkpoint_head(checkpoint_json: &str, public_key: &[u8]) -> PyResult<(u64, String, String)> {
+    fn checkpoint_head(
+        checkpoint_json: &str,
+        public_key: &[u8],
+    ) -> PyResult<(u64, String, String)> {
         verify::checkpoint_head(checkpoint_json, public_key).map_err(PyValueError::new_err)
     }
 
@@ -98,13 +151,23 @@ mod python {
     }
 
     #[pyfunction]
-    fn seal<'py>(py: Python<'py>, key: &[u8], plaintext: &[u8], aad: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    fn seal<'py>(
+        py: Python<'py>,
+        key: &[u8],
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> PyResult<Bound<'py, PyBytes>> {
         let out = privacy::seal(key, plaintext, aad).map_err(PyValueError::new_err)?;
         Ok(PyBytes::new(py, &out))
     }
 
     #[pyfunction]
-    fn open<'py>(py: Python<'py>, key: &[u8], sealed: &[u8], aad: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    fn open<'py>(
+        py: Python<'py>,
+        key: &[u8],
+        sealed: &[u8],
+        aad: &[u8],
+    ) -> PyResult<Bound<'py, PyBytes>> {
         let out = privacy::open(key, sealed, aad).map_err(PyValueError::new_err)?;
         Ok(PyBytes::new(py, &out))
     }
@@ -116,8 +179,13 @@ mod python {
 
     /// Returns (payload_type, payload); raises ValueError if no signature verifies.
     #[pyfunction]
-    fn dsse_verify<'py>(py: Python<'py>, envelope_json: &str, public_key: &[u8]) -> PyResult<(String, Bound<'py, PyBytes>)> {
-        let (t, p) = verify::dsse_verify(envelope_json, public_key).map_err(PyValueError::new_err)?;
+    fn dsse_verify<'py>(
+        py: Python<'py>,
+        envelope_json: &str,
+        public_key: &[u8],
+    ) -> PyResult<(String, Bound<'py, PyBytes>)> {
+        let (t, p) =
+            verify::dsse_verify(envelope_json, public_key).map_err(PyValueError::new_err)?;
         Ok((t, PyBytes::new(py, &p)))
     }
 

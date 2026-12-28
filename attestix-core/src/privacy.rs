@@ -23,21 +23,56 @@ const NONCE_LEN: usize = 24;
 
 /// (kind, pattern, replacement). Order matters: longer, more specific shapes first.
 const RULES: &[(&str, &str, &str)] = &[
-    ("private_key", r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED:private_key]"),
-    ("jwt", r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}", "[REDACTED:jwt]"),
-    ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", "[REDACTED:bearer]"),
-    ("api_key", r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}", "[REDACTED:api_key]"),
-    ("secret", r#"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)"#, "${1}${2}[REDACTED:secret]"),
-    ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED:email]"),
+    (
+        "private_key",
+        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+        "[REDACTED:private_key]",
+    ),
+    (
+        "jwt",
+        r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}",
+        "[REDACTED:jwt]",
+    ),
+    (
+        "bearer",
+        r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}",
+        "[REDACTED:bearer]",
+    ),
+    (
+        "api_key",
+        r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}",
+        "[REDACTED:api_key]",
+    ),
+    (
+        "secret",
+        r#"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)"#,
+        "${1}${2}[REDACTED:secret]",
+    ),
+    (
+        "email",
+        r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        "[REDACTED:email]",
+    ),
     ("card", r"\b(?:\d[ -]?){12,18}\d\b", "[REDACTED:number]"),
-    ("aadhaar", r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b", "[REDACTED:number]"),
-    ("phone", r"(?:\+\d{1,3}[ -]?)?\b(?:\d{5}[ -]?\d{5}|\d{3}[ -]?\d{3}[ -]?\d{4})\b", "[REDACTED:phone]"),
+    (
+        "aadhaar",
+        r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b",
+        "[REDACTED:number]",
+    ),
+    (
+        "phone",
+        r"(?:\+\d{1,3}[ -]?)?\b(?:\d{5}[ -]?\d{5}|\d{3}[ -]?\d{3}[ -]?\d{4})\b",
+        "[REDACTED:phone]",
+    ),
     ("pan", r"\b[A-Z]{5}\d{4}[A-Z]\b", "[REDACTED:pan]"),
     ("ipv4", r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[REDACTED:ip]"),
 ];
 
 static COMPILED: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
-    RULES.iter().map(|(_, p, r)| (Regex::new(p).expect("built-in pattern"), *r)).collect()
+    RULES
+        .iter()
+        .map(|(_, p, r)| (Regex::new(p).expect("built-in pattern"), *r))
+        .collect()
 });
 
 /// Redact built-in secret/PII shapes plus `extra` regexes. Returns (text, matches).
@@ -46,9 +81,17 @@ pub fn redact(text: &str, extra: &[String]) -> Result<(String, usize), String> {
     let mut count = 0;
     let custom: Vec<(Regex, &str)> = extra
         .iter()
-        .map(|p| Regex::new(p).map(|r| (r, "[REDACTED:custom]")).map_err(|e| format!("bad pattern {p:?}: {e}")))
+        .map(|p| {
+            Regex::new(p)
+                .map(|r| (r, "[REDACTED:custom]"))
+                .map_err(|e| format!("bad pattern {p:?}: {e}"))
+        })
         .collect::<Result<_, _>>()?;
-    for (re, rep) in COMPILED.iter().map(|(r, s)| (r, *s)).chain(custom.iter().map(|(r, s)| (r, *s))) {
+    for (re, rep) in COMPILED
+        .iter()
+        .map(|(r, s)| (r, *s))
+        .chain(custom.iter().map(|(r, s)| (r, *s)))
+    {
         let n = re.find_iter(&out).count();
         if n > 0 {
             count += n;
@@ -77,7 +120,15 @@ fn cipher(key: &[u8]) -> Result<XChaCha20Poly1305, String> {
 pub fn seal(key: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
     let c = cipher(key)?;
     let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-    let ct = c.encrypt(&nonce, Payload { msg: plaintext, aad }).map_err(|_| "encryption failed".to_string())?;
+    let ct = c
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .map_err(|_| "encryption failed".to_string())?;
     let mut out = nonce.to_vec();
     out.extend(ct);
     Ok(out)
@@ -105,7 +156,10 @@ mod tests {
     fn redacts_secrets_and_personal_data() {
         let cases = [
             ("mail ravi.k@example.co.in now", "mail [REDACTED:email] now"),
-            ("Authorization: Bearer abcdefghijklmnop", "Authorization: [REDACTED:bearer]"),
+            (
+                "Authorization: Bearer abcdefghijklmnop",
+                "Authorization: [REDACTED:bearer]",
+            ),
             ("key sk-proj-abcdefghijklmnopqrst", "key [REDACTED:api_key]"),
             ("aws AKIAABCDEFGHIJKLMNOP", "aws [REDACTED:api_key]"),
             ("password=hunter2&x=1", "password=[REDACTED:secret]&x=1"),
@@ -116,8 +170,14 @@ mod tests {
             ("call 9876543210", "call [REDACTED:phone]"),
             ("PAN ABCDE1234F", "PAN [REDACTED:pan]"),
             ("from 10.0.0.12", "from [REDACTED:ip]"),
-            ("tok eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl", "tok [REDACTED:jwt]"),
-            ("-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----", "[REDACTED:private_key]"),
+            (
+                "tok eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl",
+                "tok [REDACTED:jwt]",
+            ),
+            (
+                "-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----",
+                "[REDACTED:private_key]",
+            ),
             ("Tool: search | 3 results", "Tool: search | 3 results"),
         ];
         for (input, want) in cases {
@@ -129,7 +189,10 @@ mod tests {
     #[test]
     fn custom_patterns() {
         let (out, n) = redact("ticket INC-1234 for unit Alpha-7", &[r"Alpha-\d+".into()]).unwrap();
-        assert_eq!((out.as_str(), n), ("ticket INC-1234 for unit [REDACTED:custom]", 1));
+        assert_eq!(
+            (out.as_str(), n),
+            ("ticket INC-1234 for unit [REDACTED:custom]", 1)
+        );
         assert!(redact("x", &["(".into()]).is_err());
     }
 
@@ -147,7 +210,11 @@ mod tests {
         let key = [7u8; 32];
         let sealed = seal(&key, b"payload", b"entry-1").unwrap();
         assert_eq!(open(&key, &sealed, b"entry-1").unwrap(), b"payload");
-        assert_ne!(seal(&key, b"payload", b"entry-1").unwrap(), sealed, "fresh nonce each time");
+        assert_ne!(
+            seal(&key, b"payload", b"entry-1").unwrap(),
+            sealed,
+            "fresh nonce each time"
+        );
         assert!(open(&[8u8; 32], &sealed, b"entry-1").is_err());
         assert!(open(&key, &sealed, b"entry-2").is_err());
         let mut bad = sealed.clone();

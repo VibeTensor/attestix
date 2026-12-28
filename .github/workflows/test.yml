@@ -69,6 +69,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --manifest-path attestix-core/Cargo.toml
 
+      - name: Rust core format
+        if: runner.os == 'Linux'
+        run: cargo fmt --manifest-path attestix-core/Cargo.toml --check
+
       - name: Run pytest with coverage
         env:
           PYTHONIOENCODING: utf-8

@@ -120,7 +120,11 @@ pub fn verify_inclusion(leaf: &Hash, index: u64, size: u64, proof: &[Hash], root
 fn subproof(m: usize, d: &[Hash], complete: bool) -> Vec<Hash> {
     let n = d.len();
     if m == n {
-        return if complete { Vec::new() } else { vec![root_of(d)] };
+        return if complete {
+            Vec::new()
+        } else {
+            vec![root_of(d)]
+        };
     }
     let k = split(n);
     let (mut p, sibling) = if m <= k {
@@ -138,7 +142,13 @@ pub fn consistency_proof(hashes: &[Hash], old_size: usize) -> Option<Vec<Hash>> 
 }
 
 /// RFC 9162 2.1.4.2.
-pub fn verify_consistency(old_size: u64, new_size: u64, old_root: &Hash, new_root: &Hash, proof: &[Hash]) -> bool {
+pub fn verify_consistency(
+    old_size: u64,
+    new_size: u64,
+    old_root: &Hash,
+    new_root: &Hash,
+    proof: &[Hash],
+) -> bool {
     if old_size == 0 || old_size > new_size {
         return false;
     }
@@ -185,7 +195,13 @@ mod tests {
 
     // Certificate Transparency / Trillian reference leaves and roots for sizes 0..=8.
     const LEAVES: [&str; 8] = [
-        "", "00", "10", "2021", "3031", "40414243", "5051525354555657",
+        "",
+        "00",
+        "10",
+        "2021",
+        "3031",
+        "40414243",
+        "5051525354555657",
         "606162636465666768696a6b6c6d6e6f",
     ];
     const ROOTS: [&str; 9] = [
@@ -201,7 +217,10 @@ mod tests {
     ];
 
     fn vectors() -> Vec<Hash> {
-        LEAVES.iter().map(|l| leaf_hash(&hex::decode(l).unwrap())).collect()
+        LEAVES
+            .iter()
+            .map(|l| leaf_hash(&hex::decode(l).unwrap()))
+            .collect()
     }
 
     #[test]
@@ -220,17 +239,32 @@ mod tests {
             for i in 0..n {
                 let p = inclusion_proof(&h[..n], i).unwrap();
                 assert!(verify_inclusion(&h[i], i as u64, n as u64, &p, &root));
-                assert!(!verify_inclusion(&leaf_hash(b"other"), i as u64, n as u64, &p, &root));
+                assert!(!verify_inclusion(
+                    &leaf_hash(b"other"),
+                    i as u64,
+                    n as u64,
+                    &p,
+                    &root
+                ));
             }
             for m in 1..=n {
                 let p = consistency_proof(&h[..n], m).unwrap();
                 let old = root_of(&h[..m]);
-                assert!(verify_consistency(m as u64, n as u64, &old, &root, &p), "{m}->{n}");
+                assert!(
+                    verify_consistency(m as u64, n as u64, &old, &root, &p),
+                    "{m}->{n}"
+                );
                 if m < n {
                     // A rewritten last old entry breaks consistency.
                     let mut forged = h[..m].to_vec();
                     forged[m - 1] = leaf_hash(b"forged");
-                    assert!(!verify_consistency(m as u64, n as u64, &root_of(&forged), &root, &p));
+                    assert!(!verify_consistency(
+                        m as u64,
+                        n as u64,
+                        &root_of(&forged),
+                        &root,
+                        &p
+                    ));
                 }
             }
         }
