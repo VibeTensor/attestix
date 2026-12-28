@@ -1,0 +1,224 @@
+//! Postgres backend. Tenant scope is enforced by the database: the records
+//! table has FORCE ROW LEVEL SECURITY with a policy on the per-transaction
+//! setting `attestix.tenant`, and the runtime role may not be a superuser or
+//! have BYPASSRLS. Writers of one partition are serialized by
+//! `pg_advisory_xact_lock`; the unique `(tenant, collection, key, seq)` key
+//! backs the compare-and-set.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use postgres::config::{Host, SslMode};
+use postgres::error::SqlState;
+use postgres::types::ToSql;
+use postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
+
+use crate::sql::{self, numbered, Tx, P};
+use crate::{Error, Op, Repository, Result, Row};
+
+pub struct Pg {
+    client: Client,
+    locks: HashSet<String>,
+}
+
+fn be(e: postgres::Error) -> Error {
+    if e.code() == Some(&SqlState::UNIQUE_VIOLATION) {
+        return Error::Conflict;
+    }
+    match e.as_db_error() {
+        Some(d) => Error::Backend(format!("{}: {}", d.code().code(), d.message())),
+        None => Error::Backend(e.to_string()),
+    }
+}
+
+fn boxed(p: &[P]) -> Vec<Box<dyn ToSql + Sync>> {
+    p.iter()
+        .map(|v| -> Box<dyn ToSql + Sync> {
+            match v {
+                P::T(s) => Box::new(s.clone()),
+                P::I(i) => Box::new(*i),
+                P::N => Box::new(None::<String>),
+            }
+        })
+        .collect()
+}
+
+struct PTx<'a, 'b>(&'a mut Transaction<'b>);
+
+impl PTx<'_, '_> {
+    fn query(&mut self, sql: &str, p: &[P]) -> Result<Vec<postgres::Row>> {
+        let b = boxed(p);
+        let refs: Vec<&(dyn ToSql + Sync)> = b.iter().map(|x| x.as_ref()).collect();
+        self.0.query(numbered(sql).as_str(), &refs).map_err(be)
+    }
+}
+
+impl Tx for PTx<'_, '_> {
+    fn pg(&self) -> bool {
+        true
+    }
+    fn rows(&mut self, sql: &str, p: &[P]) -> Result<Vec<Row>> {
+        Ok(self
+            .query(sql, p)?
+            .iter()
+            .map(|r| Row { key: r.get(0), kind: r.get(1), seq: r.get(2), record_id: r.get(3), body: r.get(4) })
+            .collect())
+    }
+    fn int(&mut self, sql: &str, p: &[P]) -> Result<Option<i64>> {
+        Ok(self.query(sql, p)?.first().and_then(|r| r.get::<_, Option<i64>>(0)))
+    }
+    fn pairs(&mut self, sql: &str, p: &[P]) -> Result<Vec<(String, String)>> {
+        Ok(self.query(sql, p)?.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+    fn exec(&mut self, sql: &str, p: &[P]) -> Result<u64> {
+        let b = boxed(p);
+        let refs: Vec<&(dyn ToSql + Sync)> = b.iter().map(|x| x.as_ref()).collect();
+        self.0.execute(numbered(sql).as_str(), &refs).map_err(be)
+    }
+}
+
+fn plain_ident(s: &str) -> bool {
+    let mut c = s.chars();
+    matches!(c.next(), Some('a'..='z' | '_')) && s.len() <= 63 && c.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+}
+
+const POLICY: &str = "DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = current_schema()
+                 AND tablename = 'attestix_records' AND policyname = 'attestix_tenant') THEN
+    CREATE POLICY attestix_tenant ON attestix_records
+      USING (tenant_id = current_setting('attestix.tenant', true))
+      WITH CHECK (tenant_id = current_setting('attestix.tenant', true));
+  END IF;
+END $$";
+
+impl Pg {
+    /// Connect with a libpq-style URL. `password` (resolved from an env:
+    /// reference) overrides any in the URL. Errors never echo the URL.
+    pub fn open(url: &str, password: Option<&str>, schema: Option<&str>) -> Result<Self> {
+        let mut cfg: Config = url.parse().map_err(|_| Error::Invalid("the postgres URL is not valid".into()))?;
+        if let Some(p) = password {
+            cfg.password(p);
+        }
+        // ponytail: no TLS connector in this build; add tokio-postgres-rustls for remote hosts.
+        let local = cfg.get_hosts().iter().all(|h| match h {
+            Host::Unix(_) => true,
+            Host::Tcp(n) => matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        });
+        if matches!(cfg.get_ssl_mode(), SslMode::Require) || (!local && !matches!(cfg.get_ssl_mode(), SslMode::Disable)) {
+            return Err(Error::Invalid(
+                "this build has no TLS for Postgres: connect over a unix socket or localhost (for example a TLS \
+                 sidecar), or set sslmode=disable on a trusted private network"
+                    .into(),
+            ));
+        }
+        let client = cfg.connect(NoTls).map_err(be)?;
+        let mut s = Pg { client, locks: HashSet::new() };
+        let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
+        if row.get::<_, bool>(0) {
+            return Err(Error::Invalid(format!(
+                "the Postgres role {} is a superuser or has BYPASSRLS, so row-level tenant isolation would not apply; connect as a role without them",
+                row.get::<_, String>(1)
+            )));
+        }
+        if let Some(name) = schema {
+            if !plain_ident(name) {
+                return Err(Error::Invalid("schema must be a lower-case SQL identifier".into()));
+            }
+            s.client.batch_execute(&format!("SET search_path TO {name}")).map_err(be)?;
+        }
+        // Two processes opening a fresh database at once would race the DDL.
+        let mut tx = s.client.transaction().map_err(be)?;
+        tx.execute("SELECT pg_advisory_xact_lock(7476254331)", &[]).map_err(be)?;
+        if let Some(name) = schema {
+            tx.batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS {name}")).map_err(be)?;
+        }
+        sql::init(&mut PTx(&mut tx))?;
+        tx.batch_execute("CREATE TABLE IF NOT EXISTS attestix_tenants (tenant_id TEXT PRIMARY KEY)").map_err(be)?;
+        let q = "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'attestix_records'::regclass";
+        if !tx.query_one(q, &[]).map_err(be)?.get::<_, bool>(0) {
+            tx.batch_execute("ALTER TABLE attestix_records ENABLE ROW LEVEL SECURITY; ALTER TABLE attestix_records FORCE ROW LEVEL SECURITY").map_err(be)?;
+        }
+        tx.batch_execute(POLICY).map_err(be)?;
+        tx.commit().map_err(be)?;
+        Ok(s)
+    }
+
+    fn scoped<T>(&mut self, tenant: &str, collection: &str, write: bool, f: impl FnOnce(&mut dyn Tx) -> Result<T>) -> Result<T> {
+        crate::check_name("tenant", tenant)?;
+        let mut tx = if write {
+            self.client.transaction().map_err(be)?
+        } else {
+            // One snapshot for every statement of the read.
+            self.client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start().map_err(be)?
+        };
+        tx.execute("SELECT set_config('attestix.tenant', $1, true)", &[&tenant]).map_err(be)?;
+        if write {
+            tx.execute("INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", &[&tenant]).map_err(be)?;
+            let key = format!("{tenant}\u{1f}{collection}");
+            tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&key]).map_err(be)?;
+        }
+        let out = f(&mut PTx(&mut tx))?;
+        tx.commit().map_err(be)?;
+        Ok(out)
+    }
+}
+
+impl Repository for Pg {
+    fn load(&mut self, tenant: &str, collection: &str) -> Result<Vec<Row>> {
+        self.scoped(tenant, collection, false, |tx| sql::load(tx, tenant, collection))
+    }
+    fn last(&mut self, tenant: &str, collection: &str, key: &str) -> Result<Option<Row>> {
+        self.scoped(tenant, collection, false, |tx| sql::last(tx, tenant, collection, key))
+    }
+    fn scan(&mut self, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> Result<Vec<Row>> {
+        self.scoped(tenant, collection, false, |tx| sql::scan(tx, tenant, collection, key, after, limit))
+    }
+    fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
+        self.scoped(tenant, collection, false, |tx| sql::find(tx, tenant, collection, key, filter))
+    }
+    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
+        self.scoped(tenant, collection, true, |tx| sql::apply(tx, tenant, collection, ops, guard))
+    }
+    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row]) -> Result<()> {
+        self.scoped(tenant, collection, true, |tx| sql::replace(tx, tenant, collection, rows))
+    }
+    fn partitions(&mut self) -> Result<Vec<(String, String)>> {
+        let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants ORDER BY 1", &[]).map_err(be)?
+            .iter().map(|r| r.get(0)).collect();
+        let mut out = Vec::new();
+        for t in tenants {
+            out.extend(self.scoped(&t, "", false, |tx| {
+                tx.pairs("SELECT DISTINCT tenant_id, collection FROM attestix_records ORDER BY 1, 2", &[])
+            })?);
+        }
+        Ok(out)
+    }
+    fn lock(&mut self, scope: &str, timeout_ms: u64) -> Result<bool> {
+        if self.locks.contains(scope) {
+            return Ok(true);
+        }
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            let got: bool = self.client.query_one("SELECT pg_try_advisory_lock(hashtextextended($1, 1))", &[&scope]).map_err(be)?.get(0);
+            if got {
+                self.locks.insert(scope.into());
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn unlock(&mut self, scope: &str) -> Result<()> {
+        if self.locks.remove(scope) {
+            self.client.execute("SELECT pg_advisory_unlock(hashtextextended($1, 1))", &[&scope]).map_err(be)?;
+        }
+        Ok(())
+    }
+    fn after_erase(&mut self) -> Result<()> {
+        // Dead tuples stay in the table files until VACUUM reuses them and in
+        // WAL archives and backups: docs/storage.md says to crypto-shred.
+        Ok(())
+    }
+}
