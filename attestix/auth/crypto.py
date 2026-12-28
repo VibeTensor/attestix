@@ -1,6 +1,8 @@
-"""Ed25519 cryptographic operations for Attestix.
+"""Ed25519 and P-256 cryptographic operations for Attestix.
 
-Handles key generation, signing, verification, and did:key creation.
+Handles key generation, signing, verification, and did:key creation. Two
+signature algorithms, by JOSE name: EdDSA (Ed25519, default) and ES256 (ECDSA
+P-256, raw r || s, low-S). A public key object names its algorithm.
 """
 
 import base64
@@ -13,6 +15,7 @@ from typing import Optional, Tuple
 
 import attestix_core
 import base58
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -41,6 +44,11 @@ class SigningKeyLoadError(RuntimeError):
 
 # Multicodec prefix for Ed25519 public key (0xed 0x01)
 ED25519_MULTICODEC_PREFIX = bytes([0xED, 0x01])
+# Multicodec p256-pub (0x1200) as an unsigned varint; the key is SEC1 compressed.
+P256_MULTICODEC_PREFIX = bytes([0x80, 0x24])
+
+EDDSA = "EdDSA"
+ES256 = "ES256"
 
 
 def generate_ed25519_keypair() -> Tuple[Ed25519PrivateKey, Ed25519PublicKey]:
@@ -57,9 +65,29 @@ def private_key_to_bytes(private_key: Ed25519PrivateKey) -> bytes:
     )
 
 
-def public_key_to_bytes(public_key: Ed25519PublicKey) -> bytes:
-    """Serialize public key to raw 32 bytes."""
+def public_key_to_bytes(public_key) -> bytes:
+    """Raw 32 bytes for Ed25519, SEC1 compressed (33 bytes) for P-256."""
+    if isinstance(public_key, ec.EllipticCurvePublicKey):
+        return public_key.public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
     return public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def key_alg(public_key) -> str:
+    """JOSE algorithm of a public key: EdDSA or ES256; anything else is refused."""
+    if isinstance(public_key, Ed25519PublicKey):
+        return EDDSA
+    if isinstance(public_key, ec.EllipticCurvePublicKey) and isinstance(public_key.curve, ec.SECP256R1):
+        return ES256
+    raise ValueError(f"unsupported public key type {type(public_key).__name__}")
+
+
+def public_key_from_alg_bytes(alg: str, key_bytes: bytes):
+    """A public key object from a JOSE algorithm name and raw key bytes."""
+    if alg == EDDSA:
+        return public_key_from_bytes(key_bytes)
+    if alg == ES256:
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key_bytes)
+    raise ValueError(f"unsupported algorithm {alg!r}; expected EdDSA or ES256")
 
 
 def private_key_from_bytes(key_bytes: bytes) -> Ed25519PrivateKey:
@@ -88,13 +116,14 @@ def verify_signature(
         return False
 
 
-def public_key_to_did_key(public_key: Ed25519PublicKey) -> str:
-    """Convert Ed25519 public key to did:key identifier.
+def public_key_to_did_key(public_key) -> str:
+    """Convert an Ed25519 or P-256 public key to a did:key identifier.
 
     Format: did:key:z<base58btc(multicodec_prefix + raw_public_key)>
     """
     raw_bytes = public_key_to_bytes(public_key)
-    multicodec_bytes = ED25519_MULTICODEC_PREFIX + raw_bytes
+    prefix = P256_MULTICODEC_PREFIX if key_alg(public_key) == ES256 else ED25519_MULTICODEC_PREFIX
+    multicodec_bytes = prefix + raw_bytes
     encoded = base58.b58encode(multicodec_bytes).decode("ascii")
     return f"did:key:z{encoded}"
 
@@ -113,16 +142,18 @@ def did_key_fragment(did: str) -> str:
 
 
 @lru_cache(maxsize=256)  # a pure decode of the string, not a trust decision
-def did_key_to_public_key(did: str) -> Ed25519PublicKey:
-    """Extract Ed25519 public key from did:key identifier."""
+def did_key_to_public_key(did: str):
+    """Extract the Ed25519 or P-256 public key from a did:key identifier."""
     if not did.startswith("did:key:z"):
         raise ValueError(f"Invalid did:key format: {did}")
 
     encoded = did[len("did:key:z"):]
     decoded = base58.b58decode(encoded)
 
+    if decoded[:2] == P256_MULTICODEC_PREFIX:
+        return public_key_from_alg_bytes(ES256, decoded[2:])
     if not decoded[:2] == ED25519_MULTICODEC_PREFIX:
-        raise ValueError(f"Not an Ed25519 did:key (wrong multicodec prefix)")
+        raise ValueError("Not an Ed25519 or P-256 did:key (wrong multicodec prefix)")
 
     raw_public = decoded[2:]
     return public_key_from_bytes(raw_public)
@@ -435,21 +466,26 @@ def sign_json_payload(private_key: Ed25519PrivateKey, payload: dict) -> str:
     return base64.urlsafe_b64encode(sig_bytes).decode("ascii")
 
 
-def verify_json_signature(
-    public_key: Ed25519PublicKey, payload: dict, signature_b64: str
-) -> bool:
-    """Verify a JSON payload signature."""
+def verify_json_signature(public_key, payload: dict, signature_b64: str) -> bool:
+    """Verify a JSON payload signature (EdDSA or ES256, named by the key)."""
     canonical_bytes = canonicalize_json(payload)
     sig_bytes = base64.urlsafe_b64decode(signature_b64)
     return verify_ed25519(public_key, sig_bytes, canonical_bytes)
 
 
-def verify_ed25519(public_key: Ed25519PublicKey, signature: bytes, message: bytes) -> bool:
+def verify_ed25519(public_key, signature: bytes, message: bytes) -> bool:
     """verify_signature, with the strict Rust check as the fast path.
 
     Only a refusal is re-checked with OpenSSL, so verdicts stay exactly those
-    of verify_signature; a forged signature costs both checks.
+    of verify_signature; a forged signature costs both checks. A P-256 key is
+    checked as ES256 (raw r || s, low-S) by the Rust core alone.
     """
+    if isinstance(public_key, ec.EllipticCurvePublicKey):
+        return key_alg(public_key) == ES256 and attestix_core.verify_signature(
+            ES256, public_key_to_bytes(public_key), message, signature)
     if attestix_core.ed25519_verify(public_key_to_bytes(public_key), message, signature):
         return True
     return verify_signature(public_key, signature, message)
+
+
+verify_raw = verify_ed25519  # algorithm-neutral name for new code

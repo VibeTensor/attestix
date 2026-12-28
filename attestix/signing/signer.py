@@ -14,7 +14,7 @@ substitution at the boundary.
 
 from abc import ABC, abstractmethod
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from typing import Optional
 
 
 class Signer(ABC):
@@ -40,13 +40,14 @@ class Signer(ABC):
     def sign(self, payload: dict) -> str:
         """Sign ``payload`` over its JCS (RFC 8785) canonical form.
 
-        Returns a base64url-encoded Ed25519 signature string, matching the wire
-        format produced by ``auth.crypto.sign_json_payload``.
+        Returns a base64url-encoded signature string, matching the wire format
+        produced by ``auth.crypto.sign_json_payload`` (EdDSA: 64 bytes; ES256:
+        raw r || s, 64 bytes, low-S).
         """
         raise NotImplementedError
 
     def sign_bytes(self, message: bytes) -> bytes:
-        """Raw 64-byte Ed25519 signature over ``message``.
+        """Raw 64-byte signature over ``message`` (Ed25519, or ES256 r || s).
 
         DSSE signs its PAE bytes and Data Integrity proofs (``eddsa-jcs-2022``)
         sign a hash pair, not a JSON payload. Optional so existing third-party
@@ -55,9 +56,20 @@ class Signer(ABC):
         raise NotImplementedError(f"{type(self).__name__} cannot sign raw bytes")
 
     @abstractmethod
-    def public_key(self) -> Ed25519PublicKey:
-        """Return the Ed25519 public key for verifying this signer's signatures."""
+    def public_key(self):
+        """The public key (cryptography Ed25519PublicKey or P-256 EllipticCurvePublicKey)."""
         raise NotImplementedError
+
+    @property
+    def alg(self) -> str:
+        """JOSE algorithm: ``EdDSA`` (default) or ``ES256``. See docs/keys.md."""
+        from attestix.auth.crypto import key_alg
+
+        return key_alg(self.public_key())
+
+    #: The purpose this signer was selected for (log, delegation, credentials,
+    #: anchoring), or None when a caller built it directly.
+    purpose: Optional[str] = None
 
     @property
     @abstractmethod

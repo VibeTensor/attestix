@@ -53,7 +53,6 @@ load_dotenv(ENV_FILE)
 # select_signer for that backend.
 _SUPPORTED_BACKENDS = {
     "ATTESTIX_STORAGE": ("file",),
-    "ATTESTIX_SIGNER": ("inprocess", "in_process", "in-process", "ed25519"),
 }
 for _name, _allowed in _SUPPORTED_BACKENDS.items():
     _value = (os.environ.get(_name) or "").strip()
