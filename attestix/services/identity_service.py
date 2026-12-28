@@ -25,7 +25,7 @@ from attestix.config import (
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.services.credential_service import status_revoked
+from attestix.services.credential_service import known_revoked_ids, status_revoked
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
 
@@ -449,11 +449,12 @@ class IdentityService:
                 if collection in ("credentials", "delegations"):
                     # Keep the opaque ids of revoked records. Without them an
                     # erased revocation would make an old copy verify again.
+                    known = known_revoked_ids(document) if collection == "credentials" else set()
                     revoked = [
                         row.get("id") or row.get("jti")
                         for row in document.get(collection, [])
                         if mentions(row, references)
-                        and (row.get("revoked") or status_revoked(row))
+                        and (row.get("revoked") or status_revoked(row) or row.get("id") in known)
                     ]
                     if revoked:
                         document["revoked_ids"] = sorted({*document.get("revoked_ids", []), *revoked})
