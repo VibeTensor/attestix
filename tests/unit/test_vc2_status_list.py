@@ -103,9 +103,8 @@ def test_ed25519_signature_2020_profile(svc):
 def test_bad_options_and_foreign_list(svc):
     assert "error" in svc.issue_credential(agent_id="a", credential_type="X", vc_version="3.0")
     assert "error" in svc.issue_credential(agent_id="a", credential_type="X", vc_version="2.0", proof_type="x")
-    cred = issue(svc)
-    elsewhere = CredentialService(status_list_url="https://elsewhere.example/list")
-    assert "error" in elsewhere.revoke_credential(cred["id"])
+    foreign = issue(outsider())  # another key's credential, stored here
+    assert "error" in svc.revoke_credential(foreign["id"])
 
 
 def test_vc2_is_default_and_legacy_on_request(svc):

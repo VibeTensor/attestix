@@ -183,6 +183,19 @@ class TestAudit:
         r = _run(["audit", AGENT, "--strict"])
         assert r.exit_code == 1 and "not a prefix of the local deployment log" in r.output, r.output
 
+    def test_unreadable_receipt_checkpoint_fails_closed(self, tmp_path, witness):
+        # 0.6.0 review B8: one junk receipt used to switch the fork check off for
+        # the whole tick, so a rewritten history next to it read as VERIFIED.
+        wdid = self._anchored(tmp_path, witness)
+        _trust(tmp_path, f'[[witness]]\nvkey = "{wdid}"\n')
+        data = load_provenance()
+        tick = data["anchor_ticks"][-1]
+        junk = {**json.loads(json.dumps(tick["receipts"][0])), "instance": "junk", "checkpoint": "not a checkpoint"}
+        tick["receipts"].append(junk)
+        config.save_provenance(data)
+        r = _run(["audit", AGENT])
+        assert "Anchoring: INVALID" in r.output and "not a prefix of the local deployment log" in r.output, r.output
+
     def test_stale_and_not_configured_states(self, tmp_path, witness):
         wdid = self._anchored(tmp_path, witness)
         svc = get_service(ProvenanceService)

@@ -94,7 +94,7 @@ def test_external_copy_catches_rollback_of_the_stored_checkpoint():
     kept = json.dumps(emitter.latest_checkpoint())
     _edit(lambda d: (d["events"].pop(), d.update(checkpoints=[])))
     report = emitter.verify(external_checkpoint=kept)
-    assert report["checkpoint"]["status"] == "none"
+    assert report["checkpoint"]["status"] == "missing"
     assert report["external_checkpoint"]["status"] == "truncated"
     assert not report["valid"]
 
