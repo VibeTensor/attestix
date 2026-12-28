@@ -473,8 +473,23 @@ class ProvenanceService:
             data.setdefault("anchor_ticks", []).append(private)
             save_provenance(data)
         if publish is not None:
-            publish(public)
+            results = publish(public)
+            if isinstance(results, list):
+                self.attach_receipts(public, results)
         return public
+
+    def attach_receipts(self, record: dict, results: list) -> None:
+        """Store anchor receipts with their tick (append-only; failures are not stored)."""
+        receipts = [r["receipt"] for r in results if isinstance(r, dict) and r.get("receipt")]
+        if not receipts:
+            return
+        with storage_transaction():
+            data = load_provenance()
+            for tick in reversed(data.get("anchor_ticks", [])):
+                if tick["anchor"]["root"] == record["root"]:
+                    tick.setdefault("receipts", []).extend(receipts)
+                    break
+            save_provenance(data)
 
     def verify_audit_trail(self, agent_id: str, external_checkpoint=None) -> dict:
         """Verify every action-log entry for an agent: links, hashes, signatures,

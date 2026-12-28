@@ -270,7 +270,12 @@ def compliance(agent_id, create_profile, risk_category, provider_name, intended_
 @click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere (detects truncation even if the stored checkpoint was removed).")
 @click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
 @click.option("--export-redacted", "redacted_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write a redacted export (structure, commitments, chain hashes, checkpoint; no free text).")
-def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file):
+@click.option("--trust", "trust_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file for anchor receipts (default: [verify] trust_file in anchoring.toml).")
+@click.option("--offline", is_flag=True, help="Verify anchor receipts without network access (EVM receipts report UNAVAILABLE).")
+@click.option("--require-anchor", is_flag=True, help="Exit 3 unless anchoring is VERIFIED under the verify policy.")
+@click.option("--strict", is_flag=True, help="Fail (exit 1) on any INVALID anchor receipt, even if another verifies.")
+@click.option("--json", "as_json", is_flag=True, help="Print the integrity and anchoring reports as JSON.")
+def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file, trust_file, offline, require_anchor, strict, as_json):
     """Show audit trail for an agent.
 
     Displays the tamper-evident, hash-chained action log recorded
@@ -286,6 +291,11 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
 
     external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
     report = svc.verify_audit_trail(agent_id, external_checkpoint=external)
+
+    anchoring_report = _anchoring_report(svc, agent_id, trust_file, offline, strict)
+    if as_json:
+        click.echo(json.dumps({"integrity": report, "anchoring": anchoring_report}, indent=2))
+        sys.exit(_audit_exit(report, anchoring_report, require_anchor, strict))
 
     if not entries and report["valid"] and report["checkpoint"]["status"] == "none" and external is None:
         _warn(f"No audit entries found for {agent_id}")
@@ -332,6 +342,9 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
         _success(f"{label}: VERIFIED ({cp_report['tree_size']} of {cp_report['entries']} entries signed)")
         if cp_report["uncovered_entries"]:
             _warn(f"  {cp_report['uncovered_entries']} newer entries are not covered by this checkpoint")
+    from attestix.audit.anchoring import format_report
+    for i, line in enumerate(format_report(anchoring_report)):
+        (_success if i == 0 and anchoring_report["state"] == "VERIFIED" else click.echo)(line)
 
     if export_file:
         latest = svc.latest_checkpoint(agent_id)
@@ -342,6 +355,38 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     if redacted_file:
         Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
         click.echo(f"  Redacted export written to {redacted_file}")
+    code = _audit_exit(report, anchoring_report, require_anchor, strict)
+    if code:
+        sys.exit(code)
+
+
+def _anchoring_report(svc, agent_id, trust_file, offline, strict):
+    from attestix.audit import anchoring
+
+    try:
+        cfg = anchoring.load_config()
+        trust_path = trust_file or cfg.get("verify", {}).get("trust_file")
+        if trust_path and not trust_file:
+            trust_path = Path(cfg.get("_dir", ".")) / trust_path
+        trust = anchoring.load_trust(trust_path) if trust_path else {}
+    except Exception as e:
+        _error(f"Anchoring config or trust file: {e}")
+    verify_cfg = cfg.get("verify", {})
+    policy = {k: verify_cfg[k] for k in ("policy", "at_least", "require") if k in verify_cfg}
+    policy["strict"] = strict
+    return anchoring.audit_report(
+        load_provenance(), agent_id, svc._server_did, trust, offline, policy,
+        anchoring.parse_interval(cfg.get("anchoring", {}).get("interval", "1h")),
+        configured=bool(cfg.get("anchoring", {}).get("providers")))
+
+
+def _audit_exit(report, anchoring_report, require_anchor, strict):
+    """1: integrity failure, or --strict with an invalid receipt; 3: --require-anchor unmet."""
+    if not report["valid"] or (strict and anchoring_report["state"] == "INVALID"):
+        return 1
+    if require_anchor and anchoring_report["state"] != "VERIFIED":
+        return 3
+    return 0
 
 
 @cli.command(name="audit-events")
@@ -395,41 +440,72 @@ def disclose(agent_id, log_id, output):
 
 
 @cli.command()
-@click.option("-o", "--output", required=True, type=click.Path(dir_okay=False, writable=True), help="Where to write the public anchor record (JSON).")
-@click.option("--witness-key", "witness_keys", multiple=True, type=click.Path(exists=True, dir_okay=False), help="PEM Ed25519 private key of a co-signing witness (repeatable).")
-@click.option("--chain", is_flag=True, help="Also anchor the root on the configured public chain (off by default).")
-def anchor(output, witness_keys, chain):
+@click.option("-o", "--output", default=None, type=click.Path(dir_okay=False, writable=True), help="Where to write the public anchor record (JSON). Required unless --status.")
+@click.option("--witness-key", "witness_keys", multiple=True, type=click.Path(exists=True, dir_okay=False), help="PEM Ed25519 private key of a co-signing witness on this host (repeatable). A local co-signature, not an independent witness.")
+@click.option("--chain", is_flag=True, help="Also anchor through the legacy EAS service (publishes a tick id). Prefer an evm provider in anchoring.toml.")
+@click.option("--config", "config_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Anchoring config (default DATA_DIR/anchoring.toml; none means provider none).")
+@click.option("--status", "show_status", is_flag=True, help="Show journal backlog, 24 h budget use and last success per provider, then exit.")
+def anchor(output, witness_keys, chain, config_file, show_status):
     """Anchor every log's current checkpoint. Run on a fixed schedule.
 
     Only a Merkle root over salted commitments, a minute-precision time and
     signatures leave this host. Run it from a timer at a fixed interval whether
     or not anything was logged, so its timing carries no activity signal.
+    Publishes to every provider in anchoring.toml; one failure never blocks
+    another, and the record file is written before anything is published.
     """
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
+    from attestix.audit import anchoring
     from attestix.auth.crypto import public_key_to_did_key
     from attestix.signing import InProcessSigner
+
+    try:
+        cfg = anchoring.load_config(config_file)
+    except Exception as e:
+        _error(f"Anchoring config: {e}")
+    if show_status:
+        click.echo(json.dumps(anchoring.status(cfg), indent=2))
+        return
+    if not output:
+        _error("--output is required")
 
     witnesses = []
     for path in witness_keys:
         key = load_pem_private_key(Path(path).read_bytes(), password=None)
         witnesses.append(InProcessSigner(private_key=key, did=public_key_to_did_key(key.public_key())))
 
-    def to_chain(record):
+    svc = get_service(ProvenanceService)
+    record = svc.anchor_tick(witnesses)
+    # The tick is already stored: write the public record before any publish,
+    # so a provider failure never loses it.
+    Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
+    _success(f"Anchor record written to {output}")
+    click.echo(f"  Root: {record['root']}  Witnesses: {len(record['witnesses'])}")
+
+    for root, result in anchoring.refresh_pending(load_provenance(), cfg):
+        svc.attach_receipts({"root": root}, [result])
+    results = anchoring.publish(record, cfg)
+    if chain:
         import uuid
 
         from attestix.services.blockchain_service import BlockchainService
 
-        result = BlockchainService().anchor_artifact(
+        legacy = BlockchainService().anchor_artifact(
             artifact_hash=record["root"], artifact_type="audit_batch",
             artifact_id=f"tick:{uuid.uuid4().hex}")
-        if "error" in result:
-            _error(f"Chain anchoring failed: {result['error']}")
-
-    record = get_service(ProvenanceService).anchor_tick(witnesses, publish=to_chain if chain else None)
-    Path(output).write_text(json.dumps(record, indent=2), encoding="utf-8")
-    _success(f"Anchor record written to {output}")
-    click.echo(f"  Root: {record['root']}  Witnesses: {len(record['witnesses'])}")
+        results.append({"ok": "error" not in legacy, "instance": "chain", "provider": "legacy_eas",
+                        "status": "final", "error": "permanent", "detail": legacy.get("error", "")})
+    svc.attach_receipts(record, results)
+    if not results:
+        click.echo("  Anchoring: provider none (nothing published)")
+    for r in results:
+        if r.get("ok"):
+            _success(f"  {r['instance']} ({r['provider']}): {r['status'].upper()}")
+        else:
+            _warn(f"  {r['instance']} ({r.get('provider')}): FAILED, {r.get('error')}: {r.get('detail')}")
+    if any(not r.get("ok") for r in results):
+        sys.exit(1)
 
 
 # ---------------------------------------------------------------------------

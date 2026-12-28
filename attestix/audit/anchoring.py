@@ -1,0 +1,302 @@
+"""Portable anchoring: provider registry, ``anchor_tick`` wiring and the audit report.
+
+Optional. Built-in providers (none, witness, rfc3161, evm) live in the Rust
+``attestix_anchor`` module (``pip install attestix[anchor]``). Others register
+through the ``attestix.anchor_providers`` entry point and are loaded only when
+a config names their type. With no config the provider is ``none``: nothing
+leaves the host.
+
+Only the public tick record (root, minute time, signatures) is published.
+Verification uses the receipt and the verifier's own trust file, never the
+writer's config, keys or RPC. Config files hold references, never secrets.
+"""
+
+import json
+import os
+import tomllib
+from datetime import datetime, timezone
+from importlib import metadata
+from pathlib import Path
+from typing import Iterable, List, Optional, Protocol
+
+from attestix import config as _config
+from attestix.audit import checkpoint as cp
+from attestix.audit import privacy
+
+BUILTIN = ("none", "witness", "rfc3161", "evm")
+CONFIG_ENV = "ATTESTIX_ANCHORING_CONFIG"
+ENTRY_POINT_GROUP = "attestix.anchor_providers"
+_CONFIG_KEYS = {"anchoring", "provider", "verify"}
+_TRUST_KEYS = ("witness", "rfc3161", "evm")
+STATES = ("VERIFIED", "PENDING", "STALE", "UNVERIFIED", "NOT ANCHORED", "NOT CONFIGURED", "INVALID")
+
+
+class AnchorProvider(Protocol):
+    """Third-party provider, built by its entry point as ``factory(name, table)``.
+
+    ``verify`` must work with ``table == {}``: verifying never needs writer config.
+    """
+
+    def describe(self) -> dict: ...
+    def publish(self, root: bytes, metadata: dict) -> dict: ...
+    def verify(self, receipt: dict, root: bytes, trust: dict) -> dict: ...
+
+
+def _native():
+    try:
+        import attestix_anchor
+    except ImportError as e:  # pragma: no cover - exercised only without the extra
+        raise RuntimeError("anchoring needs the optional package: pip install attestix[anchor]") from e
+    return attestix_anchor
+
+
+def _plugin(kind: str):
+    for ep in metadata.entry_points(group=ENTRY_POINT_GROUP):
+        if ep.name == kind:
+            return ep.load()
+    raise ValueError(f"unknown anchor provider type {kind!r} (no {ENTRY_POINT_GROUP} entry point)")
+
+
+def _dumps(obj) -> str:
+    # TOML dates and datetimes become RFC 3339 text; a naive datetime has no
+    # offset and is rejected by the Rust parser, never guessed.
+    return json.dumps(obj, default=lambda v: v.isoformat())
+
+
+def config_path(path=None) -> Path:
+    return Path(path or os.environ.get(CONFIG_ENV) or _config.DATA_DIR / "anchoring.toml")
+
+
+def load_config(path=None) -> dict:
+    """``anchoring.toml``; a missing default file means provider ``none``."""
+    p = config_path(path)
+    if not p.exists():
+        if path is not None:
+            raise FileNotFoundError(f"anchoring config {p} not found")
+        return {"anchoring": {"providers": []}, "provider": {}, "verify": {}}
+    cfg = tomllib.loads(p.read_text(encoding="utf-8"))
+    unknown = set(cfg) - _CONFIG_KEYS
+    if unknown:
+        raise ValueError(f"unknown anchoring config sections: {sorted(unknown)}")
+    for name in cfg.get("anchoring", {}).get("providers", []):
+        if name not in cfg.get("provider", {}):
+            raise ValueError(f"provider {name!r} is listed but has no [provider.{name}] table")
+    cfg["_dir"] = str(p.parent)
+    return cfg
+
+
+def journal_path(cfg: dict) -> str:
+    j = cfg.get("anchoring", {}).get("journal")
+    base = Path(cfg.get("_dir") or _config.DATA_DIR)
+    return str(base / j) if j else str(_config.DATA_DIR / "anchor-journal.jsonl")
+
+
+def load_trust(path) -> dict:
+    """The verifier's trust file (TOML). TSA ``roots`` may be PEM paths relative to it."""
+    p = Path(path)
+    t = tomllib.loads(p.read_text(encoding="utf-8"))
+    for tsa in t.get("rfc3161", []):
+        tsa["roots"] = [r if r.lstrip().startswith("-----BEGIN") else (p.parent / r).read_text(encoding="utf-8")
+                        for r in tsa.get("roots", [])]
+    return t
+
+
+def _fail(name, kind, detail, error="permanent") -> dict:
+    return {"ok": False, "instance": name, "provider": kind, "error": error, "detail": str(detail)[:300]}
+
+
+def publish(record: dict, cfg: Optional[dict] = None) -> List[dict]:
+    """Publish one public record to every configured provider, independently.
+
+    Returns one result per provider: ``{"ok", "instance", "provider", "status",
+    "receipt"}`` or ``{"ok": False, ..., "error", "detail"}``. One failure never
+    blocks another, and nothing here raises for a provider failure.
+    """
+    cfg = load_config() if cfg is None else cfg
+    results = []
+    for name in cfg.get("anchoring", {}).get("providers", []):
+        table = cfg.get("provider", {}).get(name, {})
+        kind = table.get("type")
+        try:
+            if kind in BUILTIN:
+                out = _native().publish(name, _dumps(table), json.dumps(record), journal_path(cfg))
+                results.append(json.loads(out))
+            else:
+                receipt = _plugin(kind)(name, table).publish(bytes.fromhex(record["root"]), record)
+                results.append({"ok": True, "instance": name, "provider": kind,
+                                "status": receipt.get("status", "final"), "receipt": receipt})
+        except Exception as e:  # a broken provider must not stop the others
+            results.append(_fail(name, kind, f"{type(e).__name__}: {e}"))
+    return results
+
+
+def refresh(receipt: dict, cfg: Optional[dict] = None) -> dict:
+    """Finish a pending receipt (chain finality). Never resubmits."""
+    cfg = load_config() if cfg is None else cfg
+    name = receipt.get("instance", "")
+    table = cfg.get("provider", {}).get(name)
+    if table is None or table.get("type") not in BUILTIN:
+        return _fail(name, receipt.get("provider"), "provider is not configured here", "retryable")
+    try:
+        return json.loads(_native().refresh(name, _dumps(table), json.dumps(receipt), journal_path(cfg)))
+    except Exception as e:
+        return _fail(name, receipt.get("provider"), f"{type(e).__name__}: {e}")
+
+
+def verify(receipt: dict, root_hex: str, trust: Optional[dict] = None, offline: bool = False) -> dict:
+    """Verify one receipt for ``root_hex`` with the verifier's trust. Never raises."""
+    trust = trust or {}
+    kind = receipt.get("provider") if isinstance(receipt, dict) else None
+    try:
+        if kind in BUILTIN or kind == "legacy_eas":
+            native_trust = {k: trust[k] for k in _TRUST_KEYS if k in trust}
+            return json.loads(_native().verify(json.dumps(receipt), root_hex, _dumps(native_trust), offline))
+        v = _plugin(kind)(receipt.get("instance", ""), {}).verify(receipt, bytes.fromhex(root_hex), trust)
+        status = v.get("status") if v.get("status") in ("verified", "pending", "invalid", "untrusted", "unavailable") else "unsupported"
+        return {"provider": kind, "instance": receipt.get("instance", ""), "mode": v.get("mode", "online"),
+                "proven_time": v.get("proven_time"), "time_source": v.get("time_source"),
+                "status": status, "detail": str(v.get("detail", ""))[:300]}
+    except Exception as e:
+        missing = isinstance(e, RuntimeError) or (isinstance(e, ValueError) and "entry point" in str(e))
+        return {"provider": kind or "unknown", "instance": receipt.get("instance", "unknown") if isinstance(receipt, dict) else "unknown",
+                "status": "unsupported" if missing else "invalid",
+                "mode": "offline", "proven_time": None, "time_source": None, "detail": f"{type(e).__name__}: {e}"[:300]}
+
+
+def evaluate(verifications: List[dict], policy: Optional[dict] = None) -> dict:
+    """Verify policy: ``{"policy": "any"|"all", "at_least": N, "require": [...], "strict": bool}``."""
+    return json.loads(_native().evaluate(json.dumps(verifications), json.dumps(policy or {})))
+
+
+def verify_legacy_anchor(entry: dict, trust: dict, offline: bool = False) -> dict:
+    """Verify an ``anchors.json`` entry (EAS on Base) read-only, without its key."""
+    try:
+        receipt = json.loads(_native().legacy_receipt(json.dumps(entry)))
+    except ValueError as e:
+        return {"provider": "legacy_eas", "instance": "legacy", "status": "invalid", "mode": "offline",
+                "proven_time": None, "time_source": None, "detail": str(e)}
+    return verify(receipt, receipt["root"], trust, offline)
+
+
+def status(cfg: Optional[dict] = None) -> dict:
+    """Journal backlog, 24 h budget use and last success per provider."""
+    cfg = load_config() if cfg is None else cfg
+    path = journal_path(cfg)
+    out = json.loads(_native().journal_status(path)) if Path(path).exists() else {}
+    for name in cfg.get("anchoring", {}).get("providers", []):
+        out.setdefault(name, {"backlog": 0, "failed": 0, "anchors_24h": 0, "max_fee_24h_wei": "0", "last_final": None})
+        out[name]["type"] = cfg["provider"][name].get("type")
+    return out
+
+
+# --- audit report -----------------------------------------------------------------
+
+def _parse(t: Optional[str]) -> Optional[datetime]:
+    if not t:
+        return None
+    try:
+        return datetime.fromisoformat(t.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _latest_per_instance(receipts: Iterable[dict]) -> List[dict]:
+    # Receipts are append-only; a later receipt for an instance (finality) supersedes.
+    seen = {}
+    for r in receipts:
+        seen[r.get("instance")] = r
+    return list(seen.values())
+
+
+def parse_interval(text) -> int:
+    """``"1h"``, ``"30m"``, ``"1d"`` or seconds, to seconds."""
+    t = str(text).strip()
+    unit = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(t[-1:])
+    return int(t[:-1]) * unit if unit else int(t)
+
+
+def refresh_pending(data: dict, cfg: Optional[dict] = None) -> List[tuple]:
+    """``(root, result)`` for each tick whose newest receipt per instance is
+    pending and has a configured built-in provider. Never resubmits."""
+    out = []
+    for tick in data.get("anchor_ticks", []):
+        for r in _latest_per_instance(tick.get("receipts", [])):
+            if r.get("status") == "pending":
+                result = refresh(r, cfg)
+                if result.get("ok"):
+                    out.append((tick["anchor"]["root"], result))
+    return out
+
+
+def audit_report(data: dict, agent_id: str, server_did: str, trust: Optional[dict] = None,
+                 offline: bool = False, policy: Optional[dict] = None, interval_s: int = 3600,
+                 configured: bool = False, now: Optional[datetime] = None) -> dict:
+    """Anchoring section of ``attestix audit``: find tick openings for this
+    agent's log, verify each opening and each receipt, apply the verify policy."""
+    entries = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+    log_id = cp.log_id_for(entries)
+    now = now or datetime.now(timezone.utc)
+    policy = policy or {}
+    problems, ticks = [], []
+    for tick in data.get("anchor_ticks", []):
+        record = tick.get("anchor", {})
+        openings = [o for o in tick.get("openings", []) if log_id and o.get("checkpoint", {}).get("log_id") == log_id]
+        if not openings:
+            continue
+        opening = max(openings, key=lambda o: o["checkpoint"].get("tree_size", 0))
+        ok = (privacy.verify_anchor_opening(record, opening) and privacy.verify_anchor(record, server_did)
+              and cp.verify_checkpoint(opening["checkpoint"], server_did, log_id, entries)["status"] not in cp.FAILED)
+        if not ok:
+            problems.append(f"tick {record.get('time')}: opening, record or checkpoint does not verify")
+        ticks.append((record, opening["checkpoint"].get("tree_size", 0), ok, _latest_per_instance(tick.get("receipts", []))))
+
+    report = {"state": "NOT ANCHORED" if configured else "NOT CONFIGURED", "policy": policy.get("policy", "any"),
+              "entries": len(entries), "covered": 0, "newest_anchored": None, "receipts": [],
+              "local_cosignatures": 0, "problems": problems}
+    newest = None
+    for record, size, ok, receipts in reversed(ticks):
+        vs = [verify(r, record["root"], trust, offline) for r in receipts]
+        try:
+            result = evaluate(vs, policy) if vs else None
+        except RuntimeError as e:
+            result = None
+            problems.append(str(e))
+        if newest is None:
+            newest = result
+            report.update(receipts=vs, local_cosignatures=len(record.get("witnesses", [])))
+            if result:
+                problems.extend(p for p in result["problems"] if "INVALID" in p)
+        if ok and result and result["satisfied"]:
+            times = [t for t in (_parse(v.get("proven_time")) for v in vs if v["status"] == "verified") if t]
+            when = max(times) if times else _parse(record.get("time"))
+            report.update(state="VERIFIED", covered=size, newest_anchored=when.isoformat() if when else None,
+                          receipts=vs, local_cosignatures=len(record.get("witnesses", [])))
+            if when and (now - when).total_seconds() > 2 * interval_s:
+                report["state"] = "STALE"
+            break
+    else:
+        if newest and newest["status"] == "pending":
+            report["state"] = "PENDING"
+        elif any(receipts for *_, receipts in ticks):
+            report["state"] = "UNVERIFIED"
+    if (newest and newest["invalid"] and policy.get("strict")) or any(not ok for _, _, ok, _ in ticks):
+        report["state"] = "INVALID"
+    return report
+
+
+def format_report(report: dict) -> List[str]:
+    lines = [f"Anchoring: {report['state']} (policy {report['policy']})"]
+    if report["covered"]:
+        lines.append(f"  Covers {report['covered']} of {report['entries']} entries; newest anchored {report['newest_anchored']}")
+    for v in report["receipts"]:
+        when = f"  {v['time_source'].split()[0] if v.get('time_source') else ''} time {v['proven_time']}" if v.get("proven_time") else ""
+        lines.append(f"  {v['instance']:<14} {v['provider']:<8} {v['status'].upper():<12} {v.get('mode', '')}{when}")
+        if v["status"] not in ("verified",):
+            lines.append(f"    {v['detail']}")
+    if report["local_cosignatures"]:
+        lines.append(f"  {report['local_cosignatures']} local co-signature(s): same host, not independent witnesses")
+    uncovered = report["entries"] - report["covered"]
+    if report["covered"] and uncovered > 0:
+        lines.append(f"  {uncovered} entries not yet anchored")
+    lines.extend(f"  {p}" for p in report["problems"])
+    return lines

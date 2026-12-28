@@ -286,7 +286,10 @@ class TestAnchoring:
         monkeypatch.setattr(blockchain_service.BlockchainService, "__init__", lambda self, *a, **k: None)
         monkeypatch.setattr(blockchain_service.BlockchainService, "anchor_artifact",
                             lambda self, **kw: {"error": "not configured"})
-        assert _run(["anchor", "-o", str(tmp_path / "a.json"), "--chain"]).exit_code == 1
+        out = tmp_path / "a.json"
+        assert _run(["anchor", "-o", str(out), "--chain"]).exit_code == 1
+        # The tick is stored before publishing, so its public record is never lost.
+        assert json.loads(out.read_text())["root"] == load_provenance()["anchor_ticks"][-1]["anchor"]["root"]
 
 
 class TestDisclosure:
