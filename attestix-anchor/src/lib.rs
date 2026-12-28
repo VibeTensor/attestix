@@ -249,7 +249,7 @@ pub mod python {
     ) -> PyResult<String> {
         let table = json_arg(provider_json, "provider config")?;
         let cp = PublicCheckpoint::parse(checkpoint_json).map_err(val)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             let mut j = journal::FileJournal::open(journal_path).map_err(val)?;
             Ok(publish_json(name, &table, &cp, &mut j).to_string())
         })
@@ -265,7 +265,7 @@ pub mod python {
     ) -> PyResult<String> {
         let table = json_arg(provider_json, "provider config")?;
         let r = Receipt::parse(receipt_json).map_err(val)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             let mut j = journal::FileJournal::open(journal_path).map_err(val)?;
             Ok(refresh_json(name, &table, &r, &mut j).to_string())
         })
@@ -282,7 +282,7 @@ pub mod python {
         offline: bool,
     ) -> PyResult<String> {
         let trust = Trust::parse(trust_json).map_err(val)?;
-        Ok(py.allow_threads(|| {
+        Ok(py.detach(|| {
             serde_json::to_string(&verify_text(receipt_json, root_hex, &trust, offline)).unwrap()
         }))
     }

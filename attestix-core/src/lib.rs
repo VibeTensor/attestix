@@ -223,7 +223,7 @@ pub mod python {
             *normalize = Some(py.import("unicodedata").ok()?.getattr("normalize").ok()?);
         }
         let composed = normalize.as_ref()?.call1(("NFC", s)).ok()?;
-        let composed = composed.downcast_exact::<PyString>().ok()?;
+        let composed = composed.cast_exact::<PyString>().ok()?;
         composed.to_str().ok().map(str::to_owned)
     }
 
@@ -255,7 +255,7 @@ pub mod python {
                 Ok(n) => out.extend_from_slice(n.to_string().as_bytes()),
                 Err(_) => push_text(out, &v.str().ok()?)?,
             }
-        } else if let Ok(f) = v.downcast_exact::<PyFloat>() {
+        } else if let Ok(f) = v.cast_exact::<PyFloat>() {
             let x = f.value();
             if !x.is_finite() {
                 return None;
@@ -271,9 +271,9 @@ pub mod python {
                 // json.dumps writes float.__repr__.
                 push_text(out, &f.repr().ok()?)?;
             }
-        } else if let Ok(s) = v.downcast_exact::<PyString>() {
+        } else if let Ok(s) = v.cast_exact::<PyString>() {
             canonical::push_str(out, &nfc(py, s, normalize)?);
-        } else if let Ok(list) = v.downcast_exact::<PyList>() {
+        } else if let Ok(list) = v.cast_exact::<PyList>() {
             out.push(b'[');
             for (i, item) in list.iter().enumerate() {
                 if i > 0 {
@@ -282,13 +282,10 @@ pub mod python {
                 canon(py, &item, out, depth + 1, normalize)?;
             }
             out.push(b']');
-        } else if let Ok(dict) = v.downcast_exact::<PyDict>() {
+        } else if let Ok(dict) = v.cast_exact::<PyDict>() {
             let mut items = Vec::with_capacity(dict.len());
             for (k, val) in dict.iter() {
-                items.push((
-                    nfc(py, k.downcast_exact::<PyString>().ok()?, normalize)?,
-                    val,
-                ));
+                items.push((nfc(py, k.cast_exact::<PyString>().ok()?, normalize)?, val));
             }
             // Code point order is UTF-8 byte order.
             items.sort_by(|a, b| a.0.cmp(&b.0));
