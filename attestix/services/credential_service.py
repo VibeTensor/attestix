@@ -878,7 +878,9 @@ class CredentialService:
 
         url = credential["credentialStatus"].get("statusListCredential")
         lists = dict(status_lists)
-        if url == self.status_list_url and url not in lists:
+        # Only the issuing instance may answer from its own list; a verifier that
+        # merely shares the URL (e.g. the default) has no say over the bit.
+        if url == self.status_list_url and url not in lists and issuer == self._server_did:
             lists[url] = self.status_list_credential()
         revoked = None
         reason = None
