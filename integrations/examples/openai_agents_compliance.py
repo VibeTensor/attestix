@@ -392,6 +392,7 @@ def main():
     # ------------------------------------------------------------------
     banner("Phase 9: Issue and Verify Compliance Credential")
 
+    current = compliance_svc.get_compliance_status(agent.agent_id)
     cred_result = agent.call_tool(
         "issue_credential",
         agent_id=agent.agent_id,
@@ -399,7 +400,7 @@ def main():
         issuer_name="Example Provider Ltd",
         claims={
             "riskCategory": "limited",
-            "workflow_complete": True,
+            "workflow_complete": bool(current.get("workflow_complete", False)),
             "legal_conformity": "not_assessed",
             "assessmentType": "self",
             "assessmentResult": "pass",

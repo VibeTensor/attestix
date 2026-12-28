@@ -63,7 +63,7 @@ attestix init --name research-bot
 # List identities and copy the agent id
 attestix list
 
-# Show the audit trail for that agent
+# Show and check the agent's recorded actions (empty until it logs one)
 attestix audit <agent-id>`;
 
 export default function IndiaPage() {
@@ -160,7 +160,7 @@ export default function IndiaPage() {
         <div className="mx-auto w-full max-w-[860px] px-6 text-center">
           <h2 className={H2}>What you can do in 90 seconds</h2>
           <p className="mx-auto mt-4 max-w-[640px] text-[17.5px] leading-[1.6] text-atx-ink-mid [text-wrap:balance]">
-            Clean Python venv, no other infrastructure. The chain verifies locally;
+            Clean Python venv, no other infrastructure. Records stay local;
             anchoring to Base Sepolia testnet is optional and explicit.
           </p>
           <pre className="mt-9 overflow-x-auto rounded-xl border border-atx-line-soft bg-atx-bg-sunken p-6 text-left font-mono-atx text-[13px] leading-[1.7] text-atx-ink-mid">

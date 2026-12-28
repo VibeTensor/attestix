@@ -65,7 +65,7 @@ export function AtxEditionsTable() {
                 {r.row}
               </th>
               {r.cells.map((c, i) => (
-                <td key={EDITIONS[i]} className="px-5 py-3.5 text-center">
+                <td key={`${r.row}-${i}`} className="px-5 py-3.5 text-center">
                   <CellMark v={c} />
                 </td>
               ))}

@@ -243,8 +243,9 @@ print(f"Missing: {status.get('missing', [])}")
 
 # Step 6: Conformity assessment (Article 43)
 # No Annex III point is set on this profile, so Attestix refuses a
-# self-assessment record (safe default). With annex_iii_category 2 to 8,
-# internal control (Annex VI) is accepted, as Article 43(2) allows.
+# self-assessment record (safe default). With annex_iii_category 2 to 8
+# and no annex_iii_exception set, internal control (Annex VI) is accepted,
+# as Article 43(2) allows.
 blocked = compliance_svc.record_conformity_assessment(
     agent_id=agent_id,
     assessment_type="self",
@@ -516,9 +517,17 @@ class AttestixMiddleware:
         self.provenance = ProvenanceService()
 
     def check_evidence(self):
-        """Call before processing. Returns the evidence records still missing."""
+        """Call before processing. Raises if evidence records are missing.
+
+        This is an evidence-workflow check, not a legal conformity decision.
+        """
         status = self.compliance.get_compliance_status(self.agent_id)
-        return status.get("missing", [])
+        if "error" in status:
+            raise RuntimeError(f"Status check failed: {status['error']}")
+        missing = status.get("missing", [])
+        if missing:
+            raise RuntimeError(f"Evidence records missing: {missing}")
+        return True
 
     def log(self, action_type, input_summary, output_summary,
             rationale="", human_override=False):
@@ -549,7 +558,7 @@ try:
     middleware.check_evidence()
 except RuntimeError as e:
     print(f"Blocked: {e}")
-    # Handle non-compliance (create profile, run assessment, etc.)
+    # Handle missing evidence (create profile, record assessment, etc.)
 
 # After processing
 middleware.log(

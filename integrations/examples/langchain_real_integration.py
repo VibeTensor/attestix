@@ -26,7 +26,8 @@ from attestix.services.credential_service import CredentialService
 class AttestixComplianceHandler(BaseCallbackHandler):
     """Real LangChain callback handler that logs to Attestix audit trail.
 
-    Drop this into any LangChain agent to record the EU AI Act evidence workflow:
+    Drop this into any LangChain agent to record its callback events in the
+    Attestix audit trail (profile, assessment and declaration are separate steps):
 
         handler = AttestixComplianceHandler(agent_name="MyAgent", issuer="MyCorp")
         agent.invoke({"input": "..."}, config={"callbacks": [handler]})
