@@ -41,6 +41,14 @@ FAILED = frozenset({"truncated", "mismatch", "bad_signature", "wrong_log", "malf
 #: Entry field (inside the signed, chained body) that marks a checkpointed log,
 #: so removing the stored checkpoint cannot downgrade the log to NO_CHECKPOINT.
 REQUIRED_FIELD = "checkpoint_required"
+#: Event id prefix (inside the hashed event body) of an audit event that extends
+#: a checkpointed chain: the same guard for the audit event chain.
+EVENT_ID_PREFIX = "evt:cp:"
+
+
+def _required(entries: List[dict]) -> bool:
+    return any(e.get(REQUIRED_FIELD) or str(e.get("event_id", "")).startswith(EVENT_ID_PREFIX)
+               for e in entries)
 
 
 def log_id_for(entries: List[dict]) -> Optional[str]:
@@ -121,7 +129,7 @@ def verify_checkpoint(
     """
     n = len(entries)
     if checkpoint is None:
-        status = MISSING if any(e.get(REQUIRED_FIELD) for e in entries) else NO_CHECKPOINT
+        status = MISSING if _required(entries) else NO_CHECKPOINT
         detail = (
             "entries require a checkpoint but none was found"
             if status == MISSING
