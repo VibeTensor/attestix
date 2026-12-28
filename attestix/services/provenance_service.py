@@ -8,6 +8,7 @@ from attestix.config import storage_transaction, storage_transactional
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -24,6 +25,10 @@ from attestix.storage.repository import DEFAULT_TENANT
 
 
 VALID_ACTION_TYPES = {"inference", "delegation", "data_access", "external_call"}
+# Entry v2 fields (design review 5.3 item 1); v1 entries carry none of them.
+ENTRY_V2_FIELDS = {"grant", "principal", "tool", "args_digest", "result_digest", "decision",
+                   "trace_id", "span_id", "parent_entry"}
+_NAMESPACED_TYPE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)+")
 
 
 class ProvenanceService:
@@ -216,10 +221,24 @@ class ProvenanceService:
         output_summary: str = "",
         decision_rationale: str = "",
         human_override: bool = False,
+        **v2,
     ) -> dict:
-        """Log an agent action for Article 12 audit trail."""
+        """Log an agent action for Article 12 audit trail.
+
+        Entry v2 (optional, all signed and chained): ``grant`` (``{"jti",
+        "chain_digest"}`` of the delegation chain), ``principal``, ``tool``
+        (``{"name", "server"?}``), ``args_digest``, ``result_digest``,
+        ``decision`` (decision record id), ``trace_id``, ``span_id`` and
+        ``parent_entry``. With any of them the entry carries
+        ``entry_version: 2`` and ``action_type`` may be a namespaced type such
+        as ``tool.call``. Without them the entry is a v1 entry, byte for byte.
+        """
         try:
-            if action_type not in VALID_ACTION_TYPES:
+            v2 = {k: v for k, v in v2.items() if v is not None}
+            unknown = set(v2) - ENTRY_V2_FIELDS
+            if unknown:
+                return {"error": f"Unknown entry fields: {', '.join(sorted(unknown))}"}
+            if action_type not in VALID_ACTION_TYPES and not (v2 and _NAMESPACED_TYPE.fullmatch(action_type)):
                 return {
                     "error": f"Invalid action_type '{action_type}'. "
                     f"Must be one of: {', '.join(sorted(VALID_ACTION_TYPES))}"
@@ -258,6 +277,8 @@ class ProvenanceService:
                 "logged_by": self._server_did,
                 cp.REQUIRED_FIELD: True,
             }
+            if v2:
+                log_entry.update(v2, entry_version=2)
             payload = sealed = None
             if policy.private:
                 # Free text and exact time go to the encrypted store; the entry

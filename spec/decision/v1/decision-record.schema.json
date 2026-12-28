@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://attestix.io/spec/decision/v1/decision-record.schema.json",
+  "title": "Attestix decision record v1 (attestix-decision/v1)",
+  "description": "One line of the decision log (JSON Lines). sig is Ed25519 or ES256 (raw r||s, low S) over the RFC 8785 bytes of the record without sig; prev is sha256: of the RFC 8785 bytes of the previous record with sig (64 zeros for the first). Integers only, within I-JSON.",
+  "type": "object",
+  "required": ["typ", "kind", "seq", "prev", "id", "time", "signed_by", "sig"],
+  "properties": {
+    "typ": {"const": "attestix-decision/v1"},
+    "kind": {"enum": ["decision", "effect"]},
+    "seq": {"type": "integer", "minimum": 0},
+    "prev": {"$ref": "#/$defs/digest"},
+    "id": {"type": "string", "minLength": 8},
+    "time": {"type": "integer", "minimum": 0},
+    "signed_by": {
+      "type": "object", "additionalProperties": false, "required": ["did", "role", "alg"],
+      "properties": {"did": {"type": "string", "pattern": "^did:key:z"}, "role": {"const": "operator"},
+                     "alg": {"enum": ["EdDSA", "ES256"]}}
+    },
+    "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"},
+    "mode": {"enum": ["enforce", "record_only"]},
+    "call_id": {"type": ["string", "null"]},
+    "result": {"enum": ["allow", "deny", "ask"]},
+    "reason_code": {"type": "string"},
+    "on_unknown": {"enum": ["refuse", "warn"]},
+    "engine": {
+      "type": "object", "additionalProperties": false, "required": ["name", "version", "policy_digest"],
+      "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "policy_digest": {"type": ["string", "null"]}}
+    },
+    "input_digest": {"$ref": "#/$defs/digest_or_null"},
+    "args_digest": {"$ref": "#/$defs/digest_or_null"},
+    "request": {
+      "type": "object", "description": "The call, without its arguments (those are only in args_digest).",
+      "properties": {"subject": {"type": "object"}, "action": {"type": "object"}, "resource": {"type": "object"}}
+    },
+    "parties": {
+      "type": "object", "additionalProperties": false, "required": ["agent", "principal", "operator"],
+      "properties": {"agent": {"type": ["string", "null"]}, "principal": {"type": ["string", "null"]},
+                     "operator": {"type": "string"}}
+    },
+    "revocation": {
+      "type": "object", "additionalProperties": false, "required": ["result", "checked_at", "max_age"],
+      "properties": {"result": {"enum": ["fresh", "stale", "revoked", "unknown", "not_requested"]},
+                     "checked_at": {"type": ["integer", "null"]}, "max_age": {"type": ["integer", "null"]}}
+    },
+    "chain": {
+      "type": "object", "additionalProperties": false,
+      "required": ["root_principal", "leaf_jti", "lineage", "chain_digest", "cst_digest"],
+      "properties": {"root_principal": {"type": "string"}, "leaf_jti": {"type": "string"},
+                     "lineage": {"type": "array", "items": {"type": "string"}},
+                     "chain_digest": {"$ref": "#/$defs/digest"}, "cst_digest": {"$ref": "#/$defs/digest_or_null"}}
+    },
+    "approval": {
+      "type": "object", "additionalProperties": false, "required": ["id", "approver", "approved_until"],
+      "properties": {"id": {"type": "string"}, "approver": {"type": "string"}, "approved_until": {"type": "integer"}}
+    },
+    "access_request": {
+      "type": "object", "required": ["expires_at", "binding"],
+      "properties": {"expires_at": {"type": "string"}, "evaluation_id": {"type": "string"},
+                     "binding": {"type": "object", "additionalProperties": false, "required": ["sub", "act", "res", "args"],
+                                 "properties": {"sub": {"type": "string"}, "act": {"type": "string"},
+                                                "res": {"type": "string"}, "args": {"$ref": "#/$defs/digest"}}}}
+    },
+    "charges": {
+      "type": "array",
+      "items": {"type": "object", "additionalProperties": false, "required": ["jti", "id", "value", "currency"],
+                "properties": {"jti": {"type": "string"}, "id": {"type": "string"}, "value": {"type": "integer"},
+                               "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}}}
+    },
+    "decision_id": {"type": "string"},
+    "outcome": {"enum": ["committed", "not_run", "unknown"]},
+    "result_digest": {"$ref": "#/$defs/digest_or_null"}
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "decision"}}},
+     "then": {"required": ["result", "reason_code", "engine", "input_digest", "args_digest", "parties", "revocation", "mode", "on_unknown"]}},
+    {"if": {"properties": {"kind": {"const": "effect"}}},
+     "then": {"required": ["decision_id", "outcome"]}}
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "digest_or_null": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}
+  }
+}

@@ -71,7 +71,9 @@ def scenario(data_dir: Path) -> dict:
 
     guard.add_revocation(cd.revoke(a[0], cd.claims(t_d)["jti"]))
     out["revoked_hop"] = guard.before_action(pay(d, t_d, 10_00)).reason_code
-    out["unrevoked_branch_still_works"] = guard.before_action(pay(c, t_c, 10_00)).outcome
+    d3 = guard.before_action(pay(c, t_c, 10_00))
+    guard.after_action(d3, "committed", result={"tx": "T-3"})
+    out["unrevoked_branch_still_works"] = d3.outcome
 
     # Offline verifier: only public keys in its trust file, no Attestix store.
     trust = data_dir / "verifier-trust.toml"

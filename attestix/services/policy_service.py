@@ -1,0 +1,443 @@
+"""The pre-action check: allow, deny or ask before a tool or MCP call runs.
+
+One interface for every surface (Python, MCP, REST, CLI, LangChain, OpenAI
+Agents, CrewAI, and the Pro and Guard hosts)::
+
+    guard = PolicyService(RuleEngine.from_file("policy.json"), trust=...)
+    decision = guard.before_action(tool_request(agent_did, "payments.send", args,
+                                                delegation=token))
+    if not decision.allowed:
+        raise ActionDenied(decision)
+    result = run_the_tool(...)
+    guard.after_action(decision, "committed", result=result)
+
+Requests and responses are OpenID AuthZEN 1.0 evaluations. ``ask`` follows the
+AuthZEN Access Request and Approval Profile (draft 1): ``decision: false``,
+``context.reason = "approval_required"`` and ``context.access_request``; the
+approval comes back in ``context.approval`` (``id``, ``approved_until``,
+``state``). Here ``state`` is a signed grant bound to the exact call (subject,
+action, resource, SHA-256 of the RFC 8785 arguments) and it is consumed once;
+single use is an Attestix rule beyond the draft.
+
+Every evaluation appends a decision record (engine, version, policy digest,
+input digest, result, time, single-use id) to a signed, hash-chained JSON
+Lines log; an allowed decision is the pending record of its call and is
+written before the call may run. If it cannot be written the call is refused.
+``after_action`` closes it with one effect record (``committed``, ``not_run``
+or ``unknown``) and an action log entry v2 that names the grant, the
+principal, the tool call and the decision. Errors anywhere deny.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+import attestix_core
+
+from attestix import config
+from attestix.services import chain_delegation as cd
+from attestix.services.policy_engines import OUTCOMES, PolicyEngine, engine_from_env
+
+RECORD_TYP = "attestix-decision/v1"
+GENESIS = "sha256:" + "0" * 64
+MAX_REQUEST = 256 * 1024
+_FIELDS = {"subject": ("type", "id"), "action": ("name",), "resource": ("type", "id")}
+_APPROVAL_KEYS = {"id", "approved_at", "approved_until", "state"}
+
+
+class ActionDenied(PermissionError):
+    """Raised by the integrations when the check does not allow the call."""
+
+    def __init__(self, decision: "Decision"):
+        super().__init__(f"Attestix pre-action check: {decision.outcome} ({decision.reason_code})")
+        self.decision = decision
+
+
+@dataclass
+class Decision:
+    allowed: bool          # what the caller must do (True for every verdict in record-only mode)
+    outcome: str           # allow, deny or ask
+    reason_code: str
+    evaluation_id: Optional[str]
+    response: dict         # the AuthZEN evaluation response
+    enforced: bool = True
+    record: Optional[dict] = field(default=None, repr=False)
+
+
+def _iso(ts: int) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def digest(value) -> str:
+    """SHA-256 of the RFC 8785 bytes; refuses repeated keys and integers outside I-JSON."""
+    return attestix_core.jcs_digest(json.dumps(value, allow_nan=False))
+
+
+def tool_request(subject: str, tool: str, args: dict, *, action: Optional[str] = None,
+                 subject_type: str = "agent", resource_type: str = "tool",
+                 subject_properties: Optional[dict] = None, delegation: Optional[str] = None,
+                 approval: Optional[dict] = None) -> dict:
+    """The AuthZEN request for one tool call (action name defaults to the tool name)."""
+    req = {"subject": {"type": subject_type, "id": subject}, "action": {"name": action or tool},
+           "resource": {"type": resource_type, "id": tool}, "context": {"args": args}}
+    if subject_properties:
+        req["subject"]["properties"] = subject_properties
+    if delegation:
+        req["context"]["delegation"] = delegation
+    if approval:
+        req["context"]["approval"] = approval
+    return req
+
+
+def _request_problem(req) -> Optional[str]:
+    if not isinstance(req, dict) or not {"subject", "action", "resource"} <= set(req) \
+            or set(req) - {"subject", "action", "resource", "context"}:
+        return "needs subject, action, resource and optional context only"
+    for name, fields in _FIELDS.items():
+        obj = req[name]
+        if not isinstance(obj, dict) or set(obj) - set(fields) - {"properties"}:
+            return f"{name} has unknown members"
+        for f in fields:
+            if not isinstance(obj.get(f), str) or not 0 < len(obj[f]) <= 256:
+                return f"{name}.{f} must be a string of 1 to 256 characters"
+        if not isinstance(obj.get("properties", {}), dict):
+            return f"{name}.properties must be an object"
+    ctx = req.get("context", {})
+    if not isinstance(ctx, dict):
+        return "context must be an object"
+    if "delegation" in ctx and not isinstance(ctx["delegation"], str):
+        return "context.delegation must be a token string"
+    ap = ctx.get("approval")
+    if ap is not None and (not isinstance(ap, dict) or set(ap) - _APPROVAL_KEYS
+                           or not isinstance(ap.get("id"), str) or not isinstance(ap.get("state"), str)):
+        return "context.approval needs id and state"
+    if not isinstance(ctx.get("args", {}), dict):
+        return "context.args must be an object"
+    return None
+
+
+def approve(key, access_request: dict, *, ttl_seconds: int = 600, now: Optional[int] = None) -> dict:
+    """Sign a single-use approval for the call an ``ask`` named (approver side).
+
+    Returns the AuthZEN approval object to put in ``context.approval``.
+    """
+    now = int(time.time()) if now is None else now
+    expires = datetime.fromisoformat(access_request["expires_at"].replace("Z", "+00:00")).timestamp()
+    if now > expires:
+        raise ValueError("the access request has expired; evaluate the call again")
+    jti, exp = secrets.token_urlsafe(16), now + ttl_seconds
+    state = cd.jws(key, cd.APPROVAL_TYP, {"iss": cd.did_of(key), "jti": jti, "iat": now, "exp": exp,
+                                          "rol": "principal", "bnd": access_request["binding"]})
+    return {"id": jti, "approved_at": _iso(now), "approved_until": _iso(exp), "state": state}
+
+
+class PolicyService:
+    """The single pre-action check.
+
+    Args:
+        engine: a :class:`PolicyEngine` (default: ``ATTESTIX_POLICY_FILE`` rules,
+            or deny everything).
+        trust: ``{"root_principals", "approvers", "operators"}`` (default:
+            ``ATTESTIX_TRUST_FILE`` read by ``chain_delegation.load_trust``).
+        on_unknown: ``"refuse"`` (default) or ``"warn"`` when revocation status
+            cannot be read.
+        mode: ``"enforce"`` (default) or ``"record_only"`` (decisions are recorded
+            and reported, the caller is told to proceed).
+        require_delegation: deny calls that carry no delegation chain.
+        signer: operator signer (``.did`` and ``.sign_bytes``, Ed25519 or P-256);
+            default the instance key.
+        constraint_fields: argument names for ``amount``, ``currency``, ``payee``
+            and ``purpose`` in the constraint check.
+    """
+
+    def __init__(self, engine: Optional[PolicyEngine] = None, *, trust: Optional[dict] = None,
+                 on_unknown: str = "refuse", mode: str = "enforce", require_delegation: bool = False,
+                 signer=None, log_path=None, constraint_fields: Optional[dict] = None,
+                 approval_ttl: int = 600, log_actions: bool = True, clock: Callable[[], float] = time.time):
+        if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
+            raise ValueError("on_unknown must be refuse or warn; mode must be enforce or record_only")
+        self._engine = engine or engine_from_env()
+        if trust is None and os.environ.get("ATTESTIX_TRUST_FILE"):
+            trust = cd.load_trust(os.environ["ATTESTIX_TRUST_FILE"])
+        self._trust = {k: list((trust or {}).get(k, [])) for k in ("root_principals", "approvers", "operators")}
+        self._on_unknown, self._mode, self._require = on_unknown, mode, require_delegation
+        if signer is None:
+            from attestix.signing.inprocess_signer import InProcessSigner
+            signer = InProcessSigner()
+        self.operator_did, self._alg, self._sign = cd._signer(signer)
+        self._log_path = Path(log_path) if log_path else None
+        self._fields = {"amount": "amount", "currency": "currency", "payee": "payee", "purpose": "purpose",
+                        **(constraint_fields or {})}
+        self._approval_ttl, self._log_actions, self._clock = approval_ttl, log_actions, clock
+
+    # --- storage: two owner-only JSON Lines files -------------------------
+
+    @property
+    def log_path(self) -> Path:
+        return self._log_path or Path(config.DATA_DIR) / "decisions.jsonl"
+
+    @property
+    def _revocation_path(self) -> Path:
+        return self.log_path.with_name(self.log_path.stem + ".revocations.jsonl")
+
+    @staticmethod
+    def _append_line(path: Path, line: str) -> None:
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _lines(path: Path) -> list:
+        if not path.exists():
+            return []
+        return [ln for ln in path.read_text(encoding="utf-8").split("\n") if ln.strip()]
+
+    def records(self) -> list:
+        # A torn or edited line raises here, so nothing is appended after it.
+        return [json.loads(ln) for ln in self._lines(self.log_path)]
+
+    @staticmethod
+    def record_hash(record: dict) -> str:
+        return attestix_core.decision_record_hash(json.dumps(record))
+
+    def _append(self, records: list, body: dict) -> dict:
+        rec = {"typ": RECORD_TYP, **body, "seq": len(records),
+               "prev": self.record_hash(records[-1]) if records else GENESIS,
+               "time": int(self._clock()),
+               "signed_by": {"did": self.operator_did, "role": "operator", "alg": self._alg}}
+        sig = self._sign(attestix_core.decision_signing_bytes(json.dumps(rec)))
+        rec["sig"] = cd._b64(sig)
+        self._append_line(self.log_path, json.dumps(rec, separators=(",", ":")))
+        return rec
+
+    def verify_log(self, operators: Optional[list] = None) -> dict:
+        """Offline check of the whole log with the operators' did:keys."""
+        text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
+        ops = operators or self._trust["operators"] or [self.operator_did]
+        return json.loads(attestix_core.decision_log_verify(text, list(ops)))
+
+    def add_revocation(self, statement: str) -> dict:
+        """Keep a signed revocation statement; the chain check decides whether
+        its signer may revoke the hop it names."""
+        if not isinstance(statement, str) or len(statement) > 4096 or statement.count(".") != 2:
+            raise ValueError("a revocation is a compact JWS of at most 4096 characters")
+        with config.storage_transaction():
+            self._append_line(self._revocation_path, statement)
+        return {"stored": True, "rev": cd.claims(statement).get("rev")}
+
+    def revocation_statements(self) -> list:
+        return self._lines(self._revocation_path)
+
+    def _revocations(self) -> list:
+        return self.revocation_statements()
+
+    # --- the check ----------------------------------------------------------
+
+    def evaluate(self, request: dict) -> dict:
+        """AuthZEN evaluation response for ``request`` (records the decision)."""
+        return self.before_action(request).response
+
+    def before_action(self, request: dict) -> Decision:
+        now = int(self._clock())
+        eid = secrets.token_urlsafe(16)
+        body = {"kind": "decision", "id": eid, "call_id": eid, "mode": self._mode, "on_unknown": self._on_unknown,
+                "engine": self._describe(), "input_digest": None, "args_digest": None,
+                "revocation": {"result": "not_requested", "checked_at": None, "max_age": None},
+                "parties": {"agent": None, "principal": None, "operator": self.operator_did}}
+        outcome, reason, extra = self._decide(request, now, body)
+        body.update(result=outcome, reason_code=reason)
+        try:
+            with config.storage_transaction():
+                records = self.records()
+                outcome, reason = self._stateful_checks(records, body, extra, outcome, reason)
+                body.update(result=outcome, reason_code=reason)
+                rec = self._append(records, body)
+        except (OSError, ValueError) as exc:
+            # The pending record could not be written: the call must not run.
+            resp = {"decision": False, "context": {"evaluation_id": None, "outcome": "deny",
+                                                   "reason": "record_write_failed", "detail": type(exc).__name__}}
+            return Decision(False, "deny", "record_write_failed", None, resp)
+        ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason,
+               "record": {"seq": rec["seq"], "hash": self.record_hash(rec)}}
+        if outcome == "ask":
+            ctx["reason"] = "approval_required"
+            ctx["access_request"] = rec["access_request"]
+        resp = {"decision": outcome == "allow", "context": ctx}
+        allowed = outcome == "allow" or self._mode == "record_only"
+        return Decision(allowed, outcome, reason, eid, resp, self._mode == "enforce", rec)
+
+    def _describe(self) -> dict:
+        try:
+            info = self._engine.describe()
+            return {k: info.get(k) for k in ("name", "version", "policy_digest")}
+        except Exception:  # noqa: BLE001 - describe must not break the check
+            return {"name": type(self._engine).__name__, "version": "unknown", "policy_digest": None}
+
+    def _decide(self, request, now: int, body: dict):
+        """Stateless part: request shape, chain and constraints, engine, approval
+        signature. Returns (outcome, reason, extra) for the stateful checks."""
+        extra = {}
+        problem = _request_problem(request)
+        if problem is None and len(json.dumps(request, default=str)) > MAX_REQUEST:
+            problem = "request too large"
+        if problem is None:
+            try:
+                ctx = request.get("context", {})
+                body["input_digest"] = digest({**request, "context": {k: v for k, v in ctx.items() if k != "approval"}})
+                body["args_digest"] = digest(ctx.get("args", {}))
+            except (TypeError, ValueError):
+                problem = "request is not I-JSON"
+        if problem is not None:
+            if isinstance(request, dict) and isinstance(request.get("subject"), dict):
+                body["parties"]["agent"] = request["subject"].get("id") if isinstance(
+                    request["subject"].get("id"), str) else None
+            return "deny", "invalid_request", extra
+        sub, act, res = request["subject"], request["action"], request["resource"]
+        ctx = request.get("context", {})
+        body["parties"]["agent"] = sub["id"]
+        body["request"] = {"subject": {"type": sub["type"], "id": sub["id"]}, "action": {"name": act["name"]},
+                           "resource": {"type": res["type"], "id": res["id"]}}
+        approvers = list(self._trust["approvers"])
+
+        token = ctx.get("delegation")
+        if token:
+            try:
+                revs = self._revocations()
+                body["revocation"] = {"result": "fresh", "checked_at": now, "max_age": 0}
+            except OSError:
+                body["revocation"] = {"result": "unknown", "checked_at": None, "max_age": None}
+                if self._on_unknown == "refuse":
+                    return "deny", "revocation_status_unknown", extra
+                revs = []
+            out = json.loads(attestix_core.chain_check_call(
+                token, self._trust["root_principals"], revs, now, sub["id"],
+                json.dumps({"action": act, "resource": {"type": res["type"], "id": res["id"]}}),
+                json.dumps(self._call_fields(ctx.get("args", {})))))
+            if not out["valid"]:
+                if out["reason_code"] == "revoked":
+                    body["revocation"]["result"] = "revoked"
+                return "deny", out["reason_code"], extra
+            body["parties"]["principal"] = out["root_principal"]
+            body["chain"] = {"root_principal": out["root_principal"], "leaf_jti": out["lineage"][-1],
+                             "lineage": out["lineage"], "chain_digest": digest(token),
+                             "cst_digest": digest(out["constraints"]) if out["constraints"] is not None else None}
+            approvers.append(out["root_principal"])
+            if not out["call"]["allowed"]:
+                return "deny", out["call"]["reason_code"], extra
+            extra["budgets"] = out["call"]["budgets"]
+            extra["amount"] = self._call_fields(ctx.get("args", {})).get("amount")
+        elif self._require:
+            return "deny", "delegation_required", extra
+
+        try:
+            outcome, reason = self._engine.evaluate(request)
+            if outcome not in OUTCOMES:
+                raise ValueError(f"engine returned {outcome!r}")
+            reason = str(reason)[:128]
+        except Exception:  # noqa: BLE001 - every engine failure denies
+            return "deny", "engine_error", extra
+        finally:
+            body["engine"] = self._describe()
+        if outcome != "ask":
+            return outcome, reason, extra
+
+        binding = {"sub": sub["id"], "act": act["name"], "res": f"{res['type']}:{res['id']}",
+                   "args": body["args_digest"]}
+        approval = ctx.get("approval")
+        if approval is None:
+            body["access_request"] = {"expires_at": _iso(now + self._approval_ttl), "binding": binding,
+                                      "evaluation_id": body["id"]}
+            return "ask", reason, extra
+        v = json.loads(attestix_core.approval_verify(approval["state"], approvers, json.dumps(binding), now))
+        if not v["valid"]:
+            return "deny", f"approval_{v['reason_code']}", extra
+        if v["id"] != approval["id"]:
+            return "deny", "approval_id_mismatch", extra
+        extra["approval"] = {"id": v["id"], "approver": v["approver"], "approved_until": v["approved_until"]}
+        return "allow", "approved", extra
+
+    def _call_fields(self, args: dict) -> dict:
+        f, call = self._fields, {}
+        if f["amount"] in args:
+            call["amount"] = {"value": args[f["amount"]], "currency": args.get(f["currency"])}
+        for k in ("payee", "purpose"):
+            if f[k] in args:
+                call[k] = args[f[k]]
+        return call
+
+    @staticmethod
+    def _stateful_checks(records: list, body: dict, extra: dict, outcome: str, reason: str):
+        """Under the storage lock: single use of the approval, then budgets."""
+        if outcome != "allow":
+            return outcome, reason
+        if "approval" in extra:
+            used = any(r.get("kind") == "decision" and r.get("result") == "allow"
+                       and (r.get("approval") or {}).get("id") == extra["approval"]["id"] for r in records)
+            if used:
+                return "deny", "approval_used"
+            body["approval"] = extra["approval"]
+        budgets = extra.get("budgets") or []
+        if budgets:
+            # ponytail: O(n) scan of the log per call; keep a spend index if logs grow large.
+            refunded = {r["decision_id"] for r in records if r.get("kind") == "effect" and r.get("outcome") == "not_run"}
+            spent = defaultdict(int)
+            for r in records:
+                if r.get("kind") == "decision" and r.get("result") == "allow" and r["id"] not in refunded:
+                    for ch in r.get("charges", []):
+                        spent[ch["jti"]] += ch["value"]
+            amount = extra["amount"]["value"]
+            if any(spent[b["jti"]] + amount > b["value"] for b in budgets):
+                body.pop("approval", None)
+                return "deny", "over_budget"
+            body["charges"] = [{"jti": b["jti"], "id": b["id"], "value": amount, "currency": b["currency"]}
+                               for b in budgets]
+        return outcome, reason
+
+    def after_action(self, decision, outcome: str = "committed", result=None, *,
+                     trace_id: Optional[str] = None, span_id: Optional[str] = None,
+                     parent_entry: Optional[str] = None) -> dict:
+        """Record the observed effect of an allowed call, once."""
+        if outcome not in ("committed", "not_run", "unknown"):
+            raise ValueError("outcome must be committed, not_run or unknown")
+        eid = decision.evaluation_id if isinstance(decision, Decision) else decision
+        result_digest = None if result is None else digest(json.loads(json.dumps(result, default=str)))
+        with config.storage_transaction():
+            records = self.records()
+            dec = next((r for r in records if r.get("kind") == "decision" and r.get("id") == eid), None)
+            if dec is None or (dec.get("result") != "allow" and dec.get("mode") != "record_only"):
+                raise ValueError("only an allowed decision has an effect")
+            if any(r.get("kind") == "effect" and r.get("decision_id") == eid for r in records):
+                raise ValueError("the effect of this decision is already recorded")
+            eff = self._append(records, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
+                                         "call_id": dec.get("call_id"), "outcome": outcome,
+                                         "result_digest": result_digest})
+        out = dict(eff)
+        if self._log_actions:
+            out["entry"] = self._log_entry(dec, eff, trace_id, span_id, parent_entry)
+        return out
+
+    @staticmethod
+    def _log_entry(dec: dict, eff: dict, trace_id, span_id, parent_entry) -> dict:
+        from attestix.services.cache import get_service
+        from attestix.services.provenance_service import ProvenanceService
+        chain = dec.get("chain")
+        req = dec.get("request") or {}
+        return get_service(ProvenanceService).log_action(
+            agent_id=dec["parties"]["agent"], action_type="tool.call",
+            output_summary=f"outcome: {eff['outcome']}",
+            grant={"jti": chain["leaf_jti"], "chain_digest": chain["chain_digest"]} if chain else None,
+            principal=dec["parties"].get("principal"),
+            tool={"name": (req.get("resource") or {}).get("id")},
+            args_digest=dec.get("args_digest"), result_digest=eff.get("result_digest"),
+            decision=dec["id"], trace_id=trace_id, span_id=span_id, parent_entry=parent_entry)

@@ -69,17 +69,20 @@ dependencies = [
 
 [[package]]
 name = "attestix-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
+ "bs58",
  "chacha20poly1305",
  "ed25519-dalek",
  "hex",
+ "p256",
  "pyo3",
  "rand",
  "regex",
  "serde",
  "serde_json",
+ "serde_json_canonicalizer",
  "sha2 0.10.9",
 ]
 
@@ -95,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "attestix-py"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "attestix-anchor",
  "attestix-core",
@@ -901,6 +904,19 @@ name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
+
+[[package]]
+name = "p256"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
+dependencies = [
+ "ecdsa",
+ "elliptic-curve",
+ "primefield",
+ "primeorder",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "pem-rfc7468"

@@ -1,6 +1,6 @@
 """Attestix tools - re-exports from flat module for namespace compatibility.
 
-MCP tool registration modules (47 tools across 9 modules):
+MCP tool registration modules (53 tools across 10 modules):
     - identity_tools: 8 tools for UAIT management
     - agent_card_tools: 3 tools for A2A agent cards
     - did_tools: 3 tools for DID operations
@@ -10,6 +10,7 @@ MCP tool registration modules (47 tools across 9 modules):
     - credential_tools: 8 tools for W3C VCs
     - provenance_tools: 5 tools for audit trails
     - blockchain_tools: 6 tools for EAS anchoring
+    - policy_tools: 5 tools for the pre-action check and delegation v2 chains
 """
 
 # Re-export submodules
@@ -22,6 +23,7 @@ from attestix.tools import compliance_tools
 from attestix.tools import credential_tools
 from attestix.tools import provenance_tools
 from attestix.tools import blockchain_tools
+from attestix.tools import policy_tools
 
 __all__ = [
     "identity_tools",
@@ -33,4 +35,5 @@ __all__ = [
     "credential_tools",
     "provenance_tools",
     "blockchain_tools",
+    "policy_tools",
 ]

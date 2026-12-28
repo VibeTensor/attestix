@@ -81,8 +81,16 @@ class AttestixCallback(BaseCallbackHandler):
         issuer_name: str = "self",
         record_llm_tokens: bool = True,
         issue_vc_on_success: bool = True,
+        guard=None,
+        delegation: Optional[str] = None,
     ) -> None:
         super().__init__()
+        # Pre-action check: with a guard, every tool call is evaluated before it
+        # runs and a refusal raises ActionDenied (raise_error makes LangChain
+        # propagate it, so the tool body never runs).
+        self._guard, self._delegation, self._open = guard, delegation, {}
+        if guard is not None:
+            self.raise_error = True
         self._identity_svc = IdentityService()
         self._provenance_svc = ProvenanceService()
         self._credential_svc = CredentialService()
@@ -159,6 +167,14 @@ class AttestixCallback(BaseCallbackHandler):
     ) -> None:
         self.event_count += 1
         tool_name = serialized.get("name", "unknown_tool")
+        if self._guard is not None:
+            from attestix.services.policy_service import ActionDenied, tool_request
+            args = kwargs.get("inputs") if isinstance(kwargs.get("inputs"), dict) else {"input": input_str}
+            decision = self._guard.before_action(
+                tool_request(self.agent_id, tool_name, args, delegation=self._delegation))
+            if not decision.allowed:
+                raise ActionDenied(decision)
+            self._open[run_id] = decision
         self._provenance_svc.log_action(
             agent_id=self.agent_id,
             action_type="external_call",
@@ -174,12 +190,28 @@ class AttestixCallback(BaseCallbackHandler):
         parent_run_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> None:
+        decision = self._open.pop(run_id, None)
+        if decision is not None:
+            self._guard.after_action(decision, "committed", result=str(output))
         self._provenance_svc.log_action(
             agent_id=self.agent_id,
             action_type="external_call",
             input_summary="Tool execution completed",
             output_summary=f"Output: {str(output)[:200]}",
         )
+
+    def on_tool_error(
+        self,
+        error: BaseException,
+        *,
+        run_id: UUID,
+        parent_run_id: Optional[UUID] = None,
+        **kwargs: Any,
+    ) -> None:
+        decision = self._open.pop(run_id, None)
+        if decision is not None:
+            # The tool started and failed: what it changed is not known.
+            self._guard.after_action(decision, "unknown")
 
     # ----- Chain events ---------------------------------------------------
 

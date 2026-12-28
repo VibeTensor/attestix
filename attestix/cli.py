@@ -1106,5 +1106,122 @@ def export_cmd(output_path, fmt, agent_id, workspace, include_anchors, include_a
     )
 
 
+# --- Delegation v2 chains (keys stay on the client) ------------------------
+
+@cli.group()
+def chain():
+    """Delegation v2: hops signed by each delegator's own key, checked offline."""
+
+
+@chain.command(name="keygen")
+@click.option("--out", "out", required=True, type=click.Path(dir_okay=False), help="Private key file to write (0600 PEM).")
+@click.option("--alg", type=click.Choice(["EdDSA", "ES256"]), default="EdDSA", show_default=True)
+def chain_keygen(out, alg):
+    """Create a principal or agent key; prints its did:key."""
+    from attestix.services import chain_delegation as cd
+    key, did = cd.generate_key(alg)
+    cd.save_key(key, out)
+    click.echo(did)
+
+
+@chain.command(name="delegate")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Delegator's private key.")
+@click.option("--audience", required=True, help="did:key of the agent receiving the grant.")
+@click.option("--capability", "capabilities", multiple=True, required=True, help="Action name, or AuthZEN JSON {\"action\":{\"name\"},\"resource\":{...}}.")
+@click.option("--constraints", default=None, help="Constraint set JSON (max_amount, payees, not_after, purpose, budget).")
+@click.option("--parent", default=None, help="Parent token (omit at the root).")
+@click.option("--ttl", default=3600, type=int, show_default=True, help="Seconds; clamped to the parent's expiry.")
+def chain_delegate(key_file, audience, capabilities, constraints, parent, ttl):
+    """Sign one hop; prints the token."""
+    from attestix.services import chain_delegation as cd
+    caps = [json.loads(c) if c.lstrip().startswith("{") else c for c in capabilities]
+    try:
+        click.echo(cd.delegate(cd.load_key(key_file), audience, caps, parent=parent,
+                               constraints=json.loads(constraints) if constraints else None, ttl_seconds=ttl))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@chain.command(name="revoke")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--jti", required=True, help="jti of the hop to revoke (its children fall with it).")
+def chain_revoke(key_file, jti):
+    """Sign a revocation statement; prints it."""
+    from attestix.services import chain_delegation as cd
+    click.echo(cd.revoke(cd.load_key(key_file), jti))
+
+
+@chain.command(name="verify")
+@click.argument("token")
+@click.option("--trust", "trust_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file ([delegation] root_principals).")
+@click.option("--revocations", "rev_file", default=None, type=click.Path(exists=True, dir_okay=False), help="File of revocation statements, one per line.")
+@click.option("--audience", default=None, help="Agent presenting the token.")
+def chain_verify(token, trust_file, rev_file, audience):
+    """Verify a chain offline with only the trust file; exits 1 if invalid."""
+    from attestix.services import chain_delegation as cd
+    trust = cd.load_trust(trust_file)
+    revs = [ln for ln in Path(rev_file).read_text().split("\n") if ln.strip()] if rev_file else None
+    result = cd.verify_chain(token, trust["root_principals"], revocations=revs, expected_audience=audience)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
+
+
+# --- Pre-action check --------------------------------------------------------
+
+@cli.group()
+def authz():
+    """Pre-action check (AuthZEN): allow, deny or ask before a call runs."""
+
+
+@authz.command(name="evaluate")
+@click.option("--request", "request_file", required=True, type=click.Path(exists=True, dir_okay=False), help="AuthZEN evaluation request JSON.")
+def authz_evaluate(request_file):
+    """Evaluate and record; exit 0 allow, 1 deny, 2 ask."""
+    from attestix.auth.crypto import strict_json_loads
+    from attestix.services.policy_service import PolicyService
+    resp = get_service(PolicyService).evaluate(strict_json_loads(Path(request_file).read_text()))
+    _print_json(resp)
+    sys.exit({"allow": 0, "ask": 2}.get(resp["context"].get("outcome"), 1))
+
+
+@authz.command(name="effect")
+@click.argument("evaluation_id")
+@click.option("--outcome", type=click.Choice(["committed", "not_run", "unknown"]), default="committed", show_default=True)
+def authz_effect(evaluation_id, outcome):
+    """Record the effect of an allowed call (once)."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).after_action(evaluation_id, outcome))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="approve")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Approver's private key.")
+@click.option("--access-request", "ar_file", required=True, type=click.Path(exists=True, dir_okay=False), help="context.access_request JSON from an ask.")
+@click.option("--ttl", default=600, type=int, show_default=True)
+def authz_approve(key_file, ar_file, ttl):
+    """Sign a single-use approval for exactly that call; prints context.approval JSON."""
+    from attestix.services import chain_delegation as cd
+    from attestix.services.policy_service import approve
+    try:
+        _print_json(approve(cd.load_key(key_file), json.loads(Path(ar_file).read_text()), ttl_seconds=ttl))
+    except (ValueError, KeyError) as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="verify-log")
+@click.option("--operator", "operators", multiple=True, help="Trusted operator did:key (default: this instance).")
+def authz_verify_log(operators):
+    """Verify the decision log offline; exits 1 if it fails."""
+    from attestix.services.policy_service import PolicyService
+    result = get_service(PolicyService).verify_log(list(operators) or None)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
+
+
 if __name__ == "__main__":
     cli()

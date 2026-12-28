@@ -42,6 +42,7 @@ from attestix.api.routers import (
     did,
     agent_cards,
     blockchain,
+    policy,
 )
 
 logger = logging.getLogger("attestix.api")
@@ -469,6 +470,7 @@ app.include_router(delegation.router)
 app.include_router(did.router)
 app.include_router(agent_cards.router)
 app.include_router(blockchain.router)
+app.include_router(policy.router)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,78 @@
+"""Pre-action check and delegation v2 routes.
+
+``POST /access/v1/evaluation`` is the OpenID AuthZEN 1.0 evaluation path.
+"""
+
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from attestix.services.cache import get_service
+from attestix.services.policy_service import PolicyService, _request_problem
+
+router = APIRouter(tags=["policy"])
+
+
+def get_policy_service() -> PolicyService:
+    return get_service(PolicyService)
+
+
+@router.post("/access/v1/evaluation")
+async def evaluation(request: Request, svc: PolicyService = Depends(get_policy_service)):
+    """AuthZEN evaluation: allow (decision true), deny, or ask (decision false with access_request)."""
+    from attestix.auth.crypto import strict_json_loads
+    try:
+        body = strict_json_loads((await request.body()).decode("utf-8"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON without repeated keys")
+    problem = _request_problem(body)
+    if problem:
+        raise HTTPException(status_code=400, detail=f"not an AuthZEN evaluation request: {problem}")
+    return svc.evaluate(body)
+
+
+class EffectRequest(BaseModel):
+    evaluation_id: str
+    outcome: str = Field("committed", description="committed, not_run or unknown")
+    result_digest: Optional[str] = None
+
+
+@router.post("/v1/policy/effects", status_code=201)
+def record_effect(body: EffectRequest, svc: PolicyService = Depends(get_policy_service)):
+    try:
+        return svc.after_action(body.evaluation_id, body.outcome,
+                                result={"digest": body.result_digest} if body.result_digest else None)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.get("/v1/policy/decisions/verify")
+def verify_decisions(svc: PolicyService = Depends(get_policy_service)):
+    return svc.verify_log()
+
+
+class ChainVerifyRequest(BaseModel):
+    token: str
+    root_principals: List[str]
+    revocations: Optional[List[str]] = None
+    expected_audience: Optional[str] = None
+
+
+@router.post("/v1/delegation-chains/verify")
+def verify_chain(body: ChainVerifyRequest):
+    from attestix.services import chain_delegation as cd
+    return cd.verify_chain(body.token, body.root_principals, revocations=body.revocations,
+                           expected_audience=body.expected_audience)
+
+
+class RevocationRequest(BaseModel):
+    statement: str
+
+
+@router.post("/v1/delegation-chains/revocations", status_code=201)
+def add_revocation(body: RevocationRequest, svc: PolicyService = Depends(get_policy_service)):
+    try:
+        return svc.add_revocation(body.statement)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

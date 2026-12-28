@@ -4,6 +4,23 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - unreleased (private branch release/0.7.0-policy-delegation)
+
+Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
+
+### Added
+- Pre-action check (`attestix.services.policy_service.PolicyService`): `before_action` and `after_action` answer `allow`, `deny` or `ask` before a tool or MCP call runs, in the OpenID AuthZEN 1.0 request and response shape. `ask` follows the AuthZEN Access Request and Approval Profile draft. Engines: built-in rules, OPA and Cedar (`policy_engines`); any error or timeout denies, and an erroring Cedar `forbid` denies. `mode="record_only"` is for pilots. See `docs/pre-action-check.md`.
+- Decision records: signed, hash-chained JSON Lines (`attestix-decision/v1`, schema in `spec/decision/v1`) with the engine, version, policy digest, input and argument digests, result, time, single-use id, parties, chain and revocation status. The allowed decision is written before the call, and the call is refused if that write fails. Effect records `committed`, `not_run` or `unknown` follow, once each. Offline check: `attestix authz verify-log`.
+- Single-use approvals bound to the exact call (subject, action, resource, SHA-256 of the RFC 8785 arguments), with expiry, consumed atomically. Replay, changed arguments, an untrusted approver and parallel use are refused.
+- Delegation v2 (`attestix.services.chain_delegation`, `attestix-dlg+jwt`). Each hop is signed by the delegator's own key (Ed25519 or P-256). Capabilities are structured in the AuthZEN shape. A constraint set (`max_amount`, `payees`, `not_after`, `purpose`, `budget`) must narrow at every hop and is checked against the call downstream. The RFC 8693 `sub`/`act` actor chain is carried. Revocation of a hop reaches its children. A verifier with only the root principal's key in its trust file checks the chain offline. 30 cross-SDK vectors in `spec/delegation/v2`. See `docs/delegation-v2.md`.
+- Roles (principal, agent, operator, witness, verifier, issuer) are recorded in each new record; `docs/roles.md` says how each checks offline.
+- Action log entry v2: optional signed `grant`, `principal`, `tool`, `args_digest`, `result_digest`, `decision`, `trace_id`, `span_id` and `parent_entry`, plus namespaced action types such as `tool.call`. v1 entries are unchanged.
+- Surfaces: five MCP tools, `POST /access/v1/evaluation` and four other routes, the `attestix authz` and `attestix chain` CLI groups, and `guard=` on the LangChain, OpenAI Agents and CrewAI integrations.
+- attestix-core 0.2.0: `chain_verify`, `chain_check_call`, `cst_problem`, `jcs_digest`, `decision_signing_bytes`, `decision_record_hash`, `decision_log_verify`, `approval_verify`; ES256 (P-256, low S) beside Ed25519 for the new formats; cargo-fuzz targets in `fuzz/`.
+
+### Changed
+- `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
+
 ## [Unreleased]
 
 Patch release candidate. Security fixes are described in the advisories published with the release.

@@ -12,6 +12,8 @@ the optional SDK is only needed when an Agent actually invokes the hook.
 
 from __future__ import annotations
 
+import functools
+import inspect
 from typing import Any, Dict, Optional
 
 from attestix.services.identity_service import IdentityService
@@ -34,7 +36,10 @@ class AttestixAuditHook:
         *,
         display_name: str = "OpenAIAgent",
         issuer_name: str = "self",
+        guard=None,
+        delegation: Optional[str] = None,
     ) -> None:
+        self._guard, self._delegation = guard, delegation
         self._identity_svc = IdentityService()
         self._provenance_svc = ProvenanceService()
 
@@ -78,6 +83,56 @@ class AttestixAuditHook:
             input_summary=f"Tool: {tool_name} | {input_summary}",
             output_summary=output_summary,
         )
+
+    def before_tool_call(self, tool_name: str, args: Dict[str, Any]):
+        """Pre-action check; raises ActionDenied unless the call may run."""
+        from attestix.services.policy_service import ActionDenied, tool_request
+        decision = self._guard.before_action(
+            tool_request(self.agent_id, tool_name, args, delegation=self._delegation))
+        if not decision.allowed:
+            raise ActionDenied(decision)
+        return decision
+
+    def after_tool_call(self, decision, output: Any = None, outcome: str = "committed") -> dict:
+        return self._guard.after_action(decision, outcome, result=None if output is None else str(output))
+
+    def guarded(self, fn):
+        """Wrap a tool function so each call passes the pre-action check first.
+
+        Use it under ``agents.function_tool``: ``function_tool(hook.guarded(fn))``.
+        ``functools.wraps`` keeps the signature the SDK reads for the schema.
+        """
+        sig = inspect.signature(fn)
+
+        def _args(a, k):
+            bound = sig.bind(*a, **k)
+            bound.apply_defaults()
+            return {n: v for n, v in bound.arguments.items() if n not in ("ctx", "context")}
+
+        if inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def run_async(*a, **k):
+                decision = self.before_tool_call(fn.__name__, _args(a, k))
+                try:
+                    out = await fn(*a, **k)
+                except BaseException:
+                    self.after_tool_call(decision, outcome="unknown")
+                    raise
+                self.after_tool_call(decision, out)
+                return out
+            return run_async
+
+        @functools.wraps(fn)
+        def run(*a, **k):
+            decision = self.before_tool_call(fn.__name__, _args(a, k))
+            try:
+                out = fn(*a, **k)
+            except BaseException:
+                self.after_tool_call(decision, outcome="unknown")
+                raise
+            self.after_tool_call(decision, out)
+            return out
+        return run
 
     def get_audit_summary(self) -> dict:
         """Return audit trail entries for this hook's agent."""

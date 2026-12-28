@@ -1,0 +1,30 @@
+# Coverage-guided fuzzing of the delegation v2, approval and decision log
+# parsers (cargo-fuzz, nightly). Outside the workspace on purpose:
+#   cd attestix-core && cargo +nightly fuzz run --fuzz-dir ../fuzz chain -- -max_total_time=300
+[package]
+name = "attestix-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+attestix-core = { path = "../attestix-core" }
+serde_json = "1"
+
+[workspace]
+
+[[bin]]
+name = "chain"
+path = "fuzz_targets/chain.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decision_log"
+path = "fuzz_targets/decision_log.rs"
+test = false
+doc = false
