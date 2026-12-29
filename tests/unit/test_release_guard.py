@@ -152,3 +152,12 @@ def test_release_date_token_anywhere_is_refused(tmp_path):
     root = _changelog_root(tmp_path, '## [0.6.1] - 2026-12-29', extra='### attestix-core 0.1.2 - ' + 'RELEASE' + '_DATE\n')
     with pytest.raises(guard.ReleaseError, match='placeholder'):
         guard.require_dated_changelog(root, '0.6.1')
+
+
+def test_compiled_files_are_not_scanned(tmp_path):
+    # The guard's own bytecode holds the folded constant; it is not shipped source.
+    root = _changelog_root(tmp_path, '## [0.6.1] - 2026-12-29')
+    (root / '__pycache__').mkdir()
+    (root / '__pycache__' / 'release_guard.cpython-311.pyc').write_bytes(('RELEASE' + '_DATE').encode())
+    (root / 'tool.pyc').write_bytes(('RELEASE' + '_DATE').encode())
+    guard.require_dated_changelog(root, '0.6.1')

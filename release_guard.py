@@ -53,7 +53,7 @@ def project_metadata(root: Path, tag: str) -> dict:
 
 
 PLACEHOLDER = 'RELEASE' + '_DATE'
-_SKIP_DIRS = {'.git', 'node_modules', 'target', 'tests', '.venv', 'dist', 'build'}
+_SKIP_DIRS = {'.git', 'node_modules', 'target', 'tests', '.venv', 'dist', 'build', '__pycache__'}
 
 
 def require_dated_changelog(root: Path, version: str) -> None:
@@ -65,7 +65,7 @@ def require_dated_changelog(root: Path, version: str) -> None:
     token = PLACEHOLDER.encode()
     for path in root.rglob('*'):
         if path.is_file() and not _SKIP_DIRS.intersection(path.relative_to(root).parts[:-1]) \
-                and path.name != 'release_guard.py' and token in path.read_bytes():
+                and path.name != 'release_guard.py' and path.suffix != '.pyc' and token in path.read_bytes():
             raise ReleaseError(f'{path.relative_to(root)}: release-date placeholder left in the tree')
 
 
