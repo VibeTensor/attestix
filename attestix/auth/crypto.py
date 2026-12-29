@@ -80,12 +80,31 @@ def sign_message(private_key: Ed25519PrivateKey, message: bytes) -> bytes:
 def verify_signature(
     public_key: Ed25519PublicKey, signature: bytes, message: bytes
 ) -> bool:
-    """Verify an Ed25519 signature. Returns True if valid."""
-    try:
-        public_key.verify(signature, message)
-        return True
-    except Exception:
-        return False
+    """Verify an Ed25519 signature. Returns True if valid (strict policy, see verify_ed25519)."""
+    return verify_ed25519(public_key, signature, message)
+
+
+_ED25519_P = 2**255 - 19
+# y of the 8 small-order points: 0 and p-1 (orders 4 and 2), 1 (identity) and
+# the order-8 pair. attestix_core 0.1.1 exposes no point check of its own.
+_ED25519_ORDER8_Y = 2707385501144840649318225287225658788936804267575313519463743609750303402022
+_ED25519_SMALL_ORDER_Y = frozenset({0, 1, _ED25519_P - 1, _ED25519_ORDER8_Y, _ED25519_P - _ED25519_ORDER8_Y})
+
+
+def ed25519_public_key_problem(raw: bytes) -> Optional[str]:
+    """Why a raw Ed25519 public key must be refused, or None.
+
+    A small-order key signs for nobody (anyone can make signatures that
+    verify under it) and a non-canonical encoding (y >= p) aliases another key.
+    """
+    if len(raw) != 32:
+        return "Ed25519 public key must be 32 bytes"
+    y = int.from_bytes(raw, "little") & ((1 << 255) - 1)
+    if y >= _ED25519_P:
+        return "non-canonical Ed25519 public key encoding"
+    if y in _ED25519_SMALL_ORDER_Y:
+        return "small-order Ed25519 public key"
+    return None
 
 
 def public_key_to_did_key(public_key: Ed25519PublicKey) -> str:
@@ -125,6 +144,9 @@ def did_key_to_public_key(did: str) -> Ed25519PublicKey:
         raise ValueError(f"Not an Ed25519 did:key (wrong multicodec prefix)")
 
     raw_public = decoded[2:]
+    problem = ed25519_public_key_problem(raw_public)
+    if problem:
+        raise ValueError(f"Refused did:key: {problem}")
     return public_key_from_bytes(raw_public)
 
 
@@ -445,11 +467,12 @@ def verify_json_signature(
 
 
 def verify_ed25519(public_key: Ed25519PublicKey, signature: bytes, message: bytes) -> bool:
-    """verify_signature, with the strict Rust check as the fast path.
+    """Strict RFC 8032 Ed25519: the attestix_core (ed25519-dalek verify_strict) verdict.
 
-    Only a refusal is re-checked with OpenSSL, so verdicts stay exactly those
-    of verify_signature; a forged signature costs both checks.
+    It refuses small-order A and R, non-canonical R and S >= L; the key check
+    adds non-canonical A. There is no OpenSSL fallback: OpenSSL accepts
+    small-order keys, so a fallback made the identity-point did:key verify any
+    message under a fixed signature.
     """
-    if attestix_core.ed25519_verify(public_key_to_bytes(public_key), message, signature):
-        return True
-    return verify_signature(public_key, signature, message)
+    raw = public_key_to_bytes(public_key)
+    return ed25519_public_key_problem(raw) is None and attestix_core.ed25519_verify(raw, message, signature)
