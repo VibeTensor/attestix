@@ -10,7 +10,8 @@ entries, summarised per ``--window`` entries (mean, p50, p95, current RSS).
 The log is then grown to each further mark (3e5, 1e6) by writing correctly
 chained and signed entries in bulk (5,000 per transaction, the compact range
 kept, the checkpoint signed once at the end; the same entry fields as
-``log_action``), and ``--sample`` real appends are timed at each mark. A
+``log_action``), and ``--sample`` real appends are timed at each mark (after ``--warm``
+untimed ones). A
 least-squares slope of the window means over log size closes the run, with a
 full-log verify at the end when ``--verify`` is given.
 
@@ -124,6 +125,8 @@ def append(args):
         fill(prov, agent, mark)
         n[0] = mark
         emit(backend=args.backend, kind="filled", entries=mark, fill_s=round(time.perf_counter() - t0, 1))
+        for _ in range(args.warm):  # untimed: let the backend settle after a bulk fill (WAL, page cache)
+            one()
         s = summ([one() for _ in range(args.sample)])
         points.append((n[0], s["mean"]))
         emit(backend=args.backend, kind="mark", entries=n[0], rss_mb=round(rss_mb(), 1),
@@ -177,6 +180,7 @@ def main():
     p.add_argument("--continuous", type=int, default=100_000)
     p.add_argument("--window", type=int, default=10_000)
     p.add_argument("--sample", type=int, default=2_000)
+    p.add_argument("--warm", type=int, default=0, help="untimed appends after each bulk fill")
     p.add_argument("--n", type=int, default=1_000)
     p.add_argument("--marks", type=lambda v: [int(x) for x in v.split(",")], default=list(MARKS))
     p.add_argument("--verify", action="store_true")
