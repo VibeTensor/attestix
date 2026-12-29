@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.config import load_compliance, save_compliance
+from attestix.config import apply_ops, load_compliance
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
@@ -315,8 +315,7 @@ class ComplianceService:
             signable = {k: v for k, v in profile.items() if k != "signature"}
             profile["signature"] = self._signer.sign(signable)
 
-            data["profiles"].append(profile)
-            save_compliance(data)
+            apply_ops("compliance", [["append", "profiles", profile]])
 
             # Link compliance profile to UAIT
             self.identity_svc.update_compliance_ref(agent_id, profile_id)
@@ -368,7 +367,7 @@ class ComplianceService:
                     signable = {k: v for k, v in p.items() if k != "signature"}
                     p["signature"] = self._signer.sign(signable)
 
-                    save_compliance(data)
+                    apply_ops("compliance", [["put_by", "profiles", {"agent_id": agent_id}, p]])
                     safe_emit(
                         self._emitter,
                         action="compliance.update_profile",
@@ -461,7 +460,7 @@ class ComplianceService:
             assessment["signature"] = self._signer.sign(signable)
 
             data = load_compliance()
-            data["assessments"].append(assessment)
+            ops = [["append", "assessments", assessment]]
 
             # Update profile with assessment reference
             for p in data["profiles"]:
@@ -470,9 +469,10 @@ class ComplianceService:
                     p["conformity"]["assessment_id"] = assessment_id
                     p["conformity"]["ce_marking_eligible"] = assessment["ce_marking_eligible"]
                     p["updated_at"] = now
+                    ops.append(["put_by", "profiles", {"agent_id": agent_id}, p])
                     break
 
-            save_compliance(data)
+            apply_ops("compliance", ops)
 
             safe_emit(
                 self._emitter,
@@ -665,16 +665,17 @@ class ComplianceService:
             declaration["signature"] = self._signer.sign(signable)
 
             data = load_compliance()
-            data["declarations"].append(declaration)
+            ops = [["append", "declarations", declaration]]
 
             # Update profile with declaration reference
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
                     p["conformity"]["declaration_id"] = declaration_id
                     p["updated_at"] = now
+                    ops.append(["put_by", "profiles", {"agent_id": agent_id}, p])
                     break
 
-            save_compliance(data)
+            apply_ops("compliance", ops)
 
             # Issue a Verifiable Credential for this declaration.
             # v0.4.0-rc.4: surface the issued VC's id on the declaration return

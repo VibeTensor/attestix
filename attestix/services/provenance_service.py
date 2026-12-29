@@ -16,12 +16,16 @@ from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.audit import checkpoint as cp
 from attestix.audit import privacy
 from attestix import config as config_module
-from attestix.config import load_provenance, save_provenance
+from attestix.config import apply_ops, load_provenance
+from attestix.storage.repository import ConflictError
 from attestix.auth.crypto import did_key_to_public_key, verify_json_signature
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
 from attestix.storage.repository import DEFAULT_TENANT
 
+
+#: Attempts at extending an action log when another writer extends it first.
+_CHAIN_RETRIES = 5
 
 VALID_ACTION_TYPES = {"inference", "delegation", "data_access", "external_call"}
 
@@ -121,9 +125,7 @@ class ProvenanceService:
             signable = {k: v for k, v in entry.items() if k != "signature"}
             entry["signature"] = self._signer.sign(signable)
 
-            data = load_provenance()
-            data["entries"].append(entry)
-            save_provenance(data)
+            apply_ops("provenance", [["append", "entries", entry]])
 
             safe_emit(
                 self._emitter,
@@ -184,9 +186,7 @@ class ProvenanceService:
             signable = {k: v for k, v in entry.items() if k != "signature"}
             entry["signature"] = self._signer.sign(signable)
 
-            data = load_provenance()
-            data["entries"].append(entry)
-            save_provenance(data)
+            apply_ops("provenance", [["append", "entries", entry]])
 
             safe_emit(
                 self._emitter,
@@ -225,90 +225,99 @@ class ProvenanceService:
                     f"Must be one of: {', '.join(sorted(VALID_ACTION_TYPES))}"
                 }
 
-            # Read the live document (no copy). Check the stored checkpoint first:
-            # signing a fresh one over a cut or edited log would make it verify.
-            repo = config_module._repo()
-            data = repo.peek_document("provenance")
-            agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
-            stored = cp.verify_checkpoint(cp.find(data.get("checkpoints", []), agent_id),
-                                          self._server_did, cp.log_id_for(agent_log), agent_log)
-            if stored["status"] in cp.FAILED:
-                return {
-                    "error": f"The action log of {agent_id} fails its checkpoint "
-                             f"({stored['status'].upper()}: {stored['detail']}); nothing was written. "
-                             "Restore the log and its checkpoint from a backup, then run attestix audit.",
-                    "checkpoint_status": stored["status"],
+            for attempt in range(_CHAIN_RETRIES):
+                # Read the live document (no copy). Check the stored checkpoint first:
+                # signing a fresh one over a cut or edited log would make it verify.
+                repo = config_module._repo()
+                data = repo.peek_document("provenance")
+                # The head this entry extends: apply_ops refuses (ConflictError)
+                # if another writer extended the log first, so it never forks.
+                _, head = repo.last("provenance_audit_log")
+                agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+                stored = cp.verify_checkpoint(cp.find(data.get("checkpoints", []), agent_id),
+                                              self._server_did, cp.log_id_for(agent_log), agent_log)
+                if stored["status"] in cp.FAILED:
+                    return {
+                        "error": f"The action log of {agent_id} fails its checkpoint "
+                                 f"({stored['status'].upper()}: {stored['detail']}); nothing was written. "
+                                 "Restore the log and its checkpoint from a backup, then run attestix audit.",
+                        "checkpoint_status": stored["status"],
+                    }
+
+                log_id = f"audit:{uuid.uuid4().hex[:12]}"
+                now = datetime.now(timezone.utc).isoformat()
+
+                policy = self._privacy
+                text = policy.scrub({
+                    "input_summary": input_summary,
+                    "output_summary": output_summary,
+                    "decision_rationale": decision_rationale,
+                })
+                log_entry = {
+                    "log_id": log_id,
+                    "agent_id": agent_id,
+                    "action_type": action_type,
+                    "human_override": human_override,
+                    "timestamp": now,
+                    "logged_by": self._server_did,
+                    cp.REQUIRED_FIELD: True,
                 }
+                payload = sealed = None
+                if policy.private:
+                    # Free text and exact time go to the encrypted store; the entry
+                    # keeps a salted commitment and a coarse time bucket.
+                    payload = {k: v for k, v in text.items() if k not in policy.clear_fields}
+                    payload["timestamp"] = now
+                    log_entry.update({k: v for k, v in text.items() if k in policy.clear_fields})
+                    log_entry["timestamp"] = policy.bucket(now)
+                    log_entry["commitment"], sealed = privacy.seal_payload(
+                        privacy.KeyStore(), agent_id, log_id, payload)
+                else:
+                    log_entry.update(text)
 
-            log_id = f"audit:{uuid.uuid4().hex[:12]}"
-            now = datetime.now(timezone.utc).isoformat()
+                # Hash-chain: link this entry to the previous one for tamper evidence,
+                # and persist only this change as one journal append.
+                prev_hash = self._get_last_chain_hash(agent_log, agent_id)
+                log_entry["prev_hash"] = prev_hash
+                log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
 
-            policy = self._privacy
-            text = policy.scrub({
-                "input_summary": input_summary,
-                "output_summary": output_summary,
-                "decision_rationale": decision_rationale,
-            })
-            log_entry = {
-                "log_id": log_id,
-                "agent_id": agent_id,
-                "action_type": action_type,
-                "human_override": human_override,
-                "timestamp": now,
-                "logged_by": self._server_did,
-                cp.REQUIRED_FIELD: True,
-            }
-            payload = sealed = None
-            if policy.private:
-                # Free text and exact time go to the encrypted store; the entry
-                # keeps a salted commitment and a coarse time bucket.
-                payload = {k: v for k, v in text.items() if k not in policy.clear_fields}
-                payload["timestamp"] = now
-                log_entry.update({k: v for k, v in text.items() if k in policy.clear_fields})
-                log_entry["timestamp"] = policy.bucket(now)
-                log_entry["commitment"], sealed = privacy.seal_payload(
-                    privacy.KeyStore(), agent_id, log_id, payload)
-            else:
-                log_entry.update(text)
+                signable = {k: v for k, v in log_entry.items() if k != "signature"}
+                log_entry["signature"] = self._signer.sign(signable)
 
-            # Hash-chain: link this entry to the previous one for tamper evidence,
-            # and persist only this change as one journal append.
-            prev_hash = self._get_last_chain_hash(agent_log, agent_id)
-            log_entry["prev_hash"] = prev_hash
-            log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
+                # Sign a fresh checkpoint over the agent's whole (verified) log, so
+                # cutting the newest entry off is detected (the chain alone cannot).
+                agent_log.append(log_entry)
+                ops = [["append", "audit_log", log_entry]]
+                if sealed is not None:
+                    ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
+                ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
+                    "agent_id": agent_id,
+                    "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
+                # The action log is itself the audit record: write its audit.json
+                # event first and fail the call if that is impossible (a full disk
+                # can let the small journal line through while the event fails),
+                # so no committed entry is left without its event.
+                if self._emitter is not None:
+                    self._emitter.emit(
+                        action="provenance.log_action",
+                        target_id=log_id,
+                        target_collection="provenance",
+                        actor=self._server_did,
+                        tenant_id=self._tenant_id,
+                        after={"log_id": log_id, "agent_id": agent_id,
+                               "action_type": action_type},
+                    )
+                # ponytail: a failure after the event, or a lost compare-and-set that
+                # is retried, leaves an event for an entry that was never stored; one
+                # shared transaction for both documents is the fix (S5).
+                try:
+                    repo.apply_ops("provenance", ops, guard=("audit_log", head))
+                except ConflictError:
+                    if attempt + 1 == _CHAIN_RETRIES:
+                        raise
+                    continue  # re-read the head and chain again
 
-            signable = {k: v for k, v in log_entry.items() if k != "signature"}
-            log_entry["signature"] = self._signer.sign(signable)
-
-            # Sign a fresh checkpoint over the agent's whole (verified) log, so
-            # cutting the newest entry off is detected (the chain alone cannot).
-            agent_log.append(log_entry)
-            ops = [["append", "audit_log", log_entry]]
-            if sealed is not None:
-                ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
-            ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
-                "agent_id": agent_id,
-                "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
-            # The action log is itself the audit record: write its audit.json
-            # event first and fail the call if that is impossible (a full disk
-            # can let the small journal line through while the event fails),
-            # so no committed entry is left without its event.
-            if self._emitter is not None:
-                self._emitter.emit(
-                    action="provenance.log_action",
-                    target_id=log_id,
-                    target_collection="provenance",
-                    actor=self._server_did,
-                    tenant_id=self._tenant_id,
-                    after={"log_id": log_id, "agent_id": agent_id,
-                           "action_type": action_type},
-                )
-            # ponytail: a failure after the event leaves an event for an entry that
-            # was never stored (reported as an error); one shared transaction log
-            # for both documents is the storage-stage fix (S5).
-            repo.apply_ops("provenance", ops)
-
-            return {**log_entry, "payload": payload} if payload is not None else log_entry
+                return {**log_entry, "payload": payload} if payload is not None else log_entry
         except Exception as e:
             msg = log_and_format_error(
                 "log_action", e, ErrorCategory.PROVENANCE,
@@ -369,7 +378,6 @@ class ProvenanceService:
             audit_events_latest: list = []
             try:
                 from attestix.config import (
-                    AUDIT_FILE,
                     load_compliance,
                     load_credentials,
                 )
@@ -401,12 +409,11 @@ class ProvenanceService:
                         related_target_ids.add(ent.get("log_id", ""))
                 related_target_ids.discard("")
 
-                if AUDIT_FILE.exists():
-                    audit_doc = config_module._repo().peek_document("audit")
-                    for ev in audit_doc.get("events", []):
-                        if ev.get("target_id") in related_target_ids:
-                            audit_events_count += 1
-                            audit_events_latest.append(ev)
+                audit_doc = config_module._repo().peek_document("audit")
+                for ev in audit_doc.get("events", []):
+                    if ev.get("target_id") in related_target_ids:
+                        audit_events_count += 1
+                        audit_events_latest.append(ev)
             except Exception:
                 pass
 
@@ -454,11 +461,10 @@ class ProvenanceService:
         """
         with storage_transaction():
             data = load_provenance()
-            before = len(data.get("payloads", []))
-            data["payloads"] = [r for r in data.get("payloads", []) if r.get("agent_id") != agent_id]
-            save_provenance(data)
+            removed = sum(1 for r in data.get("payloads", []) if r.get("agent_id") == agent_id)
+            apply_ops("provenance", [["del_by", "payloads", {"agent_id": agent_id}]])
         return {"agent_id": agent_id, "key_deleted": privacy.KeyStore().shred(agent_id),
-                "payloads_deleted": before - len(data["payloads"])}
+                "payloads_deleted": removed}
 
     def disclose_entry(self, agent_id: str, log_id: str) -> dict:
         """Selective disclosure of one entry for an auditor (see privacy.disclose)."""
@@ -492,8 +498,7 @@ class ProvenanceService:
             data = load_provenance()
             checkpoints = [r["checkpoint"] for r in data.get("checkpoints", [])]
             public, private = privacy.anchor_tick(self._signer, checkpoints, witnesses)
-            data.setdefault("anchor_ticks", []).append(private)
-            save_provenance(data)
+            apply_ops("provenance", [["append", "anchor_ticks", private]])
         if publish is not None:
             results = publish(public)
             if isinstance(results, list):
@@ -510,8 +515,8 @@ class ProvenanceService:
             for tick in reversed(data.get("anchor_ticks", [])):
                 if tick["anchor"]["root"] == record["root"]:
                     tick.setdefault("receipts", []).extend(receipts)
+                    apply_ops("provenance", [["put_by", "anchor_ticks", {"anchor": tick["anchor"]}, tick]])
                     break
-            save_provenance(data)
 
     def verify_audit_trail(self, agent_id: str, external_checkpoint=None) -> dict:
         """Verify every action-log entry for an agent: links, hashes, signatures,

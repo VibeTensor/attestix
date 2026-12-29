@@ -5,7 +5,9 @@ and clearing the service cache between tests.
 """
 
 import json
+import os
 import sys
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -56,6 +58,13 @@ def tmp_attestix(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
 
+    # A fresh configured repository per test (DATA_DIR changed above). With
+    # ATTESTIX_STORAGE=postgres each test gets its own schema in the database.
+    monkeypatch.setattr(config, "_repository", None)
+    if os.environ.get("ATTESTIX_STORAGE", "").strip().lower() == "postgres":
+        (tmp_path / "attestix.toml").write_text(
+            f'[storage]\nschema = "t_{uuid.uuid4().hex[:16]}"\n', encoding="utf-8")
+
     # Clear the service cache so services re-initialize with patched paths
     from attestix.services.cache import clear_cache
     clear_cache()
@@ -64,6 +73,46 @@ def tmp_attestix(tmp_path, monkeypatch):
 
     # Cleanup: clear cache again after test
     clear_cache()
+
+
+#: For tests that read or tamper with the JSON files themselves (an attacker
+#: editing audit.json): they test the file backend, not the services.
+file_storage_only = pytest.mark.skipif(
+    os.environ.get("ATTESTIX_STORAGE", "").strip().lower() not in ("", "file"),
+    reason="edits the file backend's JSON files directly",
+)
+
+SERVICES_DIR = os.path.normcase(str(PROJECT_ROOT / "attestix" / "services")) + os.sep
+
+
+def refuse_whole_document_writes_from_services(what: str) -> None:
+    """Fail when a service code path rewrites a whole document: service writes
+    must be record operations (design review 7.2). Import, migration and
+    erasure are outside attestix/services and stay allowed."""
+    frame = sys._getframe(1)
+    while frame is not None:
+        name = os.path.normcase(frame.f_code.co_filename)
+        if name.startswith(SERVICES_DIR):
+            raise AssertionError(
+                f"{what} called from a service write path ({frame.f_code.co_filename}:{frame.f_lineno}); "
+                "use record operations (config.apply_ops) instead of rewriting the document")
+        frame = frame.f_back
+
+
+@pytest.fixture(autouse=True)
+def record_level_service_writes(monkeypatch):
+    """Every test runs with whole-document saves refused inside services."""
+    from attestix.storage.file_repository import FileRepository
+    from attestix.storage.partitioned import PartitionRepository
+
+    for cls in (FileRepository, PartitionRepository):
+        original = cls.save_document
+
+        def guarded(self, collection, data, _original=original):
+            refuse_whole_document_writes_from_services("save_document")
+            return _original(self, collection, data)
+
+        monkeypatch.setattr(cls, "save_document", guarded)
 
 
 @pytest.fixture

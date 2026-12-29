@@ -18,8 +18,8 @@ from attestix.storage import file_repository as fr
 
 def _fresh_repo():
     # A new process: nothing cached, everything from disk.
-    config._file_repository = fr.FileRepository()
-    return config._file_repository
+    config._repository = fr.FileRepository()
+    return config._repository
 
 
 @pytest.fixture

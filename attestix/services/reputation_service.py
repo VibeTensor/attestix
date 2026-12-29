@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.config import load_reputation, save_reputation
+from attestix.config import apply_ops, load_reputation
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
 
@@ -91,7 +91,8 @@ class ReputationService:
                 ),
             }
 
-            save_reputation(data)
+            apply_ops("reputation", [["append", "interactions", interaction],
+                                     ["put_key", "scores", agent_id, data["scores"][agent_id]]])
 
             safe_emit(
                 self._emitter,
