@@ -48,6 +48,9 @@ pub enum Op {
         body: String,
         #[serde(default)]
         upsert: bool,
+        /// Record id of the row when `upsert` appends it.
+        #[serde(default)]
+        id: Option<String>,
     },
     /// Delete the first matching list row, or every one with `all`.
     DelBy {
@@ -58,6 +61,52 @@ pub enum Op {
     },
     /// Set one map entry.
     PutKey { key: String, sub: String, body: String },
+    /// Compare-and-swap one record: replace the first list row whose body is
+    /// exactly `old` (as read), else `Error::Conflict` (someone changed it).
+    Swap { key: String, old: String, body: String },
+    /// Insert unless a list row matches `filter`: then `Error::Conflict`, or
+    /// nothing with `if_absent`. A filter field `""` matches the whole body.
+    AddUnique {
+        key: String,
+        filter: Vec<(String, String)>,
+        body: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        if_absent: bool,
+    },
+}
+
+/// A precondition checked in the same transaction as the operations.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "guard", rename_all = "snake_case")]
+pub enum Guard {
+    /// The last list seq of `key` is still `head` (chain compare-and-set).
+    Head { key: String, head: i64 },
+    /// The first list row matching `filter` is still `expected` (exact body),
+    /// or there is still none when `expected` is null (per-record compare-and-set).
+    Row {
+        key: String,
+        filter: Vec<(String, String)>,
+        expected: Option<String>,
+    },
+}
+
+impl Guard {
+    pub fn key(&self) -> &str {
+        match self {
+            Guard::Head { key, .. } | Guard::Row { key, .. } => key,
+        }
+    }
+}
+
+impl Op {
+    pub fn key(&self) -> &str {
+        match self {
+            Op::Append { key, .. } | Op::PutBy { key, .. } | Op::DelBy { key, .. } | Op::PutKey { key, .. }
+            | Op::Swap { key, .. } | Op::AddUnique { key, .. } => key,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,9 +142,18 @@ pub trait Repository: Send {
     fn scan(&mut self, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> Result<Vec<Row>>;
     /// First list row of `key` matching `filter`.
     fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>>;
-    /// Apply `ops` in one transaction. With `guard = (key, head)` it first checks
-    /// that the last list seq of `key` is still `head`, else `Error::Conflict`.
-    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()>;
+    /// Apply `ops` in one transaction after checking every guard, else
+    /// `Error::Conflict` and nothing is written.
+    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()>;
+    /// The last list row of `key` matching `filter`.
+    fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>>;
+    /// Every list row of `key` with this record id (indexed), in order.
+    fn lookup(&mut self, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>>;
+    /// The stored schema version (2 once record ids are filled in).
+    fn schema_version(&mut self) -> Result<i64>;
+    /// Fill in missing record ids from the bodies, `(collection, key, field)`
+    /// with field `""` for scalar rows, then mark the schema as version 2.
+    fn backfill_ids(&mut self, spec: &[(String, String, String)]) -> Result<()>;
     /// Replace a whole partition (import, migration, erasure) in one transaction.
     /// With `expected`, only if the partition still holds exactly those rows
     /// (as read by `load`), else `Error::Conflict`.
@@ -113,7 +171,7 @@ pub trait Repository: Send {
     /// if the head is still `expected_head`. Returns the new head.
     fn append(&mut self, tenant: &str, collection: &str, key: &str, body: &str, expected_head: i64) -> Result<i64> {
         let op = Op::Append { key: key.into(), body: body.into(), id: None };
-        self.apply(tenant, collection, std::slice::from_ref(&op), Some((key, expected_head)))?;
+        self.apply(tenant, collection, std::slice::from_ref(&op), &[Guard::Head { key: key.into(), head: expected_head }])?;
         Ok(expected_head + 1)
     }
 }

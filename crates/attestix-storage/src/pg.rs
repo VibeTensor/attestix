@@ -18,7 +18,7 @@ use postgres::types::ToSql;
 use postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
 
 use crate::sql::{self, numbered, Tx, P};
-use crate::{Error, Op, Repository, Result, Row};
+use crate::{Error, Guard, Op, Repository, Result, Row};
 
 pub struct Pg {
     client: Client,
@@ -210,19 +210,34 @@ impl Pg {
         Ok(s)
     }
 
-    fn scoped<T>(&mut self, tenant: &str, collection: &str, write: bool, f: impl FnOnce(&mut dyn Tx) -> Result<T>) -> Result<T> {
+    /// `write`: None for a read; Some(keys) for a write touching those list keys,
+    /// Some(empty) for a whole-partition rewrite. Writers of one list key are
+    /// serialized by a per-key advisory lock (held for this short transaction
+    /// only); writers of other keys run in parallel; a whole-partition rewrite
+    /// excludes them all.
+    fn scoped<T>(&mut self, tenant: &str, collection: &str, write: Option<Vec<String>>, f: impl FnOnce(&mut dyn Tx) -> Result<T>) -> Result<T> {
         crate::check_name("tenant", tenant)?;
-        let mut tx = if write {
+        let mut tx = if write.is_some() {
             self.client.transaction().map_err(be)?
         } else {
             // One snapshot for every statement of the read.
             self.client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start().map_err(be)?
         };
         tx.execute("SELECT set_config('attestix.tenant', $1, true)", &[&tenant]).map_err(be)?;
-        if write {
+        if let Some(mut keys) = write {
             tx.execute("INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", &[&tenant]).map_err(be)?;
-            let key = format!("{tenant}\u{1f}{collection}");
-            tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&key]).map_err(be)?;
+            let partition = format!("{tenant}\u{1f}{collection}");
+            if keys.is_empty() {
+                tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&partition]).map_err(be)?;
+            } else {
+                tx.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", &[&partition]).map_err(be)?;
+                keys.sort();
+                keys.dedup();
+                for key in keys {
+                    let k = format!("{partition}\u{1f}{key}");
+                    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&k]).map_err(be)?;
+                }
+            }
         }
         let out = f(&mut PTx(&mut tx))?;
         tx.commit().map_err(be)?;
@@ -232,29 +247,51 @@ impl Pg {
 
 impl Repository for Pg {
     fn load(&mut self, tenant: &str, collection: &str) -> Result<Vec<Row>> {
-        self.scoped(tenant, collection, false, |tx| sql::load(tx, tenant, collection))
+        self.scoped(tenant, collection, None, |tx| sql::load(tx, tenant, collection))
     }
     fn last(&mut self, tenant: &str, collection: &str, key: &str) -> Result<Option<Row>> {
-        self.scoped(tenant, collection, false, |tx| sql::last(tx, tenant, collection, key))
+        self.scoped(tenant, collection, None, |tx| sql::last(tx, tenant, collection, key))
     }
     fn scan(&mut self, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> Result<Vec<Row>> {
-        self.scoped(tenant, collection, false, |tx| sql::scan(tx, tenant, collection, key, after, limit))
+        self.scoped(tenant, collection, None, |tx| sql::scan(tx, tenant, collection, key, after, limit))
     }
     fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
-        self.scoped(tenant, collection, false, |tx| sql::find(tx, tenant, collection, key, filter))
+        self.scoped(tenant, collection, None, |tx| sql::find(tx, tenant, collection, key, filter))
     }
-    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
-        self.scoped(tenant, collection, true, |tx| sql::apply(tx, tenant, collection, ops, guard))
+    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()> {
+        let keys: Vec<String> = ops.iter().map(|o| o.key().to_string()).chain(guards.iter().map(|g| g.key().to_string())).collect();
+        let keys = if keys.is_empty() { vec!["-".into()] } else { keys };
+        self.scoped(tenant, collection, Some(keys), |tx| sql::apply(tx, tenant, collection, ops, guards))
+    }
+    fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
+        self.scoped(tenant, collection, None, |tx| sql::find_last(tx, tenant, collection, key, filter))
+    }
+    fn lookup(&mut self, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>> {
+        self.scoped(tenant, collection, None, |tx| sql::lookup(tx, tenant, collection, key, record_id))
+    }
+    fn schema_version(&mut self) -> Result<i64> {
+        Ok(self.client.query_one("SELECT COALESCE(MAX(version), 0) FROM attestix_schema", &[]).map_err(be)?.get(0))
+    }
+    fn backfill_ids(&mut self, spec: &[(String, String, String)]) -> Result<()> {
+        // Row-level security scopes each update to one tenant: one pass per tenant.
+        let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants", &[]).map_err(be)?
+            .iter().map(|r| r.get(0)).collect();
+        for tenant in tenants {
+            self.scoped(&tenant, "", Some(vec![]), |tx| sql::backfill(tx, &tenant, spec))?;
+        }
+        let mut tx = self.client.transaction().map_err(be)?;
+        sql::mark_version(&mut PTx(&mut tx))?;
+        tx.commit().map_err(be)
     }
     fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
-        self.scoped(tenant, collection, true, |tx| sql::replace(tx, tenant, collection, rows, expected))
+        self.scoped(tenant, collection, Some(vec![]), |tx| sql::replace(tx, tenant, collection, rows, expected))
     }
     fn partitions(&mut self) -> Result<Vec<(String, String)>> {
         let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants ORDER BY 1", &[]).map_err(be)?
             .iter().map(|r| r.get(0)).collect();
         let mut out = Vec::new();
         for t in tenants {
-            out.extend(self.scoped(&t, "", false, |tx| {
+            out.extend(self.scoped(&t, "", None, |tx| {
                 tx.pairs("SELECT DISTINCT tenant_id, collection FROM attestix_records ORDER BY 1, 2", &[])
             })?);
         }

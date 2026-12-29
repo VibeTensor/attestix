@@ -10,7 +10,7 @@ use pyo3::types::PyBytes;
 use crate::blob::{Blob, Version, When};
 use crate::pg::Pg;
 use crate::sqlite::Sqlite;
-use crate::{Error, Op, Repository, Row};
+use crate::{Error, Guard, Op, Repository, Row};
 
 pyo3::create_exception!(storage, StorageError, pyo3::exceptions::PyRuntimeError);
 
@@ -53,13 +53,13 @@ impl SqlStore {
     fn find(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, filter: Vec<(String, String)>) -> PyResult<Option<RowT>> {
         Ok(self.run(py, |r| r.find(tenant, collection, key, &filter))?.map(tup))
     }
-    /// Apply ops (JSON list). False when the guard head moved or another writer
-    /// took the sequence number (compare-and-set lost).
-    #[pyo3(signature = (tenant, collection, ops_json, guard_key=None, guard_head=0))]
-    fn apply(&self, py: Python<'_>, tenant: &str, collection: &str, ops_json: &str, guard_key: Option<&str>, guard_head: i64) -> PyResult<bool> {
+    /// Apply ops (JSON list) after the guards (JSON list). False when a guard
+    /// or a compare-and-swap lost, or another writer took the sequence number.
+    #[pyo3(signature = (tenant, collection, ops_json, guards_json="[]"))]
+    fn apply(&self, py: Python<'_>, tenant: &str, collection: &str, ops_json: &str, guards_json: &str) -> PyResult<bool> {
         let ops: Vec<Op> = serde_json::from_str(ops_json).map_err(|e| StorageError::new_err(format!("invalid operations: {e}")))?;
-        let guard = guard_key.map(|k| (k, guard_head));
-        match self.run(py, |r| match r.apply(tenant, collection, &ops, guard) {
+        let guards: Vec<Guard> = serde_json::from_str(guards_json).map_err(|e| StorageError::new_err(format!("invalid guards: {e}")))?;
+        match self.run(py, |r| match r.apply(tenant, collection, &ops, &guards) {
             Err(Error::Conflict) => Ok(false),
             other => other.map(|()| true),
         }) {
@@ -78,6 +78,18 @@ impl SqlStore {
             Err(Error::Conflict) => Ok(false),
             other => other.map(|()| true),
         })
+    }
+    fn find_last(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, filter: Vec<(String, String)>) -> PyResult<Option<RowT>> {
+        Ok(self.run(py, |r| r.find_last(tenant, collection, key, &filter))?.map(tup))
+    }
+    fn lookup(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, record_id: &str) -> PyResult<Vec<RowT>> {
+        Ok(self.run(py, |r| r.lookup(tenant, collection, key, record_id))?.into_iter().map(tup).collect())
+    }
+    fn schema_version(&self, py: Python<'_>) -> PyResult<i64> {
+        self.run(py, |r| r.schema_version())
+    }
+    fn backfill_ids(&self, py: Python<'_>, spec: Vec<(String, String, String)>) -> PyResult<()> {
+        self.run(py, |r| r.backfill_ids(&spec))
     }
     fn partitions(&self, py: Python<'_>) -> PyResult<Vec<(String, String)>> {
         self.run(py, |r| r.partitions())

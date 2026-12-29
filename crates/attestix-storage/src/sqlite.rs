@@ -11,7 +11,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 
 use crate::sql::{self, Tx, P};
-use crate::{Error, Op, Repository, Result, Row};
+use crate::{Error, Guard, Op, Repository, Result, Row};
 
 /// File system types that are not local disks.
 const NETWORK_FS: &[&str] = &[
@@ -62,7 +62,10 @@ impl Tx for STx<'_> {
     }
     fn int(&mut self, sql: &str, p: &[P]) -> Result<Option<i64>> {
         let mut st = self.0.prepare_cached(sql).map_err(be)?;
-        st.query_row(rusqlite::params_from_iter(values(p)), |r| r.get::<_, Option<i64>>(0)).map_err(be)
+        match st.query_row(rusqlite::params_from_iter(values(p)), |r| r.get::<_, Option<i64>>(0)) {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            other => other.map_err(be),
+        }
     }
     fn pairs(&mut self, sql: &str, p: &[P]) -> Result<Vec<(String, String)>> {
         let mut st = self.0.prepare_cached(sql).map_err(be)?;
@@ -165,8 +168,25 @@ impl Repository for Sqlite {
     fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
         self.read(|tx| sql::find(tx, tenant, collection, key, filter))
     }
-    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
-        self.write(|tx| sql::apply(tx, tenant, collection, ops, guard))
+    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()> {
+        self.write(|tx| sql::apply(tx, tenant, collection, ops, guards))
+    }
+    fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
+        self.read(|tx| sql::find_last(tx, tenant, collection, key, filter))
+    }
+    fn lookup(&mut self, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>> {
+        self.read(|tx| sql::lookup(tx, tenant, collection, key, record_id))
+    }
+    fn schema_version(&mut self) -> Result<i64> {
+        self.read(|tx| Ok(tx.int("SELECT MAX(version) FROM attestix_schema", &[])?.unwrap_or(0)))
+    }
+    fn backfill_ids(&mut self, spec: &[(String, String, String)]) -> Result<()> {
+        self.write(|tx| {
+            for tenant in tx.pairs("SELECT DISTINCT tenant_id, tenant_id FROM attestix_records", &[])? {
+                sql::backfill(tx, &tenant.0, spec)?;
+            }
+            sql::mark_version(tx)
+        })
     }
     fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
         self.write(|tx| sql::replace(tx, tenant, collection, rows, expected))

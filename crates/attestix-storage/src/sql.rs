@@ -1,9 +1,10 @@
 //! SQL shared by the SQLite and Postgres backends. Statements use `?`; the
 //! Postgres backend renumbers them to `$n`.
 
-use crate::{check_field, check_name, Error, Op, Result, Row};
+use crate::{check_field, check_name, Error, Guard, Op, Result, Row};
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+/// 1: rows. 2: record ids filled in for indexed lookups.
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 pub(crate) enum P {
     T(String),
@@ -35,13 +36,21 @@ pub(crate) const RECORDS_DDL: &str = "CREATE TABLE IF NOT EXISTS attestix_record
     body TEXT NOT NULL,
     PRIMARY KEY (tenant_id, collection, list_key, seq))";
 
+pub(crate) const INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS attestix_records_rid ON attestix_records (tenant_id, collection, list_key, record_id)";
+
 /// Create the schema or check the stored version. Newer schemas are refused.
 pub(crate) fn init(tx: &mut dyn Tx) -> Result<()> {
     tx.exec("CREATE TABLE IF NOT EXISTS attestix_schema (version BIGINT NOT NULL)", &[])?;
     match tx.int("SELECT MAX(version) FROM attestix_schema", &[])? {
         None => {
             tx.exec(RECORDS_DDL, &[])?;
+            tx.exec(INDEX_DDL, &[])?;
             tx.exec("INSERT INTO attestix_schema (version) VALUES (?)", &[P::I(SCHEMA_VERSION)])?;
+        }
+        // Version 1 stores gain the index now; backfill_ids fills the ids.
+        Some(1) => {
+            tx.exec(INDEX_DDL, &[])?;
         }
         Some(v) if v > SCHEMA_VERSION => {
             return Err(Error::Invalid(format!(
@@ -66,6 +75,12 @@ fn part(tenant: &str, collection: &str) -> Result<Vec<P>> {
 fn conds(pg: bool, filter: &[(String, String)], p: &mut Vec<P>) -> Result<String> {
     let mut s = String::new();
     for (field, value) in filter {
+        if field.is_empty() {
+            // The whole body (scalar rows such as status indexes or ids).
+            s.push_str(" AND body = ?");
+            p.push(t(value));
+            continue;
+        }
         check_field(field)?;
         if pg {
             s.push_str(" AND COALESCE(body::jsonb -> ?::text, 'null'::jsonb) = ?::text::jsonb");
@@ -106,6 +121,63 @@ pub(crate) fn find(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, f
     Ok(tx.rows(&sql, &p)?.pop())
 }
 
+pub(crate) fn find_last(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
+    let mut p = part(tenant, collection)?;
+    p.push(t(key));
+    let c = conds(tx.pg(), filter, &mut p)?;
+    let sql = format!("SELECT {COLS} FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l'{c} ORDER BY seq DESC LIMIT 1");
+    Ok(tx.rows(&sql, &p)?.pop())
+}
+
+pub(crate) fn lookup(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>> {
+    let mut p = part(tenant, collection)?;
+    p.extend([t(key), t(record_id)]);
+    let sql = format!("SELECT {COLS} FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l' AND record_id = ? ORDER BY seq");
+    tx.rows(&sql, &p)
+}
+
+/// Fill missing record ids for one tenant (the caller sets the tenant scope).
+pub(crate) fn backfill(tx: &mut dyn Tx, tenant: &str, spec: &[(String, String, String)]) -> Result<()> {
+    for (collection, key, field) in spec {
+        let value = match (tx.pg(), field.is_empty()) {
+            (true, true) => "body::jsonb #>> '{}'".to_string(),
+            (false, true) => "json_extract(body, '$')".to_string(),
+            (true, false) => {
+                check_field(field)?;
+                format!("body::jsonb ->> '{field}'")
+            }
+            (false, false) => {
+                check_field(field)?;
+                format!("json_extract(body, '$.\"{field}\"')")
+            }
+        };
+        let mut p = part(tenant, collection)?;
+        p.push(t(key));
+        tx.exec(&format!("UPDATE attestix_records SET record_id = {value} WHERE {PART} AND list_key = ? AND kind = 'l' AND record_id IS NULL"), &p)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn mark_version(tx: &mut dyn Tx) -> Result<()> {
+    tx.exec("UPDATE attestix_schema SET version = ?", &[P::I(SCHEMA_VERSION)])?;
+    Ok(())
+}
+
+fn check_guard(tx: &mut dyn Tx, tenant: &str, collection: &str, guard: &Guard) -> Result<()> {
+    let ok = match guard {
+        Guard::Head { key, head: expected } => head(tx, tenant, collection, key)? == *expected,
+        Guard::Row { key, filter, expected } => {
+            let row = find(tx, tenant, collection, key, filter)?;
+            match (row, expected) {
+                (None, None) => true,
+                (Some(r), Some(e)) => &r.body == e,
+                _ => false,
+            }
+        }
+    };
+    if ok { Ok(()) } else { Err(Error::Conflict) }
+}
+
 fn head(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str) -> Result<i64> {
     let mut p = part(tenant, collection)?;
     p.push(t(key));
@@ -143,23 +215,21 @@ fn append(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, body: &str
     insert(tx, tenant, collection, &row)
 }
 
-pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
-    if let Some((key, expected)) = guard {
-        if head(tx, tenant, collection, key)? != expected {
-            return Err(Error::Conflict);
-        }
+pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()> {
+    for guard in guards {
+        check_guard(tx, tenant, collection, guard)?;
     }
     for op in ops {
         match op {
             Op::Append { key, body, id } => append(tx, tenant, collection, key, body, id.as_ref())?,
-            Op::PutBy { key, filter, body, upsert } => match first_seq(tx, tenant, collection, key, filter)? {
+            Op::PutBy { key, filter, body, upsert, id } => match first_seq(tx, tenant, collection, key, filter)? {
                 Some(seq) => {
                     let mut p = part(tenant, collection)?;
                     p.extend([t(key), P::I(seq)]);
                     p.insert(0, t(body));
                     tx.exec(&format!("UPDATE attestix_records SET body = ? WHERE {PART} AND list_key = ? AND seq = ?"), &p)?;
                 }
-                None if *upsert => append(tx, tenant, collection, key, body, None)?,
+                None if *upsert => append(tx, tenant, collection, key, body, id.as_ref())?,
                 None => {}
             },
             Op::DelBy { key, filter, all } => {
@@ -172,6 +242,25 @@ pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op],
                     p.push(P::I(seq));
                     tx.exec(&format!("DELETE FROM attestix_records WHERE {PART} AND list_key = ? AND seq = ?"), &p)?;
                 }
+            }
+            Op::Swap { key, old, body } => {
+                let mut p = part(tenant, collection)?;
+                p.extend([t(key), t(old)]);
+                let sql = format!("SELECT seq FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l' AND body = ? ORDER BY seq LIMIT 1");
+                let Some(seq) = tx.int(&sql, &p)? else { return Err(Error::Conflict) };
+                let mut p = vec![t(body)];
+                p.extend(part(tenant, collection)?);
+                p.extend([t(key), P::I(seq)]);
+                tx.exec(&format!("UPDATE attestix_records SET body = ? WHERE {PART} AND list_key = ? AND seq = ?"), &p)?;
+            }
+            Op::AddUnique { key, filter, body, id, if_absent } => {
+                if find(tx, tenant, collection, key, filter)?.is_some() {
+                    if *if_absent {
+                        continue;
+                    }
+                    return Err(Error::Conflict);
+                }
+                append(tx, tenant, collection, key, body, id.as_ref())?;
             }
             Op::PutKey { key, sub, body } => {
                 let mut p = vec![t(body)];
