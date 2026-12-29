@@ -743,3 +743,71 @@ fn pinned_root_keeps_its_own_list() {
         Ok(false)
     );
 }
+
+// Shared Ed25519 policy set (spec/verify/ed25519-policy, README rule 3).
+const POLICY_VECTORS: &str = include_str!("../../../spec/verify/ed25519-policy/vectors.json");
+
+fn policy_dids(kind: &str) -> Vec<(String, Value)> {
+    let set = parse(POLICY_VECTORS).unwrap();
+    set["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == kind)
+        .map(|v| (v["input"]["did"].as_str().unwrap().to_owned(), v.clone()))
+        .collect()
+}
+
+/// y = p + 3: on the curve, not small-order, but not the canonical encoding.
+fn non_canonical_key() -> [u8; 32] {
+    let mut key = [0xff; 32];
+    key[0] = 0xf0;
+    key[31] = 0x7f;
+    key
+}
+
+#[test]
+fn did_key_policy_vectors() {
+    let refused = policy_dids("did_key_refused");
+    assert_eq!(refused.len(), 5);
+    let decoded: Vec<&str> = refused
+        .iter()
+        .filter(|(did, _)| did_key_public_key(did).is_ok())
+        .map(|(_, v)| v["id"].as_str().unwrap())
+        .collect();
+    assert!(decoded.is_empty(), "refused did:key values decoded: {decoded:?}");
+    let honest = policy_dids("did_key_decode");
+    assert_eq!(honest.len(), 1);
+    for (did, v) in honest {
+        let key = did_key_public_key(&did).unwrap_or_else(|e| panic!("{}: {e}", v["id"]));
+        assert_eq!(hex(&key), v["expected"]["pubkey_raw_hex"].as_str().unwrap());
+    }
+    let mut raw = ED25519_MULTICODEC.to_vec();
+    raw.extend_from_slice(&non_canonical_key());
+    let did = format!("did:key:z{}", bs58::encode(raw).into_string());
+    assert!(did_key_public_key(&did).is_err(), "non-canonical y = p + 3 decoded");
+}
+
+#[test]
+fn did_document_keys_follow_the_policy() {
+    let method = "did:web:issuer.example#k1";
+    let mut bad: Vec<Vec<u8>> = policy_dids("did_key_refused")
+        .iter()
+        .map(|(did, _)| bs58::decode(&did[9..]).into_vec().unwrap()[2..].to_vec())
+        .collect();
+    bad.push(non_canonical_key().to_vec());
+    for key in bad {
+        let doc = web_doc(&URL_SAFE_NO_PAD.encode(&key));
+        assert!(
+            assertion_key("did:web:issuer.example", method, Some(&doc)).is_err(),
+            "publicKeyJwk {} accepted",
+            hex(&key)
+        );
+    }
+    let honest = Issuer::new(6).key.verifying_key().to_bytes();
+    let doc = web_doc(&URL_SAFE_NO_PAD.encode(honest));
+    assert_eq!(
+        assertion_key("did:web:issuer.example", method, Some(&doc)),
+        Ok(honest)
+    );
+}

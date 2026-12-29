@@ -345,4 +345,41 @@ mod tests {
         assert!(parse_vkey("a+00000000+AQ==").is_err());
         assert!(parse_vkey(&format!("{wv}x")).is_err());
     }
+
+    #[test]
+    fn weak_witness_keys_are_refused() {
+        let set: serde_json::Value = serde_json::from_str(include_str!(
+            "../../spec/verify/ed25519-policy/vectors.json"
+        ))
+        .unwrap();
+        let mut bad: Vec<[u8; 32]> = set["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["category"].as_str(),
+                    Some("small_order_A" | "small_order_A_and_R" | "non_canonical_A")
+                )
+            })
+            .map(|v| {
+                hex::decode(v["input"]["pubkey_hex"].as_str().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap()
+            })
+            .collect();
+        // y = p + 3: on the curve, not small-order, not the canonical encoding.
+        let mut y = [0xff; 32];
+        (y[0], y[31]) = (0xf0, 0x7f);
+        bad.push(y);
+        let accepted: Vec<String> = bad
+            .iter()
+            .filter(|pk| cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, pk)).is_ok())
+            .map(hex::encode)
+            .collect();
+        assert!(accepted.is_empty(), "weak witness keys accepted: {accepted:?}");
+        let honest = SigningKey::from_bytes(&[3u8; 32]).verifying_key().to_bytes();
+        assert!(cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, &honest)).is_ok());
+    }
 }
