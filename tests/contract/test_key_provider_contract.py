@@ -186,6 +186,53 @@ class _StaticCredential:
         return AccessToken("lowkey-vault-test", 4102444800)
 
 
+class _AzureStubModules:
+    """SDK-level stand-ins for azure.keyvault.keys and .crypto (same call shapes:
+    KeyClient(url, cred).get_key(name, version) -> KeyVaultKey with .key.x/.y/.crv/.kty;
+    CryptographyClient(key, cred).sign(SignatureAlgorithm.es256, digest) -> raw r || s)."""
+
+    def __init__(self, hsm=True):
+        from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+
+        priv = ec.generate_private_key(ec.SECP256R1())
+        nums = priv.public_key().public_numbers()
+        jwk = type("JWK", (), {"x": nums.x.to_bytes(32, "big"), "y": nums.y.to_bytes(32, "big"),
+                               "crv": "P-256", "kty": "EC-HSM" if hsm else "EC"})()
+        key = type("Key", (), {"key": jwk, "properties": type("P", (), {"exportable": False})()})()
+        self.signed = []
+        outer = self
+
+        class KeyClient:
+            def __init__(self, url, cred, **kw):
+                pass
+
+            def get_key(self, name, version=None):
+                return key
+
+        class CryptographyClient:
+            def __init__(self, k, cred, **kw):
+                pass
+
+            def sign(self, alg, digest):
+                outer.signed.append((alg, len(digest)))
+                r, s_ = decode_dss_signature(priv.sign(digest, ec.ECDSA(Prehashed(hashes.SHA256()))))
+                return type("R", (), {"signature": r.to_bytes(32, "big") + s_.to_bytes(32, "big")})()
+
+        self.keys = type("M", (), {"KeyClient": KeyClient})
+        self.crypto = type("M", (), {"CryptographyClient": CryptographyClient,
+                                     "SignatureAlgorithm": type("SA", (), {"es256": "ES256"})})
+
+
+def _azure_stub(monkeypatch):
+    from attestix.signing import cloud
+
+    mods = _AzureStubModules()
+    monkeypatch.setattr(cloud, "_need", lambda m, extra: {"azure.keyvault.keys": mods.keys,
+                                                          "azure.keyvault.keys.crypto": mods.crypto}[m])
+    b = cloud.AzureKeyVaultBackend("https://vault.example", "k", credential=object())
+    return ProviderSigner(b, purpose="credentials"), None
+
+
 FACTORIES = {
     "local-EdDSA": lambda tmp: _local(tmp, "EdDSA"),
     "local-ES256": lambda tmp: _local(tmp, "ES256"),
@@ -198,19 +245,22 @@ FACTORIES = {
     "aws-moto-EdDSA": lambda tmp: _aws("EdDSA"),
     "aws-moto-ES256": lambda tmp: _aws("ES256"),
     "azure-lowkey-ES256": lambda tmp: _azure("ES256"),
+    "azure-stub-ES256": "azure-stub",
 }
 
 
 @pytest.fixture(params=list(FACTORIES), ids=list(FACTORIES))
-def provider(request, tmp_path):
-    return FACTORIES[request.param](tmp_path)
+def provider(request, tmp_path, monkeypatch):
+    f = FACTORIES[request.param]
+    return _azure_stub(monkeypatch) if f == "azure-stub" else f(tmp_path)
 
 
 # --- the suite ---------------------------------------------------------------
 
 def test_signatures_verify_independently(provider):
     signer, _ = provider
-    for msg in (b"", b"attestix", os.urandom(300)):
+    # Not b"": AWS KMS refuses empty messages (Sign API, minimum length 1).
+    for msg in (b"a", b"attestix", os.urandom(300)):
         sig = signer.sign_bytes(msg)
         assert independent_verify(signer, msg, sig)
         assert not independent_verify(signer, msg + b"x", sig)
@@ -379,3 +429,37 @@ def test_es256_high_s_is_normalised_by_cloud_wrappers():
     for _ in range(8):
         sig = b.sign(b"m")
         assert int.from_bytes(sig[32:], "big") <= N // 2
+
+
+def test_azure_signs_es256_digests_and_reports_hsm(monkeypatch):
+    signer, _ = _azure_stub(monkeypatch)
+    from attestix.signing import cloud
+
+    assert signer.alg == "ES256" and signer.describe()["hardware"] is True
+    signer.sign_bytes(b"m")
+    assert signer._backend._client  # the SDK client, not key bytes
+
+
+def test_azure_refuses_non_p256(monkeypatch):
+    from attestix.signing import cloud
+
+    mods = _AzureStubModules()
+    mods.keys.KeyClient.get_key = lambda self, n, v=None: type("K", (), {
+        "key": type("J", (), {"crv": "P-384", "kty": "EC", "x": b"", "y": b""})(), "properties": None})()
+    monkeypatch.setattr(cloud, "_need", lambda m, extra: {"azure.keyvault.keys": mods.keys,
+                                                          "azure.keyvault.keys.crypto": mods.crypto}[m])
+    with pytest.raises(KeyProviderError, match="no Ed25519"):
+        cloud.AzureKeyVaultBackend("https://vault.example", "k", credential=object())
+
+
+def test_pkcs11_wrong_pin_is_refused_after_a_login():
+    """Login is per token and process; a second open with a wrong PIN still fails."""
+    cfg = env("ATTESTIX_TEST_PKCS11_MODULE", "ATTESTIX_TEST_PKCS11_TOKEN", "ATTESTIX_TEST_PKCS11_PIN")
+    if not cfg:
+        pytest.skip("PKCS#11: set ATTESTIX_TEST_PKCS11_MODULE/_TOKEN/_PIN (SoftHSM)")
+    module, token, pin = cfg
+    KEYS.pkcs11_generate(module, token, pin, "py-pin-check", "EdDSA")
+    KEYS.pkcs11_open(module, token, pin, "py-pin-check")
+    with pytest.raises(RuntimeError, match="^auth:"):
+        KEYS.pkcs11_open(module, token, "000000", "py-pin-check")
+    print("PKCS#11 mechanisms:", KEYS.pkcs11_mechanisms(module, token))

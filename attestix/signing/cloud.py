@@ -135,6 +135,8 @@ class AwsKmsBackend(_Backend):
         except Exception as exc:
             raise KeyProviderError(f"AWS KMS: cannot read key: {type(exc).__name__}") from None
         spec = meta.get("KeySpec")
+        if spec is None:  # some emulators leave it out of GetPublicKey
+            spec = client.describe_key(KeyId=key_id)["KeyMetadata"].get("KeySpec")
         if spec not in self._SPECS:
             raise KeyProviderError(f"AWS KMS key spec {spec!r}; use ECC_NIST_EDWARDS25519 or ECC_NIST_P256", "unsupported")
         self.alg, self._sig_alg = self._SPECS[spec]
@@ -150,7 +152,8 @@ class AwsKmsBackend(_Backend):
             sig = self._kms.sign(KeyId=self._key_id, Message=message, MessageType="RAW",
                                  SigningAlgorithm=self._sig_alg)["Signature"]
         except Exception as exc:
-            raise KeyProviderError(f"AWS KMS sign failed: {type(exc).__name__}") from None
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            raise KeyProviderError(f"AWS KMS sign failed: {type(exc).__name__} {code}".strip()) from None
         return self._finish(message, _rs_from_der(sig) if self.alg == "ES256" else bytes(sig))
 
 

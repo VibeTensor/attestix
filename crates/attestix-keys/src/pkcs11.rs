@@ -6,8 +6,9 @@
 //! sensitive and not extractable, so the private key never leaves the token.
 //! `hardware` in [`KeyInfo`] is the slot's own CKF_HW_SLOT flag (false for SoftHSM).
 
-use std::path::Path;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use cryptoki::context::{CInitializeArgs, Pkcs11};
 use cryptoki::mechanism::{Mechanism, MechanismType};
@@ -49,13 +50,26 @@ fn err(what: &str) -> impl Fn(cryptoki::error::Error) -> KeyError + '_ {
     }
 }
 
+/// One initialized context per module for the life of the process: a module is
+/// loaded once by the OS, and dropping a second context would C_Finalize it
+/// under every other open session.
 fn context(module: &Path) -> Result<Pkcs11, KeyError> {
+    static CONTEXTS: OnceLock<Mutex<HashMap<PathBuf, Pkcs11>>> = OnceLock::new();
+    let mut map = CONTEXTS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| KeyError::Unavailable("PKCS#11 context lock poisoned".into()))?;
+    if let Some(ctx) = map.get(module) {
+        return Ok(ctx.clone());
+    }
     let ctx = Pkcs11::new(module).map_err(err("load module"))?;
     match ctx.initialize(CInitializeArgs::OsThreads) {
-        Ok(()) => Ok(ctx),
-        Err(cryptoki::error::Error::AlreadyInitialized) => Ok(ctx),
-        Err(e) => Err(err("initialize")(e)),
+        Ok(()) | Err(cryptoki::error::Error::AlreadyInitialized) => {}
+        Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::CryptokiAlreadyInitialized, _)) => {}
+        Err(e) => return Err(err("initialize")(e)),
     }
+    map.insert(module.to_path_buf(), ctx.clone());
+    Ok(ctx)
 }
 
 fn slot(ctx: &Pkcs11, token: &str) -> Result<Slot, KeyError> {
@@ -67,12 +81,34 @@ fn slot(ctx: &Pkcs11, token: &str) -> Result<Slot, KeyError> {
     Err(KeyError::Unavailable(format!("no PKCS#11 token labelled {token:?}")))
 }
 
-fn login(ctx: &Pkcs11, s: Slot, pin: &str) -> Result<Session, KeyError> {
+fn login(module: &Path, ctx: &Pkcs11, s: Slot, pin: &str) -> Result<Session, KeyError> {
+    // Login state is per token and application, so a second session is already
+    // logged in. Remember a hash of the PIN that logged in, so a later caller
+    // with a wrong PIN is still refused.
+    static LOGINS: OnceLock<Mutex<HashMap<(PathBuf, u64), [u8; 32]>>> = OnceLock::new();
+    let key = (module.to_path_buf(), s.id());
+    let digest: [u8; 32] = Sha256::digest(pin.as_bytes()).into();
     let session = ctx.open_rw_session(s).map_err(err("open session"))?;
-    session
-        .login(UserType::User, Some(&AuthPin::new(pin.into())))
-        .map_err(|e| KeyError::Auth(format!("PKCS#11 login failed: {e}")))?;
-    Ok(session)
+    let mut logins = LOGINS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| KeyError::Unavailable("PKCS#11 login lock poisoned".into()))?;
+    match session.login(UserType::User, Some(&AuthPin::new(pin.into()))) {
+        Ok(()) => {
+            logins.insert(key, digest);
+            Ok(session)
+        }
+        Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::UserAlreadyLoggedIn, _))
+            if logins.get(&key).is_some_and(|d| subtle_eq(d, &digest)) =>
+        {
+            Ok(session)
+        }
+        Err(e) => Err(KeyError::Auth(format!("PKCS#11 login failed: {e}"))),
+    }
+}
+
+fn subtle_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Which of the mechanisms Attestix needs the token offers.
@@ -96,7 +132,7 @@ pub fn mechanisms(module: &Path, token: &str) -> Result<Vec<&'static str>, KeyEr
 /// Generate a non-extractable key pair on the token under `label`.
 pub fn generate(module: &Path, token: &str, pin: &str, label: &str, alg: Algorithm) -> Result<(), KeyError> {
     let ctx = context(module)?;
-    let session = login(&ctx, slot(&ctx, token)?, pin)?;
+    let session = login(module, &ctx, slot(&ctx, token)?, pin)?;
     let (mech, params) = match alg {
         Algorithm::EdDSA => (Mechanism::EccEdwardsKeyPairGen, OID_ED25519),
         Algorithm::ES256 => (Mechanism::EccKeyPairGen, OID_P256),
@@ -135,7 +171,7 @@ impl Pkcs11Key {
         let ctx = context(module)?;
         let s = slot(&ctx, token)?;
         let hardware = ctx.get_slot_info(s).map_err(err("slot info"))?.hardware_slot();
-        let session = login(&ctx, s, pin)?;
+        let session = login(module, &ctx, s, pin)?;
         let find = |class| {
             session
                 .find_objects(&[Attribute::Class(class), Attribute::Label(label.as_bytes().to_vec())])
