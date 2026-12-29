@@ -5,17 +5,42 @@
 //! raw bytes: 32 for Ed25519, SEC1 (33 compressed or 65 uncompressed) for P-256,
 //! so the key itself names the algorithm and a verifier cannot be talked into a
 //! different one.
+//!
+//! `ML-DSA-65` is FIPS 204 ML-DSA-65, pure, empty context: 1952-byte public key,
+//! 3309-byte signature. Hybrids `EdDSA+ML-DSA-65` and `ES256+ML-DSA-65` use the
+//! classical key followed by the ML-DSA key, and the classical signature (64
+//! bytes) followed by the ML-DSA signature; both must verify.
 
 pub const EDDSA: &str = "EdDSA";
 pub const ES256: &str = "ES256";
+pub const MLDSA65: &str = "ML-DSA-65";
+pub const EDDSA_MLDSA65: &str = "EdDSA+ML-DSA-65";
+pub const ES256_MLDSA65: &str = "ES256+ML-DSA-65";
+pub const MLDSA65_PK_LEN: usize = 1952;
+pub const MLDSA65_SIG_LEN: usize = 3309;
 
 /// The algorithm a raw public key belongs to, or None for anything else.
 pub fn alg_of_key(public_key: &[u8]) -> Option<&'static str> {
     match (public_key.len(), public_key.first()) {
         (32, _) => Some(EDDSA),
         (33, Some(2 | 3)) | (65, Some(4)) => Some(ES256),
+        (MLDSA65_PK_LEN, _) => Some(MLDSA65),
+        (n, _) if n == 32 + MLDSA65_PK_LEN => Some(EDDSA_MLDSA65),
+        (n, Some(2 | 3)) if n == 33 + MLDSA65_PK_LEN => Some(ES256_MLDSA65),
         _ => None,
     }
+}
+
+/// FIPS 204 ML-DSA-65 verify, pure, empty context.
+pub fn mldsa65_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
+    let (Ok(pk), Ok(sig)) = (
+        EncodedVerifyingKey::<MlDsa65>::try_from(public_key),
+        Signature::<MlDsa65>::try_from(signature),
+    ) else {
+        return false;
+    };
+    VerifyingKey::<MlDsa65>::decode(&pk).verify_with_context(message, &[], &sig)
 }
 
 /// ECDSA P-256 / SHA-256 over `message`; refuses high-S and malformed input.
@@ -43,6 +68,14 @@ pub fn verify(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) ->
     match alg {
         EDDSA => crate::canonical::ed25519_verify(public_key, message, signature),
         ES256 => es256_verify(public_key, message, signature),
+        MLDSA65 => mldsa65_verify(public_key, message, signature),
+        EDDSA_MLDSA65 | ES256_MLDSA65 => {
+            // Both halves, same message; never one alone (no stripping).
+            let k = public_key.len() - MLDSA65_PK_LEN;
+            signature.len() == 64 + MLDSA65_SIG_LEN
+                && verify(&alg[..alg.find('+').unwrap()], &public_key[..k], message, &signature[..64])
+                && mldsa65_verify(&public_key[k..], message, &signature[64..])
+        }
         _ => false,
     }
 }

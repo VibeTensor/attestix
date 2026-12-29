@@ -65,8 +65,9 @@ fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
-    if crate::sig::alg_of_key(public_key) == Some(crate::sig::ES256) {
-        return Ok(crate::sig::es256_verify(public_key, message, sig));
+    match crate::sig::alg_of_key(public_key) {
+        Some(crate::sig::EDDSA) | None => {}
+        Some(alg) => return Ok(crate::sig::verify(alg, public_key, message, sig)),
     }
     let vk = key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
