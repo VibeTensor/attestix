@@ -334,3 +334,25 @@ def test_s3_endpoint_without_conditional_writes_is_refused(monkeypatch):
 
 def test_conflict_error_is_exported():
     assert issubclass(ConflictError, RuntimeError)
+
+
+@pytest.mark.parametrize("name", ["memory", "s3", "azure"])
+def test_lease_release_never_drops_a_taken_over_lease(name, tmp_path):
+    """A holder whose lease expired and was taken over must not release the
+    new holder's lease when it finally unlocks."""
+    if name == "memory":
+        blobs = MemoryBlobs()
+        make = lambda: ObjectRepository(blobs)  # noqa: E731
+    else:
+        opts = backends.options(name, tmp_path)
+        make = lambda: select_repository(dict(opts))  # noqa: E731
+    a, b, c = make(), make(), make()
+    a.LEASE_SECONDS = 0.3
+    assert a._lock("global", 1000)
+    time.sleep(0.5)  # a's lease expires while a still thinks it holds it
+    assert b._lock("global", 3000)  # b takes it over
+    a._unlock("global")  # late release by the old holder
+    assert not c._lock("global", 300), "the old holder released the new holder's lease"
+    b._unlock("global")
+    assert c._lock("global", 1000)
+    c._unlock("global")
