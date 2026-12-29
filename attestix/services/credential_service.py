@@ -129,8 +129,12 @@ def _language_value_ok(value) -> bool:
     return one(value)
 
 
-def _vc2_data_model_errors(credential: dict) -> List[str]:
+def _vc2_data_model_errors(credential: dict, own_status_urls=()) -> List[str]:
     """VC Data Model 2.0 checks that need no network and no JSON-LD processor.
+
+    ``own_status_urls`` are this instance's status list URLs: whatever
+    ATTESTIX_STATUS_LIST_URL was (0.6.0 took any value), its list and entries
+    need only a string id there.
 
     ponytail: context terms are checked syntactically (protected-term
     redefinition, unmapped types under a null @vocab); a JSON-LD expansion and
@@ -172,7 +176,7 @@ def _vc2_data_model_errors(credential: dict) -> List[str]:
         if unmapped:
             errors.append(f"type terms {unmapped} are not defined by @context")
 
-    if "id" in credential and not _is_url(credential["id"]):
+    if "id" in credential and not _is_url(credential["id"]) and credential["id"] not in own_status_urls:
         errors.append("id must be a single URL")
     issuer = credential.get("issuer")
     if not _is_url(issuer.get("id") if isinstance(issuer, dict) else issuer):
@@ -201,7 +205,9 @@ def _vc2_data_model_errors(credential: dict) -> List[str]:
             entry_types = _as_list(entry.get("type")) if isinstance(entry, dict) else []
             if not entry_types or not all(isinstance(t, str) and t for t in entry_types):
                 errors.append(f"every {key} entry must be an object with a type")
-            elif ("id" in entry or key == "credentialSchema") and not _is_url(entry.get("id")):
+            elif ("id" in entry or key == "credentialSchema") and not _is_url(entry.get("id")) and not (
+                    key == "credentialStatus" and isinstance(entry.get("id"), str)
+                    and entry.get("statusListCredential") in own_status_urls):
                 errors.append(f"{key}.id must be a single URL")
 
     if "relatedResource" in credential:
@@ -904,7 +910,7 @@ class CredentialService:
         """Sign the whole document (``credentialStatus`` included) and add the proof."""
         if not _exact_integers(document):
             raise ValueError("VC 2.0 refuses integers outside +/-(2^53-1) (I-JSON)")
-        errors = _vc2_data_model_errors(document)
+        errors = _vc2_data_model_errors(document, self.status_list_urls())
         if errors:
             raise ValueError("not a VC 2.0 data model credential: " + "; ".join(errors))
         vc = _vc()
@@ -990,7 +996,7 @@ class CredentialService:
             raise ValueError(f"Unsupported proof_type {proof_type!r}")
         revoked = load_status_list().get("revoked", [])
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        url = url or self.status_list_url
+        url = self.status_list_url if url is None else url
         document = {
             "@context": self._context(proof_type),
             "id": url,
@@ -1067,10 +1073,14 @@ class CredentialService:
         lists = dict(status_lists)
         # Only the issuing instance may answer from its own list; a verifier that
         # merely shares the URL (e.g. the default) has no say over the bit.
-        if url not in lists and issuer == self._server_did and isinstance(url, str):
-            lists[url] = self.status_list_credential(url=url)
         revoked = None
         reason = None
+        if url not in lists and issuer == self._server_did and isinstance(url, str):
+            try:
+                lists[url] = self.status_list_credential(url=url)
+            except (ValueError, TypeError) as e:
+                reason = f"this instance's status list for {url!r} cannot be built: {e}"
+                checks["status_list_valid"] = False
         if url in lists:
             try:
                 revoked = vc.check_status(_json({

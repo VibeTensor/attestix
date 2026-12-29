@@ -1,7 +1,9 @@
 """Configuration management for Attestix MCP server."""
 
 import json
+import logging
 import os
+import re
 import shutil
 import tempfile
 from contextlib import contextmanager
@@ -80,7 +82,15 @@ UNIVERSAL_RESOLVER_URL = _get_env(
 # it in credentialStatus). Set it to an https URL verifiers can reach; the
 # default only works on the machine running the REST API.
 STATUS_LIST_URL_DEFAULT = "http://127.0.0.1:8000/v1/status-lists/revocation"
-STATUS_LIST_URL = _get_env("ATTESTIX_STATUS_LIST_URL", default=STATUS_LIST_URL_DEFAULT)
+# Set but empty (common in .env and compose files) means unset.
+STATUS_LIST_URL = _get_env("ATTESTIX_STATUS_LIST_URL") or STATUS_LIST_URL_DEFAULT
+if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#]+\S*", STATUS_LIST_URL):
+    # ponytail: a warning in 0.6.x, as 0.6.0 took any value; 0.7.0 refuses it at startup.
+    logging.getLogger(__name__).warning(
+        "ATTESTIX_STATUS_LIST_URL is not an absolute URL without whitespace: outside verifiers "
+        "cannot fetch the status list VC 2.0 credentials name. Set an absolute https URL; "
+        "Attestix 0.7.0 will refuse this value."
+    )
 
 # UAIT defaults
 UAIT_VERSION = "0.1.0"
