@@ -1,148 +1,300 @@
 """Repository contract: the persistence boundary the service layer depends on.
 
-The ``Repository`` abstract base class defines the persistence seam introduced in
-v0.4.0. Every concrete implementation (the default :class:`FileRepository`, an
-in-memory test double, or an optional Postgres adapter) MUST satisfy the same
-contract test suite (``tests/contract/test_repository_contract.py``), enforcing
-Liskov substitution at the boundary.
+Every backend (local files, SQLite, Postgres, object storage, memory) passes the
+same conformance suite (``tests/contract/test_repository_contract.py``).
 
-A *collection* is identified by name (one of the seven existing entity families:
-``identities``, ``credentials``, ``delegations``, ``compliance``, ``reputation``,
-``provenance``, ``anchors``). Records are plain ``dict`` objects (the engine's
-existing in-memory shape). Tenant scoping is enforced at this boundary: a record
-created under one ``tenant_id`` is never returned under another.
+Layout. A *document* is what the file backend keeps as one JSON file
+(``identities``, ``audit``, ...). A *collection* is one list inside a document
+(``audit`` = ``audit.json["events"]``, ``audit_checkpoints`` =
+``audit.json["checkpoints"]``). Records are plain ``dict`` objects. A record
+created under one ``tenant_id`` is never returned under another; a record with no
+``tenant_id`` reads as ``"default"`` (FR-013).
 
-This module is additive (v0.3.0 -> v0.4.0 MINOR). The default install resolves to
-:class:`FileRepository`, which reproduces v0.3.0 on-disk behavior byte-for-byte.
+Writes are record operations (``apply_ops`` with the journal operations of
+``file_repository._apply_ops``), never whole-document rewrites: ``save_document``
+exists for import, migration and erasure only. Hash chains use
+:meth:`Repository.append` with the head returned by :meth:`Repository.last`, so a
+second writer that saw the same head gets :class:`ConflictError` instead of
+forking the chain.
 """
 
+import hashlib
+import json
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from copy import deepcopy
+from typing import ContextManager, Dict, Iterable, List, Optional, Tuple
 
 #: The default tenant. A record with no ``tenant_id`` is read as this tenant
 #: (FR-013), so v0.3.0 data remains visible after upgrade with no migration.
 DEFAULT_TENANT = "default"
 
+#: Document name -> the document a fresh install starts from.
+DOCUMENTS: Dict[str, dict] = {
+    "identities": {"agents": []},
+    "credentials": {"credentials": []},
+    # 0.6.0: VC 2.0 status list indexes (ints only), so issuing appends.
+    "status_list": {"allocated": [], "revoked": []},
+    "delegations": {"delegations": []},
+    "compliance": {"profiles": [], "assessments": [], "declarations": []},
+    "reputation": {"interactions": [], "scores": {}},
+    "provenance": {"entries": [], "audit_log": []},
+    "anchors": {"anchors": []},
+    # v0.4.0 US2: structured audit events (hash-chained per tenant).
+    "audit": {"events": []},
+    # v0.4.0 US3: idempotency keys (24h TTL).
+    "idempotency": {"keys": []},
+}
+
+#: Collection -> (document, list key).
+COLLECTIONS: Dict[str, Tuple[str, str]] = {
+    "identities": ("identities", "agents"),
+    "credentials": ("credentials", "credentials"),
+    "status_list": ("status_list", "allocated"),
+    "delegations": ("delegations", "delegations"),
+    "compliance": ("compliance", "profiles"),
+    "reputation": ("reputation", "interactions"),
+    "provenance": ("provenance", "entries"),
+    # The per-agent action logs (one hash chain per agent in one list).
+    "provenance_audit_log": ("provenance", "audit_log"),
+    "anchors": ("anchors", "anchors"),
+    "audit": ("audit", "events"),
+    # 0.6.0: signed checkpoint per tenant chain, in the same audit document.
+    "audit_checkpoints": ("audit", "checkpoints"),
+    "idempotency": ("idempotency", "keys"),
+}
+
+#: Journal key the file backend keeps inside documents; never copied elsewhere.
+JOURNAL_SEQ_KEY = "_journal_seq"
+
+
+class ConflictError(RuntimeError):
+    """A compare-and-set write lost: the head moved since the caller read it.
+
+    Re-read the head (:meth:`Repository.last`) and retry. Raised instead of
+    letting two writers extend the same chain head (a fork).
+    """
+
+
+def resolve(collection: str) -> Tuple[str, str, dict]:
+    """``(document, list key, default document copy)`` for a collection."""
+    if collection not in COLLECTIONS:
+        raise KeyError(
+            f"Unknown repository collection {collection!r}. "
+            f"Known collections: {sorted(COLLECTIONS)}"
+        )
+    document, key = COLLECTIONS[collection]
+    return document, key, deepcopy(DOCUMENTS[document])
+
+
+def tenant_of(record) -> str:
+    """A record's tenant; a missing field (or a non-dict row) is ``"default"``."""
+    return record.get("tenant_id", DEFAULT_TENANT) if isinstance(record, dict) else DEFAULT_TENANT
+
+
+def record_digest(record) -> str:
+    """sha256 hex of a record's RFC 8785 form (storage-independent identity)."""
+    from attestix.auth.jcs import canonicalize
+
+    return hashlib.sha256(canonicalize(record)).hexdigest()
+
+
+def dumps(value) -> str:
+    """The exact JSON text stored for one record."""
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def split_by_tenant(document: dict) -> Dict[str, dict]:
+    """One document per tenant: list rows go to their tenant, other values to
+    ``default``. Keeps row order within each tenant."""
+    parts: Dict[str, dict] = {DEFAULT_TENANT: {}}
+    for key, value in document.items():
+        if key == JOURNAL_SEQ_KEY:
+            continue
+        if isinstance(value, list):
+            parts[DEFAULT_TENANT].setdefault(key, [])
+            for row in value:
+                parts.setdefault(tenant_of(row), {}).setdefault(key, []).append(row)
+        else:
+            parts[DEFAULT_TENANT][key] = value
+    return parts
+
+
+def has_records(document: dict) -> bool:
+    """True when a document holds any row or map entry."""
+    return any(
+        (isinstance(v, (list, dict)) and v) or not isinstance(v, (list, dict))
+        for k, v in document.items() if k != JOURNAL_SEQ_KEY
+    )
+
 
 class Repository(ABC):
     """Persistence boundary for the service layer.
 
-    Replaces direct ``config.load_*`` / ``config.save_*`` calls in services with a
-    create / get / list / update / delete contract, scoped by ``tenant_id``.
-
-    Contract invariants (asserted against every implementation by
-    ``tests/contract/test_repository_contract.py``):
+    Contract invariants (asserted against every implementation by the
+    conformance suite):
 
     - **Round-trip**: a record stored via :meth:`create` is returned unchanged
-      (modulo storage-assigned metadata) by :meth:`get`.
-    - **Tenant isolation**: a record created under tenant A is never returned by
-      :meth:`get` / :meth:`list` under tenant B (FR-012).
-    - **Default tenant**: omitting ``tenant_id`` is equivalent to passing
-      ``"default"`` (FR-011, FR-014).
-    - **Legacy read**: a record persisted without a ``tenant_id`` field is returned
-      under tenant ``"default"`` (FR-013).
-    - **Idempotent delete**: :meth:`delete` of a missing id returns ``False`` and
-      does not raise.
+      (modulo the ``tenant_id`` tag) by :meth:`get`.
+    - **Tenant isolation**: a record created under tenant A is never returned
+      under tenant B (FR-012); omitting ``tenant_id`` means ``"default"``.
     - **Id integrity**: :meth:`create` rejects a record missing ``id_field`` and
-      :meth:`update` rejects a record whose ``id_field`` disagrees with
-      ``record_id`` (both raise ``ValueError``), so identity cannot be corrupted.
-    - **No cross-tenant merge**: an identical ``record_id`` under two tenants is two
-      distinct records.
-    - **Durability / atomicity**: a failed write surfaces an error and does not
-      partially corrupt other records.
-
-    Records are identified within a collection by the value of their ``id_field``
-    key (``"agent_id"`` for identities, ``"id"`` for credentials, etc.). The
-    ``id_field`` is supplied per call so the abstraction stays uniform across the
-    engine's heterogeneous entity shapes without forcing a schema change on disk.
+      :meth:`update` rejects one whose ``id_field`` disagrees (``ValueError``).
+    - **Idempotent delete**: deleting a missing id returns ``False``.
+    - **Compare-and-set**: :meth:`append` with a stale ``expected_head`` raises
+      :class:`ConflictError` and writes nothing.
+    - **Atomicity**: one :meth:`apply_ops` call is applied whole or not at all,
+      also when the writer is killed part way.
+    - **Erasure**: :meth:`erase` and :meth:`erase_from_document` leave no copy
+      of the erased record readable through the backend (see docs/storage.md
+      for what the backend's own history, backups or versions keep).
     """
 
-    @abstractmethod
-    def create(
-        self,
-        collection: str,
-        record: dict,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-        id_field: str = "id",
-    ) -> dict:
-        """Persist a new record into ``collection`` under ``tenant_id``.
-
-        Returns the stored record. The returned record is tenant-tagged
-        (``tenant_id`` is set on the persisted copy); callers MUST treat the return
-        value as authoritative rather than the input ``record``.
-
-        ``record`` MUST contain ``id_field``; implementations raise ``ValueError``
-        if it is absent (an id-less record would be unqueryable). This layer does
-        not deduplicate: ``create`` does not check whether the same ``id_field``
-        value already exists under ``tenant_id`` and does not raise/return the
-        existing record on collision — callers needing upsert semantics use
-        :meth:`update`, and idempotency-by-key is enforced at a higher layer.
-        """
-        raise NotImplementedError
+    # --- records -------------------------------------------------------------
 
     @abstractmethod
-    def get(
-        self,
-        collection: str,
-        record_id: str,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-        id_field: str = "id",
-    ) -> Optional[dict]:
-        """Return the record in ``collection`` whose ``id_field`` equals
-        ``record_id`` within ``tenant_id``, or ``None`` if absent."""
-        raise NotImplementedError
+    def create(self, collection: str, record: dict, *, tenant_id: str = DEFAULT_TENANT,
+               id_field: str = "id") -> dict:
+        """Store a new record, tagged with ``tenant_id``; returns the stored copy.
+        No deduplication: callers needing upsert use :meth:`update`."""
 
     @abstractmethod
-    def list(
-        self,
-        collection: str,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-        filters: Optional[dict] = None,
-        limit: Optional[int] = None,
-        id_field: str = "id",
-    ) -> List[dict]:
-        """Return records in ``collection`` for ``tenant_id``.
-
-        ``filters`` is an optional mapping of exact-match field constraints; records
-        not matching every filter are excluded. ``limit`` caps the number returned.
-        """
-        raise NotImplementedError
+    def get(self, collection: str, record_id: str, *, tenant_id: str = DEFAULT_TENANT,
+            id_field: str = "id") -> Optional[dict]:
+        """The first record whose ``id_field`` equals ``record_id``, or None."""
 
     @abstractmethod
-    def update(
-        self,
-        collection: str,
-        record_id: str,
-        record: dict,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-        id_field: str = "id",
-    ) -> Optional[dict]:
-        """Replace the record identified by ``record_id`` within ``tenant_id``.
-
-        Returns the stored record, or ``None`` if no matching record exists in the
-        tenant scope. If ``record`` carries ``id_field``, it MUST equal
-        ``record_id`` — implementations raise ``ValueError`` rather than silently
-        change a record's identity. The persisted copy always carries
-        ``id_field == record_id`` so an id-less payload stays queryable.
-        """
-        raise NotImplementedError
+    def list(self, collection: str, *, tenant_id: str = DEFAULT_TENANT,
+             filters: Optional[dict] = None, limit: Optional[int] = None,
+             id_field: str = "id") -> List[dict]:
+        """Records of ``tenant_id`` in order, matching every ``filters`` field."""
 
     @abstractmethod
-    def delete(
-        self,
-        collection: str,
-        record_id: str,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-        id_field: str = "id",
-    ) -> bool:
-        """Remove the record identified by ``record_id`` within ``tenant_id``.
+    def update(self, collection: str, record_id: str, record: dict, *,
+               tenant_id: str = DEFAULT_TENANT, id_field: str = "id") -> Optional[dict]:
+        """Replace one record in place; None when absent."""
 
-        Returns ``True`` if a record was removed, ``False`` if none matched.
-        Deleting a missing record MUST NOT raise (idempotent delete).
-        """
-        raise NotImplementedError
+    @abstractmethod
+    def delete(self, collection: str, record_id: str, *, tenant_id: str = DEFAULT_TENANT,
+               id_field: str = "id") -> bool:
+        """Remove one record; False (never an error) when absent."""
+
+    @abstractmethod
+    def append(self, collection: str, record: dict, *, tenant_id: str = DEFAULT_TENANT,
+               expected_head: int, id_field: str = "id") -> int:
+        """Compare-and-set append: store ``record`` (tenant-tagged) as the next
+        record of ``tenant_id`` only if :meth:`last` still reports
+        ``expected_head``; returns the new head. Raises :class:`ConflictError`."""
+
+    @abstractmethod
+    def last(self, collection: str, *, tenant_id: str = DEFAULT_TENANT) -> Tuple[Optional[dict], int]:
+        """``(last record of tenant_id or None, head)``. The head is an opaque
+        position (0 when empty) to pass back to :meth:`append`."""
+
+    @abstractmethod
+    def scan(self, collection: str, *, tenant_id: str = DEFAULT_TENANT, cursor: Optional[str] = None,
+             limit: int = 100) -> Tuple[List[dict], Optional[str]]:
+        """One page of records in order and the cursor of the next page (None at
+        the end). Cursors are positions: a delete or erasure may shift them."""
+
+    @abstractmethod
+    def erase(self, collection: str, record_id: str, *, tenant_id: str = DEFAULT_TENANT,
+              id_field: str = "id") -> bool:
+        """Delete every record with this id so no copy stays readable through the
+        backend (journal lines, folded copies). False when none matched."""
+
+    @abstractmethod
+    def transaction(self, scope: str = "global") -> ContextManager[None]:
+        """Re-entrant exclusive section across threads and processes, and across
+        hosts where the backend can (Postgres advisory lock, object-store
+        lease). Isolation only: writes inside are not rolled back together."""
+
+    # --- documents -------------------------------------------------------------
+
+    @abstractmethod
+    def load_document(self, collection: str) -> dict:
+        """A copy of the whole document holding ``collection`` (default tenant)."""
+
+    @abstractmethod
+    def peek_document(self, collection: str) -> dict:
+        """The document for a read-only lookup: never mutate or keep it."""
+
+    @abstractmethod
+    def save_document(self, collection: str, data: dict) -> None:
+        """Replace a whole document. Import, migration and erasure only: service
+        write paths use :meth:`apply_ops` (enforced by the test suite)."""
+
+    @abstractmethod
+    def apply_ops(self, collection: str, ops: list, *, guard: Optional[Tuple[str, int]] = None) -> None:
+        """Apply journal operations to the document holding ``collection`` as one
+        atomic write. ``guard = (list key, head)`` makes it compare-and-set on
+        that list's head (default tenant), raising :class:`ConflictError`."""
+
+    @abstractmethod
+    def append_to_document(self, collection: str, record: dict) -> dict:
+        """Append ``record`` verbatim (no tenant tag) to the collection's list."""
+
+    @abstractmethod
+    def erase_from_document(self, collection: str, scrub) -> dict:
+        """Apply ``scrub(document) -> (clean document, counts)`` to every tenant's
+        copy of the document so erased rows stay unreadable; returns counts."""
+
+    @abstractmethod
+    def partitions(self) -> List[Tuple[str, str]]:
+        """Every ``(tenant, document)`` holding data (migration)."""
+
+    @abstractmethod
+    def load_partition(self, tenant_id: str, document: str) -> dict:
+        """One tenant's part of a document, exactly as stored (migration)."""
+
+    @abstractmethod
+    def import_partition(self, tenant_id: str, document: str, data: dict) -> None:
+        """Write one tenant's part of a document unchanged (migration, import)."""
+
+    def last_record(self, collection: str, *, tenant_id: str = DEFAULT_TENANT) -> Optional[dict]:
+        return self.last(collection, tenant_id=tenant_id)[0]
+
+    def recovery_documents(self, collection: str) -> list:
+        """Backend-held recovery copies to plan erasure over (files: ``.bak``)."""
+        return []
+
+    def invalidate(self, collection: str) -> None:
+        """Drop any cached copy so the next read comes from the backend."""
+
+    def compact(self, collection: str) -> None:
+        """Fold any journal into its document (files only)."""
+
+    def flush(self) -> None:
+        """Persist deferred writes (files in fast durability mode only)."""
+
+    def describe(self) -> str:
+        """A name for reports and errors, never holding credentials."""
+        return type(self).__name__
+
+
+def iter_rows(document: dict) -> Iterable[Tuple[str, str, int, Optional[str], str]]:
+    """Rows ``(key, kind, seq, record_id, body)`` for a document (row backends)."""
+    for key, value in document.items():
+        if key == JOURNAL_SEQ_KEY:
+            continue
+        if isinstance(value, list) and value:
+            for seq, item in enumerate(value, 1):
+                yield key, "l", seq, None, dumps(item)
+        elif isinstance(value, dict) and value:
+            for seq, (sub, item) in enumerate(value.items(), 1):
+                yield key, "m", seq, str(sub), dumps(item)
+        else:
+            yield key, "v", 0, None, dumps(value)
+
+
+def assemble(rows, default: dict) -> dict:
+    """The document for rows ordered by key and seq (inverse of :func:`iter_rows`)."""
+    doc = default
+    for key, kind, _seq, record_id, body in rows:
+        value = json.loads(body)
+        if kind == "v":
+            doc[key] = value
+        elif kind == "m":
+            doc.setdefault(key, {})[record_id] = value
+        else:
+            doc.setdefault(key, []).append(value)
+    return doc

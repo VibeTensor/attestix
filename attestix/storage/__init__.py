@@ -1,23 +1,24 @@
-"""Pluggable persistence for Attestix (v0.4.0 extensibility layer).
+"""Pluggable persistence for Attestix.
 
-This package introduces the :class:`Repository` seam so the service layer can
-read/write through an abstraction instead of calling ``config.load_*`` /
-``config.save_*`` directly. The default install resolves to the file-backed
-:class:`FileRepository`, which reproduces v0.3.0 on-disk behavior exactly.
+The services read and write through one configured :class:`Repository`
+(``config._repo()`` and :func:`default_repository` return the same instance).
+Select it with ``[storage]`` in ``attestix.toml`` or ``ATTESTIX_STORAGE`` /
+``ATTESTIX_STORAGE_URL`` (environment wins); see docs/storage.md.
 
-No Postgres adapter ships with Attestix: the ``[pg]`` extra installs the client
-library only. The services always use the file store; to use another backend,
-pass your own :class:`Repository` to them in code. ``attestix.config`` refuses
-``ATTESTIX_STORAGE`` values other than ``file`` at startup, because the services
-would otherwise ignore them silently.
+Backends: ``file`` (default, the JSON files under the data directory),
+``memory``, ``sqlite``, ``postgres``, ``s3``, ``azure``, ``gcs``. Credentials are
+only accepted as ``env:NAME`` references; unknown backends or keys are errors.
 """
 
 import os
+from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
-from attestix.storage.repository import DEFAULT_TENANT, Repository
+from attestix.storage.repository import DEFAULT_TENANT, ConflictError, Repository
 from attestix.storage.file_repository import FileRepository
 from attestix.storage.memory_repository import MemoryRepository
+from attestix.storage.partitioned import ObjectRepository, SqlRepository
 
 # Submodule re-exports for `from attestix.storage.X import Y` parity.
 from attestix.storage import repository
@@ -28,64 +29,172 @@ __all__ = [
     "Repository",
     "FileRepository",
     "MemoryRepository",
+    "SqlRepository",
+    "ObjectRepository",
+    "ConflictError",
     "DEFAULT_TENANT",
     "select_repository",
+    "open_spec",
     "default_repository",
+    "redact",
     "repository",
     "file_repository",
     "memory_repository",
 ]
 
-# Process-wide default instance. The FileRepository is stateless (it resolves
-# config paths lazily on each call) so a single shared instance is safe and keeps
-# the default path allocation-free.
-_DEFAULT = FileRepository()
+#: Keys each backend accepts in ``[storage]`` (besides ``backend``).
+BACKEND_KEYS = {
+    "file": {"path"},
+    "memory": set(),
+    "sqlite": {"path", "url"},
+    "postgres": {"url", "password", "schema"},
+    "s3": {"url", "endpoint", "region", "access_key_id", "secret_access_key", "allow_http", "single_writer"},
+    "azure": {"url", "account", "access_key", "endpoint", "use_emulator", "allow_http", "single_writer"},
+    "gcs": {"url", "service_account_key", "single_writer"},
+}
+ALLOWED_KEYS = {"backend"}.union(*BACKEND_KEYS.values())
+#: Values that may only be given as ``env:NAME`` references.
+SECRET_KEYS = {"password", "access_key_id", "secret_access_key", "access_key", "service_account_key"}
+_SCHEMES = {"s3": ("s3",), "azure": ("az", "azure", "abfs"), "gcs": ("gs", "gcs")}
+_BOOLS = {"allow_http", "use_emulator", "single_writer"}
 
 
 def default_repository() -> Repository:
-    """Return the shared default (file-backed) Repository."""
-    return _DEFAULT
+    """The configured Repository shared by every service."""
+    from attestix import config
+
+    return config._repo()
 
 
-def select_repository(config: Optional[dict] = None) -> Repository:
-    """Return the configured Repository, defaulting to :class:`FileRepository`.
+def redact(url: str) -> str:
+    """``url`` without its password, for messages and reports."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(unparseable URL)"
+    if parts.password is None:
+        return url
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return urlunsplit((parts.scheme, f"{parts.username or ''}:***@{host}", parts.path, parts.query, ""))
 
-    Selection precedence:
 
-    1. ``config["storage"]`` if a ``config`` mapping is supplied.
-    2. The ``ATTESTIX_STORAGE`` environment variable.
-    3. Default: ``"file"`` -> :class:`FileRepository` (v0.3.0 behavior).
+def _settings_error(msg: str):
+    from attestix.settings import SettingsError
 
-    Recognized values:
+    return SettingsError(msg)
 
-    - ``"file"`` (default) -> :class:`FileRepository`.
-    - ``"memory"`` -> :class:`MemoryRepository` (volatile; tests / smoke).
-    - ``"postgres"`` / ``"pg"`` -> reserved; no Postgres adapter ships yet, so this raises.
+
+def _table_from_environment() -> dict:
+    from attestix import settings
+
+    table = dict(settings.section("storage", ALLOWED_KEYS))
+    if os.environ.get("ATTESTIX_STORAGE", "").strip():
+        table["backend"] = os.environ["ATTESTIX_STORAGE"].strip().lower()
+    if os.environ.get("ATTESTIX_STORAGE_URL", "").strip():
+        table["url"] = os.environ["ATTESTIX_STORAGE_URL"].strip()
+        table["_url_from_env"] = True
+    return table
+
+
+def _bucket(backend: str, url: str):
+    parts = urlsplit(url)
+    if parts.scheme not in _SCHEMES[backend] or not parts.netloc:
+        raise _settings_error(f"[storage] url for {backend} must look like {_SCHEMES[backend][0]}://bucket/prefix")
+    return parts.netloc, parts.path.strip("/")
+
+
+def select_repository(options: Optional[dict] = None, *, read_only: bool = False) -> Repository:
+    """Build the Repository a ``[storage]`` table describes.
+
+    With no ``options``, reads ``attestix.toml`` and the environment. Raises
+    :class:`attestix.settings.SettingsError` for an unknown backend or key, a
+    literal secret, or a URL holding a password outside the environment.
+    ``read_only`` (migration sources) skips anything that writes at open: the
+    file backend's torn-line repair and the object store's write probe.
     """
-    choice = None
-    if config:
-        choice = config.get("storage")
-    if choice is None:
-        choice = os.environ.get("ATTESTIX_STORAGE")
-    if choice is None:
-        choice = "file"
-    choice = str(choice).strip().lower()
+    from attestix import config, settings
 
-    if choice == "file":
-        return default_repository()
-    if choice == "memory":
+    table = dict(_table_from_environment() if options is None else options)
+    url_from_env = table.pop("_url_from_env", False)
+    backend = str(table.pop("backend", "file")).strip().lower()
+    if backend not in BACKEND_KEYS:
+        raise _settings_error(f"unknown storage backend {backend!r}; expected one of {sorted(BACKEND_KEYS)}")
+    unknown = sorted(set(table) - BACKEND_KEYS[backend])
+    if unknown:
+        raise _settings_error(f"[storage] key(s) {unknown} do not apply to backend {backend!r}")
+    for key in SECRET_KEYS & set(table):
+        table[key] = settings.resolve_ref(table[key], f"[storage] {key}")
+    for key in _BOOLS & set(table):
+        if not isinstance(table[key], bool):
+            raise _settings_error(f"[storage] {key} must be true or false")
+    url = table.get("url")
+    if url is not None and not url_from_env and urlsplit(str(url)).password is not None:
+        raise _settings_error(f"[storage] url {redact(str(url))} holds a password; "
+                              'set password = "env:NAME" (or ATTESTIX_STORAGE_URL) instead')
+
+    if backend == "file":
+        return FileRepository(data_dir=table.get("path"), read_only=read_only)
+    if backend == "memory":
         return MemoryRepository()
-    if choice in ("postgres", "pg"):
-        try:
-            from attestix.storage.pg_repository import PgRepository  # noqa: F401
-        except ImportError as exc:  # pragma: no cover - exercised only with extra
-            raise ImportError(
-                "No Postgres repository ships with Attestix. "
-                "Implement attestix.storage.Repository, or use file storage."
-            ) from exc
-        return PgRepository(config or {})
 
-    raise ValueError(
-        f"Unknown ATTESTIX_STORAGE value {choice!r}. "
-        "Expected one of: file, memory, postgres."
-    )
+    from attestix_core import storage as native
+
+    if backend == "sqlite":
+        path = table.get("path")
+        if url is not None:
+            parts = urlsplit(url)
+            if parts.scheme != "sqlite":
+                raise _settings_error("[storage] url for sqlite must look like sqlite:///absolute/path.db")
+            path = parts.path if not parts.netloc else f"/{parts.netloc}{parts.path}"
+        path = str(path or Path(config.DATA_DIR) / "attestix.sqlite3")
+        return SqlRepository(native.open_sqlite(path), name=f"sqlite:{path}")
+    if backend == "postgres":
+        if not url:
+            raise _settings_error("[storage] backend postgres needs url (or ATTESTIX_STORAGE_URL)")
+        try:
+            store = native.open_postgres(url, table.get("password"), table.get("schema"))
+        except native.StorageError as e:
+            raise RuntimeError(f"postgres storage at {redact(url)}: {e}") from None
+        return SqlRepository(store, name=redact(url))
+
+    if not url:
+        raise _settings_error(f"[storage] backend {backend} needs url ({_SCHEMES[backend][0]}://bucket/prefix)")
+    bucket, prefix = _bucket(backend, url)
+    opts = {k: (str(v).lower() if isinstance(v, bool) else str(v)) for k, v in table.items()
+            if k not in ("url", "single_writer")}
+    opts["container" if backend == "azure" else "bucket"] = bucket
+    try:
+        blobs = native.open_object(backend, opts)
+    except native.StorageError as e:
+        raise RuntimeError(f"{backend} storage at {url}: {e}") from None
+    return ObjectRepository(blobs, prefix=prefix, single_writer=bool(table.get("single_writer")),
+                            name=f"{_SCHEMES[backend][0]}://{bucket}/{prefix}", probe=not read_only)
+
+
+def open_spec(spec: str, *, read_only: bool = False) -> Repository:
+    """A Repository from a command-line spec: a TOML file with a ``[storage]``
+    table, or a URL (``file:///dir``, ``sqlite:///path``, ``postgres://...``,
+    ``s3://``, ``az://``, ``gs://``). Command lines are visible to other users,
+    so a URL with a password is refused: use a TOML file with ``env:`` refs."""
+    from attestix import settings
+
+    if spec.endswith(".toml"):
+        return select_repository(dict(settings.section("storage", ALLOWED_KEYS, Path(spec))), read_only=read_only)
+    if spec == "memory":
+        return select_repository({"backend": "memory"}, read_only=read_only)
+    parts = urlsplit(spec)
+    if parts.password is not None:
+        raise _settings_error(f"{redact(spec)}: do not put a password on the command line; "
+                              'use a TOML file with password = "env:NAME"')
+    if parts.scheme == "file":
+        return select_repository({"backend": "file", "path": parts.path or parts.netloc}, read_only=read_only)
+    if parts.scheme == "sqlite":
+        return select_repository({"backend": "sqlite", "url": spec}, read_only=read_only)
+    if parts.scheme in ("postgres", "postgresql"):
+        return select_repository({"backend": "postgres", "url": spec}, read_only=read_only)
+    for backend, schemes in _SCHEMES.items():
+        if parts.scheme in schemes:
+            return select_repository({"backend": backend, "url": spec}, read_only=read_only)
+    raise _settings_error(f"{spec!r} is not a storage URL or a .toml file")

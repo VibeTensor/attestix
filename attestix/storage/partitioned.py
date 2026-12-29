@@ -1,0 +1,470 @@
+"""Repositories that keep one partition per (tenant, document).
+
+- :class:`SqlRepository`: SQLite and Postgres through ``attestix_core.storage``
+  (Rust): one row per record, the unique ``(tenant, collection, key, seq)`` key
+  is the compare-and-set on a chain head, Postgres scopes tenants with RLS.
+- :class:`ObjectRepository`: S3, Azure Blob, GCS (and ``memory``): one object per
+  partition, replaced only if its version still matches (create-if-absent for
+  the first write). Supported but not the default: fine for low write rates,
+  each write rewrites the partition object, listing costs one call per page.
+
+The document API (``load_document`` and friends) reads and writes the
+repository's own tenant (``default``); the record API takes ``tenant_id``.
+"""
+
+import json
+import re
+import time
+import uuid
+from contextlib import contextmanager
+from copy import deepcopy
+from threading import Lock, RLock
+from typing import List, Optional, Tuple
+
+from attestix.storage.file_repository import _apply_ops
+from attestix.storage.repository import (
+    DEFAULT_TENANT, DOCUMENTS, ConflictError, Repository, assemble, dumps, iter_rows, resolve,
+    tenant_of,
+)
+
+
+class PartitionRepository(Repository):
+    """Record and document API over partition primitives (see subclasses)."""
+
+    #: Wait this long for the cross-process lock of :meth:`transaction`.
+    LOCK_TIMEOUT_MS = 30_000
+
+    def __init__(self, *, tenant_id: str = DEFAULT_TENANT) -> None:
+        self._tenant = tenant_id
+        self._rlock = RLock()
+        self._depth = {}
+
+    # --- partition primitives (subclasses) ------------------------------------
+
+    def _load(self, tenant: str, document: str) -> dict:
+        raise NotImplementedError
+
+    def _apply(self, tenant: str, document: str, ops: list, guard) -> bool:
+        """Apply atomically; False when the guard head moved or the write lost."""
+        raise NotImplementedError
+
+    def _last(self, tenant: str, document: str, key: str):
+        raise NotImplementedError
+
+    def _scan(self, tenant: str, document: str, key: str, after: int, limit: int) -> List[Tuple[int, dict]]:
+        raise NotImplementedError
+
+    def _find(self, tenant: str, document: str, key: str, match: dict) -> Optional[dict]:
+        for row in self._load(tenant, document).get(key, []):
+            if isinstance(row, dict) and all(row.get(k) == v for k, v in match.items()):
+                return row
+        return None
+
+    def _replace(self, tenant: str, document: str, data: dict) -> None:
+        raise NotImplementedError
+
+    def _partitions(self) -> List[Tuple[str, str]]:
+        raise NotImplementedError
+
+    def _lock(self, scope: str, timeout_ms: int) -> bool:
+        raise NotImplementedError
+
+    def _unlock(self, scope: str) -> None:
+        raise NotImplementedError
+
+    def _after_erase(self) -> None:
+        pass
+
+    # --- shared -----------------------------------------------------------------
+
+    def _write(self, tenant: str, document: str, ops: list, guard=None) -> None:
+        if not self._apply(tenant, document, ops, guard):
+            raise ConflictError(f"{document}: a concurrent write moved the head; re-read and retry")
+
+    @contextmanager
+    def transaction(self, scope: str = "global"):
+        with self._rlock:
+            depth = self._depth.get(scope, 0)
+            self._depth[scope] = depth + 1
+            try:
+                if depth:
+                    yield
+                else:
+                    if not self._lock(scope, self.LOCK_TIMEOUT_MS):
+                        raise TimeoutError(f"{self.describe()}: storage lock {scope!r} not acquired")
+                    try:
+                        yield
+                    finally:
+                        self._unlock(scope)
+            finally:
+                if depth:
+                    self._depth[scope] = depth
+                else:
+                    self._depth.pop(scope, None)
+
+    # --- records ----------------------------------------------------------------
+
+    def create(self, collection, record, *, tenant_id=DEFAULT_TENANT, id_field="id"):
+        if id_field not in record:
+            raise ValueError(f"record must include the id field {id_field!r} on create")
+        document, key, _ = resolve(collection)
+        stored = deepcopy(record)
+        stored["tenant_id"] = tenant_id
+        self._write(tenant_id, document, [["append", key, stored, record[id_field]]])
+        return deepcopy(stored)
+
+    def get(self, collection, record_id, *, tenant_id=DEFAULT_TENANT, id_field="id"):
+        document, key, _ = resolve(collection)
+        return self._find(tenant_id, document, key, {id_field: record_id})
+
+    def list(self, collection, *, tenant_id=DEFAULT_TENANT, filters=None, limit=None, id_field="id"):
+        document, key, _ = resolve(collection)
+        out = []
+        for row in self._load(tenant_id, document).get(key, []):
+            if tenant_of(row) != tenant_id:
+                continue
+            if filters and any(row.get(k) != v for k, v in filters.items()):
+                continue
+            out.append(row)
+            if limit is not None and len(out) >= limit:
+                break
+        return out
+
+    def update(self, collection, record_id, record, *, tenant_id=DEFAULT_TENANT, id_field="id"):
+        if id_field in record and record[id_field] != record_id:
+            raise ValueError(
+                f"{id_field!r} in record ({record[id_field]!r}) must match "
+                f"record_id {record_id!r}; update must not change identity"
+            )
+        document, key, _ = resolve(collection)
+        if self._find(tenant_id, document, key, {id_field: record_id}) is None:
+            return None
+        stored = deepcopy(record)
+        stored[id_field] = record_id
+        stored["tenant_id"] = tenant_id
+        self._write(tenant_id, document, [["put_row", key, id_field, record_id, tenant_id, stored]])
+        return deepcopy(stored)
+
+    def delete(self, collection, record_id, *, tenant_id=DEFAULT_TENANT, id_field="id"):
+        document, key, _ = resolve(collection)
+        if self._find(tenant_id, document, key, {id_field: record_id}) is None:
+            return False
+        self._write(tenant_id, document, [["del_row", key, id_field, record_id, tenant_id]])
+        return True
+
+    def append(self, collection, record, *, tenant_id=DEFAULT_TENANT, expected_head, id_field="id"):
+        if id_field not in record:
+            raise ValueError(f"record must include the id field {id_field!r} on append")
+        document, key, _ = resolve(collection)
+        stored = deepcopy(record)
+        stored["tenant_id"] = tenant_id
+        self._write(tenant_id, document, [["append", key, stored, record[id_field]]], (key, expected_head))
+        return expected_head + 1
+
+    def last(self, collection, *, tenant_id=DEFAULT_TENANT):
+        document, key, _ = resolve(collection)
+        return self._last(tenant_id, document, key)
+
+    def scan(self, collection, *, tenant_id=DEFAULT_TENANT, cursor=None, limit=100):
+        document, key, _ = resolve(collection)
+        got = self._scan(tenant_id, document, key, int(cursor or 0), limit + 1)
+        page = got[:limit]
+        return [row for _, row in page], (str(page[-1][0]) if len(got) > limit else None)
+
+    def erase(self, collection, record_id, *, tenant_id=DEFAULT_TENANT, id_field="id"):
+        document, key, _ = resolve(collection)
+        if self._find(tenant_id, document, key, {id_field: record_id}) is None:
+            return False
+        self._write(tenant_id, document, [["del_by", key, {id_field: record_id}]])
+        self._after_erase()
+        return True
+
+    # --- documents ----------------------------------------------------------------
+
+    def load_document(self, collection):
+        return self._load(self._tenant, resolve(collection)[0])
+
+    def peek_document(self, collection):
+        return self.load_document(collection)
+
+    def save_document(self, collection, data):
+        self._replace(self._tenant, resolve(collection)[0], data)
+
+    def apply_ops(self, collection, ops, *, guard=None):
+        self._write(self._tenant, resolve(collection)[0], ops, guard)
+
+    def append_to_document(self, collection, record):
+        document, key, _ = resolve(collection)
+        self._write(self._tenant, document, [["append", key, record]])
+        return record
+
+    def erase_from_document(self, collection, scrub):
+        document = resolve(collection)[0]
+        totals: dict = {}
+        with self.transaction():
+            for tenant, name in self._partitions():
+                if name != document:
+                    continue
+                clean, counts = scrub(self._load(tenant, document))
+                self._replace(tenant, document, clean)
+                for k, v in counts.items():
+                    totals[k] = totals.get(k, 0) + v if isinstance(v, int) else v
+            self._after_erase()
+        return totals
+
+    def partitions(self):
+        return self._partitions()
+
+    def load_partition(self, tenant_id, document):
+        return self._load(tenant_id, document)
+
+    def import_partition(self, tenant_id, document, data):
+        self._replace(tenant_id, document, data)
+
+
+# --- SQL -------------------------------------------------------------------------
+
+
+def _filter(match: dict) -> list:
+    return [[k, dumps(v)] for k, v in match.items()]
+
+
+def _row_ops(ops: list) -> list:
+    """File journal operations as row operations for the Rust store."""
+    out = []
+    for op in ops:
+        kind, key = op[0], op[1]
+        if kind == "append":
+            rid = op[3] if len(op) > 3 else None
+            out.append({"op": "append", "key": key, "body": dumps(op[2]), "id": None if rid is None else str(rid)})
+        elif kind == "put_by":
+            out.append({"op": "put_by", "key": key, "filter": _filter(op[2]), "body": dumps(op[3]), "upsert": True})
+        elif kind == "put_row":  # the partition is the tenant
+            out.append({"op": "put_by", "key": key, "filter": _filter({op[2]: op[3]}), "body": dumps(op[5])})
+        elif kind == "del_row":
+            out.append({"op": "del_by", "key": key, "filter": _filter({op[2]: op[3]})})
+        elif kind == "del_by":
+            out.append({"op": "del_by", "key": key, "filter": _filter(op[2]), "all": True})
+        elif kind == "put_key":
+            out.append({"op": "put_key", "key": key, "sub": str(op[2]), "body": dumps(op[3])})
+        else:
+            raise ValueError(f"unknown storage operation {kind!r}")
+    return out
+
+
+class SqlRepository(PartitionRepository):
+    """SQLite or Postgres via a ``attestix_core.storage.SqlStore``."""
+
+    def __init__(self, store, *, name: str, tenant_id: str = DEFAULT_TENANT) -> None:
+        super().__init__(tenant_id=tenant_id)
+        self._store = store
+        self._name = name
+
+    def describe(self) -> str:
+        return self._name
+
+    def _load(self, tenant, document):
+        return assemble(self._store.load(tenant, document), deepcopy(DOCUMENTS[document]))
+
+    def _apply(self, tenant, document, ops, guard):
+        key, head = guard if guard is not None else (None, 0)
+        return self._store.apply(tenant, document, json.dumps(_row_ops(ops)), key, head)
+
+    def _last(self, tenant, document, key):
+        row = self._store.last(tenant, document, key)
+        return (json.loads(row[4]), row[2]) if row else (None, 0)
+
+    def _scan(self, tenant, document, key, after, limit):
+        return [(r[2], json.loads(r[4])) for r in self._store.scan(tenant, document, key, after, limit)]
+
+    def _find(self, tenant, document, key, match):
+        row = self._store.find(tenant, document, key, [tuple(p) for p in _filter(match)])
+        return json.loads(row[4]) if row else None
+
+    def _replace(self, tenant, document, data):
+        self._store.replace(tenant, document, list(iter_rows(data)))
+
+    def _partitions(self):
+        return [tuple(p) for p in self._store.partitions()]
+
+    def _lock(self, scope, timeout_ms):
+        return self._store.lock(scope, timeout_ms)
+
+    def _unlock(self, scope):
+        self._store.unlock(scope)
+
+    def _after_erase(self):
+        self._store.after_erase()
+
+
+# --- object storage ------------------------------------------------------------------
+
+_PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _segment(name: str) -> str:
+    """A path segment for a tenant or document; other names are hex-encoded
+    behind a leading ``_`` (plain names never start with one)."""
+    return name if _PLAIN.fullmatch(name) else "_" + name.encode("utf-8").hex()
+
+
+def _unsegment(seg: str) -> str:
+    return bytes.fromhex(seg[1:]).decode("utf-8") if seg.startswith("_") else seg
+
+
+class ObjectRepository(PartitionRepository):
+    """One JSON object per partition, every write conditional on its version."""
+
+    #: Conditional-write attempts before a contended write gives up.
+    RETRIES = 16
+    #: A lock lease left by a crashed holder is taken over after this long.
+    LEASE_SECONDS = 30.0
+
+    def __init__(self, blobs, *, prefix: str = "", single_writer: bool = False, name: str = "object",
+                 tenant_id: str = DEFAULT_TENANT, probe: bool = True) -> None:
+        super().__init__(tenant_id=tenant_id)
+        self._blobs = blobs
+        self._prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
+        self._single = single_writer
+        self._name = name
+        self._owner = uuid.uuid4().hex
+        if probe and not single_writer:
+            self._probe()
+
+    def describe(self) -> str:
+        return self._name
+
+    def _probe(self) -> None:
+        """Refuse an endpoint that ignores create-if-absent or version match:
+        two writers there would overwrite each other's appends."""
+        path = f"{self._prefix}probe/{uuid.uuid4().hex}"
+        try:
+            v1 = self._blobs.put(path, b"1", "absent")
+            dup = self._blobs.put(path, b"x", "absent")
+            v2 = self._blobs.put(path, b"2", "match", *(v1 or (None, None)))
+            stale = self._blobs.put(path, b"3", "match", *(v1 or (None, None)))
+            ok = bool(v1) and dup is None and bool(v2) and stale is None
+        except RuntimeError:
+            ok = False
+        finally:
+            try:
+                self._blobs.delete(path)
+            except RuntimeError:
+                pass
+        if not ok:
+            raise ValueError(
+                f"{self._name}: the endpoint does not enforce conditional writes (create-if-absent and "
+                "version match), so concurrent writers could lose records. Use an endpoint that does, or "
+                "set single_writer = true if exactly one process ever writes."
+            )
+
+    def _path(self, tenant, document):
+        return f"{self._prefix}data/{_segment(tenant)}/{_segment(document)}.json"
+
+    def _read(self, tenant, document):
+        got = self._blobs.get(self._path(tenant, document))
+        if got is None:
+            return deepcopy(DOCUMENTS[document]), None
+        return json.loads(bytes(got[0])), (got[1], got[2])
+
+    def _put(self, tenant, document, data, version) -> bool:
+        body = dumps(data).encode("utf-8")
+        path = self._path(tenant, document)
+        if self._single:
+            return self._blobs.put(path, body, "always") is not None
+        if version is None:
+            return self._blobs.put(path, body, "absent") is not None
+        return self._blobs.put(path, body, "match", *version) is not None
+
+    def _load(self, tenant, document):
+        return self._read(tenant, document)[0]
+
+    def _apply(self, tenant, document, ops, guard):
+        for _ in range(self.RETRIES):
+            doc, version = self._read(tenant, document)
+            if guard is not None and len(doc.get(guard[0], [])) != guard[1]:
+                return False
+            _apply_ops(doc, ops)
+            if self._put(tenant, document, doc, version):
+                return True
+        return False
+
+    def _last(self, tenant, document, key):
+        rows = self._load(tenant, document).get(key, [])
+        return (rows[-1], len(rows)) if rows else (None, 0)
+
+    def _scan(self, tenant, document, key, after, limit):
+        rows = self._load(tenant, document).get(key, [])
+        return [(after + i + 1, row) for i, row in enumerate(rows[after:after + limit])]
+
+    def _replace(self, tenant, document, data):
+        for _ in range(self.RETRIES):
+            _, version = self._read(tenant, document)
+            if self._put(tenant, document, data, version):
+                return
+        raise ConflictError(f"{document}: concurrent writes kept replacing the partition")
+
+    def _partitions(self):
+        root = f"{self._prefix}data"
+        out = []
+        for name in self._blobs.list(root):
+            parts = name[len(root) + 1:].split("/")
+            if len(parts) == 2 and parts[1].endswith(".json"):
+                out.append((_unsegment(parts[0]), _unsegment(parts[1][:-5])))
+        return sorted(out)
+
+    def _lock(self, scope, timeout_ms):
+        if self._single:
+            return True  # one writer by the operator's word; threads use the RLock
+        path = f"{self._prefix}locks/{_segment(scope)}.json"
+        deadline = time.monotonic() + timeout_ms / 1000
+        while True:
+            body = dumps({"owner": self._owner, "expires": time.time() + self.LEASE_SECONDS}).encode()
+            if self._blobs.put(path, body, "absent") is not None:
+                return True
+            got = self._blobs.get(path)
+            if got is not None and json.loads(bytes(got[0])).get("expires", 0) < time.time():
+                if self._blobs.put(path, body, "match", got[1], got[2]) is not None:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+    def _unlock(self, scope):
+        if not self._single:
+            # ponytail: unconditional delete; a lease held past LEASE_SECONDS and
+            # taken over is deleted too. Conditional delete needs per-store APIs.
+            self._blobs.delete(f"{self._prefix}locks/{_segment(scope)}.json")
+
+
+class MemoryBlobs:
+    """In-process blobs with the same conditional-write rules (``memory``)."""
+
+    def __init__(self) -> None:
+        self._data = {}
+        self._n = 0
+        self._lock = Lock()
+
+    def get(self, path):
+        with self._lock:
+            got = self._data.get(path)
+            return (got[0], got[1], None) if got else None
+
+    def put(self, path, data, when, e_tag=None, version=None):
+        with self._lock:
+            current = self._data.get(path)
+            if when == "absent" and current is not None:
+                return None
+            if when == "match" and (current is None or current[1] != e_tag):
+                return None
+            self._n += 1
+            self._data[path] = (bytes(data), f'"{self._n}"')
+            return self._data[path][1], None
+
+    def delete(self, path):
+        with self._lock:
+            self._data.pop(path, None)
+
+    def list(self, prefix):
+        with self._lock:
+            return [k for k in self._data if k.startswith(prefix + "/")]
