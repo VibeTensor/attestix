@@ -11,7 +11,11 @@ fn keygen_writes_a_seed_and_prints_the_verifier_key() {
         .args(["keygen", key.to_str().unwrap(), "witness.example"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let seed = std::fs::read_to_string(&key).unwrap();
     assert_eq!(seed.len(), 64);
     assert!(seed.bytes().all(|b| b.is_ascii_hexdigit()));

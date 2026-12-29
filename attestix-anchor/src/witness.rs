@@ -282,7 +282,11 @@ impl WitnessService {
             return Err("witness name must not contain spaces or +".into());
         }
         let key = SigningKey::from_bytes(&seed);
-        Ok(note::vkey(name, note::ALG_COSIGNATURE_V1, &key.verifying_key().to_bytes()))
+        Ok(note::vkey(
+            name,
+            note::ALG_COSIGNATURE_V1,
+            &key.verifying_key().to_bytes(),
+        ))
     }
 
     pub fn vkey(&self) -> String {
@@ -441,7 +445,9 @@ mod tests {
         let state = dir.join("w.state");
         std::fs::write(&state, "").unwrap();
         let state = state.to_string_lossy().into_owned();
-        assert!(WitnessService::new([7u8; 32], "witness.test", vec![], &state, "unused.log").is_err());
+        assert!(
+            WitnessService::new([7u8; 32], "witness.test", vec![], &state, "unused.log").is_err()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
