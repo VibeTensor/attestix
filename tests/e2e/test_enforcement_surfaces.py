@@ -92,6 +92,14 @@ async def _mcp_session(command, envvars, steps):
         return await steps(s)
 
 
+def _run(coro):
+    # asyncio.run leaves the thread without a loop; later suites call get_event_loop().
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
 def _text(result):
     return "".join(c.text for c in result.content if getattr(c, "type", "") == "text")
 
@@ -128,7 +136,7 @@ def test_mcp_server(env):
         ok = await s.call_tool("create_did_key", {})
         replay = await s.call_tool("create_did_key", {})
         return blocked, ok, replay
-    blocked, ok, replay = asyncio.run(_mcp_session([sys.executable, "-m", "attestix.main"], envvars, steps))
+    blocked, ok, replay = _run(_mcp_session([sys.executable, "-m", "attestix.main"], envvars, steps))
     _report("mcp_server", blocked.isError and _authzen(blocked)["context"]["reason"] == "rule:block-mcp-rest",
             not ok.isError and "did:key" in _text(ok),
             replay.isError and _authzen(replay)["context"]["reason"] == "approval_used")
@@ -153,7 +161,7 @@ def test_mcp_guard_proxy(env):
         ok = await s.call_tool("pay", args)
         replay = await s.call_tool("pay", args)
         return blocked, ask, ok, replay
-    blocked, ask, ok, replay = asyncio.run(_mcp_session(proxy, envvars, steps))
+    blocked, ask, ok, replay = _run(_mcp_session(proxy, envvars, steps))
     _report("mcp_proxy", blocked.isError and "dropped" not in _text(blocked),
             ask.isError and _text(ok) == "paid 5 to acct:v1",
             replay.isError and _authzen(replay)["context"]["reason"] == "approval_used")
