@@ -77,7 +77,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     r.append("t2", "identities", "agents", r#"{"agent_id":"a"}"#, 0).unwrap();
     assert_eq!(r.load("t2", "identities").unwrap().len(), 1);
     let rows = vec![attestix_storage::Row { key: "agents".into(), kind: "l".into(), seq: 1, record_id: None, body: r#"{"agent_id":"x"}"#.into() }];
-    r.replace("t2", "identities", &rows).unwrap();
+    r.replace("t2", "identities", &rows, None).unwrap();
     assert_eq!(r.load("t2", "identities").unwrap(), rows);
     assert_eq!(r.load("t1", "identities").unwrap().iter().filter(|x| x.key == "agents").count(), 4);
     let mut parts = r.partitions().unwrap();
@@ -297,4 +297,36 @@ fn pg_tls_verify_full() {
     assert!(Pg::open(&require, None, Some(&schema), Some(&ca)).is_ok());
     let ca_only = url.replace("sslmode=verify-full", "sslmode=verify-ca");
     assert!(matches!(Pg::open(&ca_only, None, None, Some(&ca)), Err(Error::Invalid(m)) if m.contains("verify-full")));
+}
+
+#[test]
+fn sqlite_erasure_fails_while_a_reader_pins_the_wal() {
+    // PRAGMA wal_checkpoint(TRUNCATE) reports busy as a result row, not an
+    // error: erasure must notice and fail instead of leaving plaintext in the WAL.
+    let path = tmp("walbusy");
+    let mut r = Sqlite::open(&path).unwrap();
+    r.append("t", "c", "k", r#"{"secret":"x"}"#, 0).unwrap();
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let _: i64 = reader.query_row("SELECT count(*) FROM attestix_records", [], |x| x.get(0)).unwrap();
+    r.apply("t", "c", &[Op::DelBy { key: "k".into(), filter: vec![], all: true }], None).unwrap();
+    let started = std::time::Instant::now();
+    assert!(matches!(r.after_erase(), Err(Error::Backend(m)) if m.contains("WAL")), "busy checkpoint reported success");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    reader.execute_batch("COMMIT").unwrap();
+    r.after_erase().unwrap();
+}
+
+#[test]
+fn replace_is_conditional_on_the_rows_read() {
+    let mut r = Sqlite::open(&tmp("cond")).unwrap();
+    r.append("t", "c", "k", "1", 0).unwrap();
+    let seen = r.load("t", "c").unwrap();
+    r.append("t", "c", "k", "2", 1).unwrap(); // a concurrent write after the read
+    let clean = vec![attestix_storage::Row { key: "k".into(), kind: "l".into(), seq: 1, record_id: None, body: "0".into() }];
+    assert_eq!(r.replace("t", "c", &clean, Some(&seen)), Err(Error::Conflict));
+    assert_eq!(r.load("t", "c").unwrap().len(), 2);
+    let seen = r.load("t", "c").unwrap();
+    r.replace("t", "c", &clean, Some(&seen)).unwrap();
+    assert_eq!(r.load("t", "c").unwrap(), clean);
 }

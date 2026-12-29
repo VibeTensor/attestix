@@ -168,8 +168,8 @@ impl Repository for Sqlite {
     fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
         self.write(|tx| sql::apply(tx, tenant, collection, ops, guard))
     }
-    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row]) -> Result<()> {
-        self.write(|tx| sql::replace(tx, tenant, collection, rows))
+    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
+        self.write(|tx| sql::replace(tx, tenant, collection, rows, expected))
     }
     fn partitions(&mut self) -> Result<Vec<(String, String)>> {
         self.read(|tx| tx.pairs("SELECT DISTINCT tenant_id, collection FROM attestix_records ORDER BY 1, 2", &[]))
@@ -204,9 +204,28 @@ impl Repository for Sqlite {
         Ok(())
     }
     fn after_erase(&mut self) -> Result<()> {
-        if self.path.is_some() {
-            // Fold the WAL (which still holds the old pages) into the file and empty it.
-            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(be)?;
+        if self.path.is_none() {
+            return Ok(());
+        }
+        // Fold the WAL (which still holds the old pages) into the file and empty
+        // it. A reader pinning the WAL makes the checkpoint report busy = 1 as a
+        // result row (not an error), so read it and give up loudly.
+        self.conn.busy_timeout(Duration::from_millis(200)).map_err(be)?;
+        let mut busy = 1;
+        for _ in 0..10 {
+            busy = self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)).map_err(be)?;
+            if busy == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.conn.busy_timeout(Duration::from_secs(10)).map_err(be)?;
+        if busy != 0 {
+            return Err(Error::Backend(
+                "could not checkpoint the SQLite WAL while another connection reads the database; the erased \
+                 rows may still be in the -wal file. Retry the erasure when no other process has it open."
+                    .into(),
+            ));
         }
         Ok(())
     }

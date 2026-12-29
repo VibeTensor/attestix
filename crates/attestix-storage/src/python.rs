@@ -67,9 +67,17 @@ impl SqlStore {
             Err(e) => Err(e),
         }
     }
-    fn replace(&self, py: Python<'_>, tenant: &str, collection: &str, rows: Vec<RowT>) -> PyResult<()> {
-        let rows: Vec<Row> = rows.into_iter().map(|(key, kind, seq, record_id, body)| Row { key, kind, seq, record_id, body }).collect();
-        self.run(py, |r| r.replace(tenant, collection, &rows))
+    /// Replace a partition; with `expected` (rows from `load`) only if it still
+    /// holds exactly those rows. False when it changed (compare-and-set lost).
+    #[pyo3(signature = (tenant, collection, rows, expected=None))]
+    fn replace(&self, py: Python<'_>, tenant: &str, collection: &str, rows: Vec<RowT>, expected: Option<Vec<RowT>>) -> PyResult<bool> {
+        let to_rows = |v: Vec<RowT>| -> Vec<Row> { v.into_iter().map(|(key, kind, seq, record_id, body)| Row { key, kind, seq, record_id, body }).collect() };
+        let rows = to_rows(rows);
+        let expected = expected.map(to_rows);
+        self.run(py, |r| match r.replace(tenant, collection, &rows, expected.as_deref()) {
+            Err(Error::Conflict) => Ok(false),
+            other => other.map(|()| true),
+        })
     }
     fn partitions(&self, py: Python<'_>) -> PyResult<Vec<(String, String)>> {
         self.run(py, |r| r.partitions())

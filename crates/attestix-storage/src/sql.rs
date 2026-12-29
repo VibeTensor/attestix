@@ -189,7 +189,14 @@ pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op],
     Ok(())
 }
 
-pub(crate) fn replace(tx: &mut dyn Tx, tenant: &str, collection: &str, rows: &[Row]) -> Result<()> {
+pub(crate) fn replace(tx: &mut dyn Tx, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
+    // Inside the write transaction (SQLite IMMEDIATE, Postgres partition
+    // lock), so no writer can slip in between this check and the rewrite.
+    if let Some(expected) = expected {
+        if load(tx, tenant, collection)? != expected {
+            return Err(Error::Conflict);
+        }
+    }
     let p = part(tenant, collection)?;
     tx.exec(&format!("DELETE FROM attestix_records WHERE {PART}"), &p)?;
     for row in rows {

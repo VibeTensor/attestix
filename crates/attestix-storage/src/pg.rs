@@ -246,8 +246,8 @@ impl Repository for Pg {
     fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()> {
         self.scoped(tenant, collection, true, |tx| sql::apply(tx, tenant, collection, ops, guard))
     }
-    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row]) -> Result<()> {
-        self.scoped(tenant, collection, true, |tx| sql::replace(tx, tenant, collection, rows))
+    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
+        self.scoped(tenant, collection, true, |tx| sql::replace(tx, tenant, collection, rows, expected))
     }
     fn partitions(&mut self) -> Result<Vec<(String, String)>> {
         let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants ORDER BY 1", &[]).map_err(be)?

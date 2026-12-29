@@ -97,7 +97,9 @@ pub trait Repository: Send {
     /// that the last list seq of `key` is still `head`, else `Error::Conflict`.
     fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guard: Option<(&str, i64)>) -> Result<()>;
     /// Replace a whole partition (import, migration, erasure) in one transaction.
-    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row]) -> Result<()>;
+    /// With `expected`, only if the partition still holds exactly those rows
+    /// (as read by `load`), else `Error::Conflict`.
+    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()>;
     /// Every `(tenant, collection)` holding rows.
     fn partitions(&mut self) -> Result<Vec<(String, String)>>;
     /// Exclusive lock on `scope` across processes (and hosts where the backend
