@@ -1,0 +1,1283 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "india-dpdp",
+  "version": "1.0.0",
+  "title": "India: Digital Personal Data Protection Act, 2023 and DPDP Rules, 2025",
+  "kind": "regulation",
+  "binding": "binding",
+  "jurisdiction": "India",
+  "last_reviewed": "2026-12-29",
+  "notice": "Statements paraphrase the official texts; the texts govern. Attestix records support evidence for a few of these controls; most are recorded with the DPDP evidence kit. Items marked lawyer_review need legal advice.",
+  "scope_note": "Built from the DPDP evidence kit control set dpdp-evidence-kit-controls 0.0.1 (52 controls) by scripts/regpacks/build_dpdp_pack.py.",
+  "roles": {
+    "data-fiduciary": "Data Fiduciary",
+    "significant-data-fiduciary": "Significant Data Fiduciary (also a DF; only once notified under Act s.10(1))",
+    "consent-manager": "Consent Manager (registered with the Board under Act s.6(9), Rules r.4)",
+    "data-processor": "Data Processor. The Act places duties on the DF; processor items here are what the DF must flow down by contract (Act s.8(2), Rules r.6(1)(f))."
+  },
+  "conditions": {
+    "third-schedule-class": "The Data Fiduciary is in a class listed in the Third Schedule of the Rules",
+    "notified-sdf": "The Data Fiduciary has been notified as a Significant Data Fiduciary under Act s.10(1)"
+  },
+  "groups": [
+    {
+      "id": "notice",
+      "title": "Notice"
+    },
+    {
+      "id": "consent",
+      "title": "Consent"
+    },
+    {
+      "id": "security",
+      "title": "Security"
+    },
+    {
+      "id": "breach",
+      "title": "Breach"
+    },
+    {
+      "id": "retention",
+      "title": "Retention"
+    },
+    {
+      "id": "governance",
+      "title": "Governance"
+    },
+    {
+      "id": "rights",
+      "title": "Rights"
+    },
+    {
+      "id": "processor",
+      "title": "Processor"
+    },
+    {
+      "id": "children",
+      "title": "Children"
+    },
+    {
+      "id": "sdf",
+      "title": "Sdf"
+    },
+    {
+      "id": "transfer",
+      "title": "Transfer"
+    },
+    {
+      "id": "exemptions",
+      "title": "Exemptions"
+    },
+    {
+      "id": "consent-manager",
+      "title": "Consent manager"
+    }
+  ],
+  "sources": [
+    {
+      "id": "dpdp-act-2023",
+      "title": "Digital Personal Data Protection Act, 2023 (No. 22 of 2023)",
+      "publisher": "Ministry of Electronics and Information Technology",
+      "url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
+      "version_date": "2023-08-11",
+      "retrieved": "2026-12-28",
+      "sha256": "4deb23981d3010c8225a2ff6149e7243dc2268455b299e283afebdd7b72a7d15",
+      "verification": "verified",
+      "verification_method": "Official PDF pinned by SHA-256 and read section by section for the DPDP evidence kit (28 Dec 2026)"
+    },
+    {
+      "id": "dpdp-rules-2025",
+      "title": "Digital Personal Data Protection Rules, 2025, G.S.R. 846(E), 13 Nov 2025",
+      "publisher": "Gazette of India (eGazette)",
+      "url": "https://egazette.gov.in/WriteReadData/2025/267650.pdf",
+      "version_date": "2025-11-13",
+      "retrieved": "2026-12-28",
+      "sha256": "eabc7d05e013144615d78ddc0e8b9c9aac1920e814f4fad38ce6560951f5aa08",
+      "verification": "verified",
+      "verification_method": "Official gazette PDF pinned by SHA-256 and read rule by rule for the DPDP evidence kit (28 Dec 2026)"
+    },
+    {
+      "id": "dpdp-rod-2026",
+      "title": "Removal of Difficulties Order, S.O. 5458(E), 5 Oct 2026 (amends wording of Act s.9(1) and s.10(2)(c)(ii))",
+      "publisher": "Data Protection Board of India",
+      "url": "https://dpbi.gov.in/wp-content/uploads/2026/11/1791395303509.pdf",
+      "version_date": "2026-10-05",
+      "verification": "unverified",
+      "note": "Wording used by the kit; the PDF was not pinned by hash."
+    }
+  ],
+  "items": [
+    {
+      "id": "dpdp-notice-standalone",
+      "group": "notice",
+      "title": "Notice is stand-alone and understandable on its own",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.5(1); Rules r.3(a)",
+        "verified": true
+      },
+      "obligation": "Each request for consent is accompanied or preceded by a notice that can be understood independently of any other information the DF makes available.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether bundling with terms of service defeats stand-alone presentation."
+    },
+    {
+      "id": "dpdp-notice-items",
+      "group": "notice",
+      "title": "Notice itemises the personal data and the specified purpose",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.5(1)(i); Rules r.3(b)(i); Rules r.3(b)(ii)",
+        "verified": true
+      },
+      "obligation": "The notice gives, in clear and plain language, an itemised description of the personal data and the specified purposes, with a specific description of the goods, services or uses enabled.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-notice-links",
+      "group": "notice",
+      "title": "Notice gives the means to withdraw, exercise rights and complain to the Board",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.5(1)(ii); Act s.5(1)(iii); Rules r.3(c)(i)-(iii)",
+        "verified": true
+      },
+      "obligation": "The notice gives the communication link to the DF website or app and any other means to withdraw consent (as easily as it was given), exercise rights under the Act, and complain to the Board.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-notice-legacy",
+      "group": "notice",
+      "title": "Notice to Data Principals who consented before commencement",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.5(2)",
+        "verified": true
+      },
+      "obligation": "Where consent was given before the Act commenced, the DF gives a notice as soon as reasonably practicable.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Meaning of 'as soon as it is reasonably practicable' and which consents count as earlier."
+    },
+    {
+      "id": "dpdp-notice-language",
+      "group": "notice",
+      "title": "Notice available in English or a language in the Eighth Schedule",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.5(3)",
+        "verified": true
+      },
+      "obligation": "The Data Principal can access the notice in English or any language specified in the Eighth Schedule to the Constitution.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-consent-valid",
+      "group": "consent",
+      "title": "Consent is free, specific, informed, unconditional and unambiguous",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(1)",
+        "verified": true
+      },
+      "obligation": "Consent is given by a clear affirmative action, for the specified purpose, and is limited to the personal data necessary for that purpose.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "What is 'necessary' for each purpose."
+    },
+    {
+      "id": "dpdp-consent-withdraw",
+      "group": "consent",
+      "title": "Withdrawal at any time, as easy as giving consent",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(4); Rules r.3(c)(i)",
+        "verified": true
+      },
+      "obligation": "The Data Principal can withdraw consent at any time, with ease comparable to the ease with which it was given.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "consent-manager"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-consent-cease",
+      "group": "consent",
+      "title": "Stop processing after withdrawal, including at processors",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(6)",
+        "verified": true
+      },
+      "obligation": "After withdrawal the DF ceases processing, and causes its processors to cease, within a reasonable time, unless the Act or another law allows processing without consent.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "What counts as a 'reasonable time'."
+    },
+    {
+      "id": "dpdp-consent-proof",
+      "group": "consent",
+      "title": "DF can prove the notice and the consent",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(10)",
+        "verified": true
+      },
+      "obligation": "Where consent is the basis of processing, the DF must be able to prove that notice was given and consent was given in accordance with the Act and Rules.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether a hash-chained, signed ledger meets the evidential standard the Board will apply."
+    },
+    {
+      "id": "dpdp-legitimate-uses",
+      "group": "consent",
+      "title": "Register of legitimate uses relied on without consent",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.7; Rules r.5; Rules Second Schedule",
+        "verified": true
+      },
+      "obligation": "Where processing relies on a legitimate use in s.7 and not on consent, the DF records which head applies for each purpose.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Scope of each s.7 head; r.5 applies to the State and its instrumentalities."
+    },
+    {
+      "id": "dpdp-cm-consent",
+      "group": "consent",
+      "title": "Consent given through a Consent Manager",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(7); Act s.6(9)",
+        "verified": true
+      },
+      "obligation": "Where a Data Principal gives, manages, reviews or withdraws consent through a registered Consent Manager, the DF accepts and records it.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "No Consent Manager is registered as of Dec 2026; interoperability standard not published."
+    },
+    {
+      "id": "dpdp-sec-encryption",
+      "group": "security",
+      "title": "Data security measures (encryption, obfuscation, masking, tokens)",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(a)",
+        "verified": true
+      },
+      "obligation": "The DF secures personal data with appropriate measures such as encryption, obfuscation, masking or virtual tokens.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sec-access",
+      "group": "security",
+      "title": "Access control on computer resources",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(b)",
+        "verified": true
+      },
+      "obligation": "The DF, and its processor where applicable, controls access to the computer resources used for processing.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "capabilities",
+            "expires_at",
+            "revoked"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sec-logs",
+      "group": "security",
+      "title": "Logs, monitoring and review of access",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(c)",
+        "verified": true
+      },
+      "obligation": "The DF has visibility of access to personal data through logs, monitoring and review, to detect, investigate and remediate unauthorised access.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "action_type",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false,
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "dpdp-sec-continuity",
+      "group": "security",
+      "title": "Continued processing after compromise (for example backups)",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(d)",
+        "verified": true
+      },
+      "obligation": "The DF has reasonable measures, such as data backups, for continued processing if confidentiality, integrity or availability is compromised.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sec-log-retention",
+      "group": "security",
+      "title": "Keep the logs and personal data for one year",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(e)",
+        "verified": true
+      },
+      "obligation": "To detect and investigate unauthorised access and continue processing after a compromise, the DF retains such logs and personal data for a period of one year, unless another law requires otherwise.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether one year is a floor or a cap, and its tension with erasure under s.8(7)."
+    },
+    {
+      "id": "dpdp-sec-processor-contract",
+      "group": "security",
+      "title": "Security clause in the processor contract",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(f)",
+        "verified": true
+      },
+      "obligation": "The contract between the DF and each processor provides for reasonable security safeguards.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sec-tom",
+      "group": "security",
+      "title": "Technical and organisational measures for effective observance",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(5); Rules r.6(1)(g)",
+        "verified": true
+      },
+      "obligation": "The DF has appropriate technical and organisational measures to ensure the security safeguards are effectively observed.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-breach-principals",
+      "group": "breach",
+      "title": "Tell each affected Data Principal without delay",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(6); Rules r.7(1)(a)-(e)",
+        "verified": true
+      },
+      "obligation": "On becoming aware of a personal data breach, the DF intimates each affected Data Principal without delay, through her user account or registered contact, with: the description, nature, extent and timing; likely consequences; mitigation measures; safety steps she can take; and a business contact.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "When the DF 'becomes aware'; there is no harm threshold in the text."
+    },
+    {
+      "id": "dpdp-breach-board-initial",
+      "group": "breach",
+      "title": "Initial intimation to the Board without delay",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(6); Rules r.7(2)(a)",
+        "verified": true
+      },
+      "obligation": "On becoming aware of a breach, the DF intimates the Board without delay with a description of the breach, including its nature, extent, timing, location and likely impact.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Awareness trigger; the Board's filing channel is not yet live."
+    },
+    {
+      "id": "dpdp-breach-board-72h",
+      "group": "breach",
+      "title": "Detailed report to the Board within 72 hours",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(6); Rules r.7(2)(b)(i)-(vi)",
+        "verified": true
+      },
+      "obligation": "Within seventy-two hours of becoming aware, or a longer period the Board allows on a written request, the DF sends the Board: updated details; the facts, circumstances and reasons; mitigation measures; findings on who caused it; remedial measures; and a report on the intimations to Data Principals.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Awareness trigger for the 72-hour clock."
+    },
+    {
+      "id": "dpdp-retention-erase",
+      "group": "retention",
+      "title": "Erase when consent is withdrawn or the purpose is no longer served",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(7)(a); Act s.8(7)(b)",
+        "verified": true
+      },
+      "obligation": "Unless retention is needed to comply with law, the DF erases personal data when the Data Principal withdraws consent or as soon as it is reasonable to assume the specified purpose is no longer served, and causes its processors to erase it.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Interplay of erasure with the one-year retention in Rules r.6(1)(e) and r.8(3)."
+    },
+    {
+      "id": "dpdp-retention-third-schedule",
+      "group": "retention",
+      "title": "Inactivity erasure for Third Schedule classes",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(8); Rules r.8(1); Rules Third Schedule",
+        "verified": true
+      },
+      "obligation": "A DF in a Third Schedule class (large e-commerce, online gaming and social media intermediaries, by registered users in India) erases personal data after the Third Schedule period (three years) if the Data Principal neither approaches it nor exercises her rights.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "third-schedule-class"
+        ]
+      },
+      "lawyer_review": true,
+      "lawyer_note": "How registered users are counted, and which commencement date starts the period ('whichever is latest')."
+    },
+    {
+      "id": "dpdp-retention-48h-notice",
+      "group": "retention",
+      "title": "48-hour notice before inactivity erasure",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.8(2)",
+        "verified": true
+      },
+      "obligation": "At least forty-eight hours before the Third Schedule period ends, the DF tells the Data Principal the data will be erased unless she logs in, makes contact for the purpose, or exercises her rights.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "third-schedule-class"
+        ]
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-retention-one-year-min",
+      "group": "retention",
+      "title": "Minimum one-year retention for Seventh Schedule purposes",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.8(3); Rules Seventh Schedule",
+        "verified": true
+      },
+      "obligation": "The DF retains personal data, associated traffic data and processing logs (including those at its processors) for at least one year from the processing, for Seventh Schedule purposes, then erases them unless another law requires more.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "How this floor sits with erasure on withdrawal under Act s.8(7)."
+    },
+    {
+      "id": "dpdp-contact-published",
+      "group": "governance",
+      "title": "Publish a contact for questions about processing",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(9); Rules r.9",
+        "verified": true
+      },
+      "obligation": "The DF prominently publishes the business contact of its Data Protection Officer, if applicable, or of a person able to answer questions about processing, and states it in every response to a rights request.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether a non-SDF must name a person."
+    },
+    {
+      "id": "dpdp-grievance-90d",
+      "group": "rights",
+      "title": "Grievance redressal within a published period of at most 90 days",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(10); Act s.13; Rules r.14(3)",
+        "verified": true
+      },
+      "obligation": "The DF and any Consent Manager publish a grievance response period not exceeding ninety days, and have measures to respond within it.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "consent-manager"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether the 90 days also covers access, correction and erasure requests (PIB says yes; the rule text says grievances)."
+    },
+    {
+      "id": "dpdp-processor-contract",
+      "group": "processor",
+      "title": "Processors only under a valid contract",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(2)",
+        "verified": true
+      },
+      "obligation": "The DF engages, appoints or uses a Data Processor only under a valid contract.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "data-processor"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether a given vendor is a processor or a fiduciary in its own right."
+    },
+    {
+      "id": "dpdp-df-accountable",
+      "group": "processor",
+      "title": "DF remains responsible for processing on its behalf",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.8(1)",
+        "verified": true
+      },
+      "obligation": "The DF is responsible for complying with the Act and Rules for any processing it undertakes or that a processor undertakes on its behalf.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-child-parental-consent",
+      "group": "children",
+      "title": "Verifiable consent of the parent before processing a child's data",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.9(1) (as amended by S.O. 5458(E)); Rules r.10",
+        "verified": true,
+        "note": "The amended wording (Removal of Difficulties Order S.O. 5458(E)) comes from a source not pinned by hash."
+      },
+      "obligation": "Before processing a child's personal data the DF obtains verifiable parental consent and checks that the parent is an identifiable adult, using reliable identity and age details it holds, or details or a virtual token from an authorised entity (including DigiLocker).",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Adequacy of self-declaration; confirm the amended wording of s.9(1)."
+    },
+    {
+      "id": "dpdp-child-no-harm",
+      "group": "children",
+      "title": "No processing likely to harm a child's well-being",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.9(2)",
+        "verified": true
+      },
+      "obligation": "The DF does not undertake processing likely to cause a detrimental effect on the well-being of a child.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "What counts as a detrimental effect."
+    },
+    {
+      "id": "dpdp-child-no-tracking",
+      "group": "children",
+      "title": "No tracking, behavioural monitoring or targeted ads at children",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.9(3)",
+        "verified": true
+      },
+      "obligation": "The DF does not track or behaviourally monitor children, or direct targeted advertising at them, unless an exemption applies.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-child-exemptions",
+      "group": "children",
+      "title": "Register of Fourth Schedule exemptions relied on",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.9(4); Rules r.12; Rules Fourth Schedule",
+        "verified": true
+      },
+      "obligation": "Where the DF relies on an exemption from s.9(1) and s.9(3) for a class of DF (Part A) or a purpose (Part B), it records which entry and its conditions.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether a given exemption and its conditions apply."
+    },
+    {
+      "id": "dpdp-guardian-verification",
+      "group": "children",
+      "title": "Verify the lawful guardian of a person with disability",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.9(1); Rules r.11",
+        "verified": true
+      },
+      "obligation": "When an individual claims to be the lawful guardian of a person with disability, the DF verifies the appointment by a court, designated authority or local level committee under the applicable guardianship law.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Which guardianship law applies in a case."
+    },
+    {
+      "id": "dpdp-rights-means",
+      "group": "rights",
+      "title": "Publish how to make a rights request and what identifies the requester",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.14(1)(a); Rules r.14(1)(b); Rules r.14(5)",
+        "verified": true
+      },
+      "obligation": "The DF, and any Consent Manager, prominently publishes the means to make rights requests and the username or other identifier needed to identify the Data Principal.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary",
+          "consent-manager"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-rights-access",
+      "group": "rights",
+      "title": "Right to a summary of personal data and sharing",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.11(1); Rules r.14(2)",
+        "verified": true
+      },
+      "obligation": "On request, the DF gives a summary of the personal data processed and the processing, and the identities of other fiduciaries and processors it was shared with.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "No express deadline for rights requests in the Act or Rules."
+    },
+    {
+      "id": "dpdp-rights-correction-erasure",
+      "group": "rights",
+      "title": "Correction, completion, updating and erasure",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.12; Rules r.14(2)",
+        "verified": true
+      },
+      "obligation": "On request, the DF corrects, completes or updates personal data, and erases it unless retention is needed for the purpose or by law.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "No express deadline for rights requests in the Act or Rules."
+    },
+    {
+      "id": "dpdp-rights-nomination",
+      "group": "rights",
+      "title": "Nomination for death or incapacity",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.14; Rules r.14(4)",
+        "verified": true
+      },
+      "obligation": "The Data Principal can nominate one or more individuals to exercise her rights in case of death or incapacity.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Proof standards when a nominee acts."
+    },
+    {
+      "id": "dpdp-sdf-dpo",
+      "group": "sdf",
+      "title": "Data Protection Officer based in India",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.10(2)(a)",
+        "verified": true
+      },
+      "obligation": "An SDF appoints a DPO who represents it under the Act, is based in India, is responsible to its board of directors or similar body, and is the grievance point of contact.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sdf-auditor",
+      "group": "sdf",
+      "title": "Independent data auditor",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.10(2)(b)",
+        "verified": true
+      },
+      "obligation": "An SDF appoints an independent data auditor to evaluate its compliance.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Scope of the data audit; no method is defined."
+    },
+    {
+      "id": "dpdp-sdf-dpia-audit",
+      "group": "sdf",
+      "title": "DPIA and audit every twelve months",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.10(2)(c)(i); Act s.10(2)(c)(ii) (as amended by S.O. 5458(E)); Rules r.13(1)",
+        "verified": true,
+        "note": "The amended wording (Removal of Difficulties Order S.O. 5458(E)) comes from a source not pinned by hash."
+      },
+      "obligation": "An SDF undertakes a Data Protection Impact Assessment and an audit once in every period of twelve months from the date it is notified.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Confirm the amended wording of s.10(2)(c)(ii)."
+    },
+    {
+      "id": "dpdp-sdf-board-report",
+      "group": "sdf",
+      "title": "Report of significant observations to the Board",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.13(2)",
+        "verified": true
+      },
+      "obligation": "The SDF causes the person who carried out the DPIA and audit to furnish the Board a report of significant observations.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-sdf-algorithmic",
+      "group": "sdf",
+      "title": "Due diligence on algorithmic software",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.13(3)",
+        "verified": true
+      },
+      "obligation": "The SDF verifies that technical measures, including algorithmic software used to host, display, upload, modify, publish, transmit, store, update or share personal data, are not likely to risk Data Principals' rights.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        },
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the records listed in evidence for AI agents only; it has no retention setting yet, and the other evidence comes from the Data Fiduciary or the DPDP evidence kit.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": true,
+      "lawyer_note": "No method is defined."
+    },
+    {
+      "id": "dpdp-sdf-localisation",
+      "group": "sdf",
+      "title": "Keep specified personal data in India",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.13(4)",
+        "verified": true
+      },
+      "obligation": "The SDF ensures personal data specified by the Central Government, and its traffic data, is not transferred outside India.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "significant-data-fiduciary"
+        ],
+        "in_force": "2027-05-13",
+        "conditions": [
+          "notified-sdf"
+        ]
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Nothing specified as of Dec 2026."
+    },
+    {
+      "id": "dpdp-transfer",
+      "group": "transfer",
+      "title": "Cross-border transfer within Government restrictions",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.16; Rules r.15",
+        "verified": true
+      },
+      "obligation": "The DF transfers personal data outside India only within restrictions notified under s.16 and requirements specified under r.15 for making data available to a foreign State or entities it controls.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Nothing notified as of Dec 2026; sector laws with stricter rules prevail (s.16(2))."
+    },
+    {
+      "id": "dpdp-research-exemption",
+      "group": "exemptions",
+      "title": "Research, archiving or statistical exemption",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.17(2)(b); Rules r.16; Rules Second Schedule",
+        "verified": true
+      },
+      "obligation": "Where the DF relies on the exemption for research, archiving or statistical purposes, processing follows the Second Schedule standards.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Applicability."
+    },
+    {
+      "id": "dpdp-govt-information",
+      "group": "exemptions",
+      "title": "Furnish information to the Central Government on call",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.36; Rules r.23(1); Rules r.23(2); Rules Seventh Schedule",
+        "verified": true
+      },
+      "obligation": "When the Central Government, through an authorised person, calls for information for a Seventh Schedule purpose, the DF furnishes it, and does not disclose that fact where directed.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "data-fiduciary"
+        ],
+        "in_force": "2027-05-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Validity and scope of each request."
+    },
+    {
+      "id": "dpdp-cm-registration",
+      "group": "consent-manager",
+      "title": "Registration with the Board",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(9); Rules r.4(1); Rules r.4(2); Rules First Schedule Part A",
+        "verified": true
+      },
+      "obligation": "A Consent Manager registers with the Board and meets the Part A conditions, including an Indian company with net worth of at least two crore rupees and an independently certified interoperable platform.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "consent-manager"
+        ],
+        "in_force": "2026-11-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "The Board's interoperability standard is not yet published."
+    },
+    {
+      "id": "dpdp-cm-unreadable",
+      "group": "consent-manager",
+      "title": "Shared personal data not readable by the Consent Manager",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.4(3); Rules First Schedule Part B item 2",
+        "verified": true
+      },
+      "obligation": "The Consent Manager ensures that personal data made available or shared through it is not readable by it.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "consent-manager"
+        ],
+        "in_force": "2026-11-13"
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "dpdp-cm-records-7y",
+      "group": "consent-manager",
+      "title": "Consent records kept for at least seven years",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.4(3); Rules First Schedule Part B items 3-4",
+        "verified": true
+      },
+      "obligation": "The Consent Manager records consents given, denied or withdrawn, the notices, and sharing with transferee fiduciaries; gives the Data Principal access and a machine-readable copy on request; and keeps the record for at least seven years.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "consent-manager"
+        ],
+        "in_force": "2026-11-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Part B commences with r.4 on D2 while Act s.6(7)-(8) commence on D3; confirm which duties bite before D3."
+    },
+    {
+      "id": "dpdp-cm-no-subcontract",
+      "group": "consent-manager",
+      "title": "No sub-contracting of obligations",
+      "citation": {
+        "source": "dpdp-rules-2025",
+        "ref": "Rules r.4(3); Rules First Schedule Part B item 6",
+        "verified": true
+      },
+      "obligation": "The Consent Manager does not sub-contract or assign any of its obligations under the Act and Rules.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "consent-manager"
+        ],
+        "in_force": "2026-11-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether hosting or other infrastructure vendors count as sub-contracting."
+    },
+    {
+      "id": "dpdp-cm-conflict",
+      "group": "consent-manager",
+      "title": "Fiduciary capacity and conflict of interest",
+      "citation": {
+        "source": "dpdp-act-2023",
+        "ref": "Act s.6(8); Rules First Schedule Part B items 8-10",
+        "verified": true
+      },
+      "obligation": "The Consent Manager acts in a fiduciary capacity toward Data Principals and avoids conflicts of interest with Data Fiduciaries, including through its directors, key managerial personnel and senior management.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not record notices, consent, rights requests, grievances or personal-data breaches. The DPDP evidence kit records those events. The legal reading is the Data Fiduciary's.",
+      "applicability": {
+        "roles": [
+          "consent-manager"
+        ],
+        "in_force": "2026-11-13"
+      },
+      "lawyer_review": true,
+      "lawyer_note": "s.6(8) itself commences on D3."
+    }
+  ]
+}

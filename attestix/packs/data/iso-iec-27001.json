@@ -1,0 +1,534 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "iso-iec-27001",
+  "version": "1.0.0",
+  "title": "ISO/IEC 27001:2022 Information security management systems (clause and control titles only)",
+  "kind": "standard",
+  "binding": "voluntary",
+  "jurisdiction": "International",
+  "last_reviewed": "2026-12-29",
+  "notice": "Attestix records support evidence for the listed clauses and controls. They are not a statement of applicability, an audit or a certification, and they do not show that a clause or control is met.",
+  "scope_note": "Version 1.0.0 lists the clauses and controls where Attestix records can support evidence, plus core management-system clauses. It is not a full list of the standard.",
+  "copyright": "ISO and IEC hold copyright in the text of these standards. This pack gives clause and control numbers and titles only, with one-line descriptions in our own words of what the title covers. It reproduces no text from the standards.",
+  "roles": {
+    "organization": "Organisation operating the management system"
+  },
+  "groups": [
+    {
+      "id": "clauses",
+      "title": "Clauses 4 to 10"
+    },
+    {
+      "id": "annex-a",
+      "title": "Annex A controls"
+    }
+  ],
+  "sources": [
+    {
+      "id": "iso-iec-27001-2022",
+      "title": "ISO/IEC 27001:2022 Information security, cybersecurity and privacy protection - Information security management systems - Requirements (with Amd 1:2024)",
+      "publisher": "ISO and IEC",
+      "url": "https://www.iso.org/standard/27001",
+      "version_date": "2022-10-25",
+      "verification": "unverified",
+      "note": "iso.org returned HTTP 403 to automated fetch from the laptop and the VM on 29 Dec 2026. Standard number, year and title as published in the ISO catalogue (secondary confirmation: BSI Knowledge). Clause and control titles are from the standard's table of contents as listed by secondary sources and have not been checked against a licensed copy."
+    }
+  ],
+  "items": [
+    {
+      "id": "iso27001-6-1-2",
+      "title": "6.1.2 Information security risk assessment",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "6.1.2",
+        "verified": false,
+        "title": "Information security risk assessment",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Run a defined process to assess information security risks.",
+      "evidence": [],
+      "attestix_cannot": "Organisational management-system work; Attestix holds no record for it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso27001-7-5",
+      "title": "7.5 Documented information",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "7.5",
+        "verified": false,
+        "title": "Documented information",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Keep and control documented information.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records are signed evidence; document control is the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso27001-9-2",
+      "title": "9.2 Internal audit",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "9.2",
+        "verified": false,
+        "title": "Internal audit",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Audit the ISMS at planned intervals.",
+      "evidence": [],
+      "attestix_cannot": "Attestix exports can be audit inputs; it holds no audit record.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso27001-a-5-15",
+      "title": "A.5.15 Access control",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.15",
+        "verified": false,
+        "title": "Access control",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Set rules for access to information and assets.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "capabilities",
+            "expires_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records capability delegations for agents.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-5-16",
+      "title": "A.5.16 Identity management",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.16",
+        "verified": false,
+        "title": "Identity management",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Manage the full life cycle of identities.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id",
+            "created_at",
+            "expires_at",
+            "revoked"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds signed agent identities with expiry and revocation; human identities are outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "identity"
+        }
+      ]
+    },
+    {
+      "id": "iso27001-a-5-18",
+      "title": "A.5.18 Access rights",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.18",
+        "verified": false,
+        "title": "Access rights",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Provide, review, change and remove access rights.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "capabilities",
+            "expires_at",
+            "revoked"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records scoped, time-bound delegations and their revocation.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "delegations"
+        }
+      ]
+    },
+    {
+      "id": "iso27001-a-5-24",
+      "title": "A.5.24 Information security incident management planning and preparation",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.24",
+        "verified": false,
+        "title": "Information security incident management planning and preparation",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Plan and prepare for incident management.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records an incident procedure per AI system only.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-5-28",
+      "title": "A.5.28 Collection of evidence",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.28",
+        "verified": false,
+        "title": "Collection of evidence",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Identify, collect and keep evidence about security events.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "chain_hash",
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps signed, chained records; the export bundle does not yet carry the action log.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "iso27001-a-5-33",
+      "title": "A.5.33 Protection of records",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.5.33",
+        "verified": false,
+        "title": "Protection of records",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Protect records from loss, destruction, falsification and unauthorised access.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "signature",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix signs and hash-chains records, which makes edits detectable; it does not back them up.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-2",
+      "title": "A.8.2 Privileged access rights",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.2",
+        "verified": false,
+        "title": "Privileged access rights",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Restrict and manage privileged access.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records delegated capabilities for agents only.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-10",
+      "title": "A.8.10 Information deletion",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.10",
+        "verified": false,
+        "title": "Information deletion",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Delete information when no longer required.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can erase an agent's local records; it does not erase per person inside logs.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-15",
+      "title": "A.8.15 Logging",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.15",
+        "verified": false,
+        "title": "Logging",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Produce, keep, protect and analyse logs of activities and events.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps a signed, chained action log for events it is sent; retention is not configurable yet.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "iso27001-a-8-16",
+      "title": "A.8.16 Monitoring activities",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.16",
+        "verified": false,
+        "title": "Monitoring activities",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Monitor systems for anomalous behaviour.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix does not monitor systems; its log can be an input.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-17",
+      "title": "A.8.17 Clock synchronization",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.17",
+        "verified": false,
+        "title": "Clock synchronization",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Synchronise clocks to approved time sources.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix timestamps records from the host clock; it does not synchronise clocks.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-24",
+      "title": "A.8.24 Use of cryptography",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.24",
+        "verified": false,
+        "title": "Use of cryptography",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Define and apply rules for cryptography and key management.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix signs records with Ed25519; key management policy is the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso27001-a-8-32",
+      "title": "A.8.32 Change management",
+      "citation": {
+        "source": "iso-iec-27001-2022",
+        "ref": "A.8.32",
+        "verified": false,
+        "title": "Change management",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Control changes to systems and facilities.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records model lineage entries; it has no change-management record.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2022-10-25",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    }
+  ]
+}

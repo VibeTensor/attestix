@@ -1,0 +1,801 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "iso-iec-42001",
+  "version": "1.0.0",
+  "title": "ISO/IEC 42001:2023 Artificial intelligence: Management system (clause and control titles only)",
+  "kind": "standard",
+  "binding": "voluntary",
+  "jurisdiction": "International",
+  "last_reviewed": "2026-12-29",
+  "notice": "Attestix records support evidence for the listed clauses and controls. They are not a statement of applicability, an audit or a certification, and they do not show that a clause or control is met.",
+  "scope_note": "Version 1.0.0 lists the clauses and controls where Attestix records can support evidence, plus core management-system clauses. It is not a full list of the standard.",
+  "copyright": "ISO and IEC hold copyright in the text of these standards. This pack gives clause and control numbers and titles only, with one-line descriptions in our own words of what the title covers. It reproduces no text from the standards.",
+  "roles": {
+    "organization": "Organisation operating the management system"
+  },
+  "groups": [
+    {
+      "id": "clauses",
+      "title": "Clauses 4 to 10"
+    },
+    {
+      "id": "annex-a",
+      "title": "Annex A reference controls"
+    }
+  ],
+  "sources": [
+    {
+      "id": "iso-iec-42001-2023",
+      "title": "ISO/IEC 42001:2023 Information technology - Artificial intelligence - Management system",
+      "publisher": "ISO and IEC",
+      "url": "https://www.iso.org/standard/42001",
+      "version_date": "2023-12-18",
+      "verification": "unverified",
+      "note": "iso.org returned HTTP 403 to automated fetch from the laptop and the VM on 29 Dec 2026. Standard number, year and title as published in the ISO catalogue (secondary confirmation: BSI Knowledge). Clause and control titles are from the standard's table of contents as listed by secondary sources and have not been checked against a licensed copy."
+    }
+  ],
+  "items": [
+    {
+      "id": "iso42001-4-1",
+      "title": "4.1 Understanding the organization and its context",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "4.1",
+        "verified": false,
+        "title": "Understanding the organization and its context",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Work out the internal and external issues that affect the AI management system.",
+      "evidence": [],
+      "attestix_cannot": "Organisational management-system work; Attestix holds no record for it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-4-3",
+      "title": "4.3 Determining the scope of the AI management system",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "4.3",
+        "verified": false,
+        "title": "Determining the scope of the AI management system",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Set the boundaries of the AI management system.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records which agents it holds; the scope decision is the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-5-3",
+      "title": "5.3 Roles, responsibilities and authorities",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "5.3",
+        "verified": false,
+        "title": "Roles, responsibilities and authorities",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Assign and communicate responsibilities for the AI management system.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records delegations between agents and people; management roles are outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-6-1-2",
+      "title": "6.1.2 AI risk assessment",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "6.1.2",
+        "verified": false,
+        "title": "AI risk assessment",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Run a defined process to assess AI risks.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks",
+            "risk_estimation"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records per-system risk-management outcomes, not the organisation's process.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-6-1-3",
+      "title": "6.1.3 AI risk treatment",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "6.1.3",
+        "verified": false,
+        "title": "AI risk treatment",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Choose and apply treatments for assessed AI risks.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "risk_measures",
+            "residual_risks"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the measures stated per system.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses",
+      "checks": [
+        {
+          "record": "risk_management",
+          "field": "risk_measures"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-6-1-4",
+      "title": "6.1.4 AI system impact assessment",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "6.1.4",
+        "verified": false,
+        "title": "AI system impact assessment",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Assess the possible consequences of AI systems for individuals, groups and society.",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no impact-assessment record.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-7-5",
+      "title": "7.5 Documented information",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "7.5",
+        "verified": false,
+        "title": "Documented information",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Keep and control the documented information the system needs.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "signature",
+            "updated_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records are signed and versioned evidence; document control is the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses",
+      "checks": [
+        {
+          "record": "profile"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-8-1",
+      "title": "8.1 Operational planning and control",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "8.1",
+        "verified": false,
+        "title": "Operational planning and control",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Plan and control the processes that meet AI management-system requirements.",
+      "evidence": [],
+      "attestix_cannot": "Organisational management-system work; Attestix holds no record for it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-9-1",
+      "title": "9.1 Monitoring, measurement, analysis and evaluation",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "9.1",
+        "verified": false,
+        "title": "Monitoring, measurement, analysis and evaluation",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Decide what to monitor and measure, and evaluate the results.",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "metrics"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records monitoring plans and logged events; evaluation is the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-9-2",
+      "title": "9.2 Internal audit",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "9.2",
+        "verified": false,
+        "title": "Internal audit",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Audit the AI management system at planned intervals.",
+      "evidence": [],
+      "attestix_cannot": "Attestix holds no internal-audit record; its exports can be audit inputs.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-10-2",
+      "title": "10.2 Nonconformity and corrective action",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "10.2",
+        "verified": false,
+        "title": "Nonconformity and corrective action",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "React to nonconformities and take corrective action.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "corrective_action"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records corrective action on incident records only.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "clauses"
+    },
+    {
+      "id": "iso42001-a-3-2",
+      "title": "A.3.2 AI roles and responsibilities",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.3.2",
+        "verified": false,
+        "title": "AI roles and responsibilities",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Define and allocate roles and responsibilities for AI.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records agent delegations; human role allocation is outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso42001-a-4-3",
+      "title": "A.4.3 Data resources",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.4.3",
+        "verified": false,
+        "title": "Data resources",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Document the data resources used for AI systems.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "dataset_name",
+            "source_url"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records training-data sources.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-5-2",
+      "title": "A.5.2 AI system impact assessment process",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.5.2",
+        "verified": false,
+        "title": "AI system impact assessment process",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Have a process to assess AI system impacts.",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no impact-assessment record.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso42001-a-6-2-6",
+      "title": "A.6.2.6 AI system operation and monitoring",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.6.2.6",
+        "verified": false,
+        "title": "AI system operation and monitoring",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Operate and monitor AI systems in a defined way.",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "metrics",
+            "review_frequency"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the monitoring plan and the action log.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-6-2-7",
+      "title": "A.6.2.7 AI system technical documentation",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.6.2.7",
+        "verified": false,
+        "title": "AI system technical documentation",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Keep technical documentation for AI systems.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records feed the documentation; it does not write it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-6-2-8",
+      "title": "A.6.2.8 AI system recording of event logs",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.6.2.8",
+        "verified": false,
+        "title": "AI system recording of event logs",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Record event logs for AI systems.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "chain_hash",
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps a signed, hash-chained log of the events it is sent; it has no retention setting yet.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-7-4",
+      "title": "A.7.4 Quality of data for AI systems",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.7.4",
+        "verified": false,
+        "title": "Quality of data for AI systems",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Define and check data quality requirements.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the stated governance measures; it does not test data quality.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    },
+    {
+      "id": "iso42001-a-7-5",
+      "title": "A.7.5 Data provenance",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.7.5",
+        "verified": false,
+        "title": "Data provenance",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Record where data used by AI systems comes from.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "source_url",
+            "license"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records data sources and licences, signed.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-8-2",
+      "title": "A.8.2 System documentation and information for users",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.8.2",
+        "verified": false,
+        "title": "System documentation and information for users",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Give users the information they need about the AI system.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the transparency statement.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.obligations"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-8-4",
+      "title": "A.8.4 Communication of incidents",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.8.4",
+        "verified": false,
+        "title": "Communication of incidents",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Communicate AI incidents to the relevant parties.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        },
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records incidents and reporting dates; it sends nothing.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "incident_procedure"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-9-4",
+      "title": "A.9.4 Intended use of the AI system",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.9.4",
+        "verified": false,
+        "title": "Intended use of the AI system",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Use AI systems according to their intended use.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "action_type"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the intended purpose and logs uses it is sent.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "iso42001-a-10-3",
+      "title": "A.10.3 Suppliers",
+      "citation": {
+        "source": "iso-iec-42001-2023",
+        "ref": "A.10.3",
+        "verified": false,
+        "title": "Suppliers",
+        "note": "Number and title only, not read against a licensed copy (iso.org refused automated fetch on 29 Dec 2026). Check against the purchased standard before relying on it."
+      },
+      "obligation": "Manage suppliers of AI components and services.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model_provider"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records third-party models and datasets used; supplier management is outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-12-18",
+        "in_force_note": "Voluntary standard; the date is publication, not a legal start date. Certification is by accredited bodies."
+      },
+      "lawyer_review": false,
+      "group": "annex-a"
+    }
+  ]
+}

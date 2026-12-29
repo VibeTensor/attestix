@@ -1,0 +1,2524 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "eu-ai-act",
+  "version": "1.0.0",
+  "title": "EU AI Act: Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744",
+  "kind": "regulation",
+  "binding": "binding",
+  "jurisdiction": "EU",
+  "last_reviewed": "2026-12-29",
+  "notice": "Obligation summaries are in our own words; the official text governs. Attestix records support evidence for these items. They do not establish conformity, and items marked lawyer_review need legal advice.",
+  "scope_note": "Covers the articles that place duties on providers and deployers of AI systems. Importers, distributors (Articles 23 and 24) and providers of general-purpose AI models (Chapter V) are not covered in this version.",
+  "roles": {
+    "provider": "Provider (Article 3(3))",
+    "deployer": "Deployer (Article 3(4))"
+  },
+  "risk_classes": [
+    "minimal",
+    "limited",
+    "high"
+  ],
+  "conditions": {
+    "relies-on-article-6-3": "The provider has concluded under Article 6(3) that an Annex III system is not high-risk",
+    "processes-special-categories-for-bias": "Special categories of personal data are processed for bias detection",
+    "provider-outside-eu": "The provider is established outside the Union",
+    "employer-deploying-at-workplace": "The deployer is an employer using the system at the workplace",
+    "decisions-about-natural-persons": "The system makes or assists decisions about natural persons",
+    "fria-deployer": "The deployer is a public body, provides public services, or deploys an Annex III point 5(b) or 5(c) system",
+    "generates-synthetic-content": "The system generates synthetic audio, image, video or text",
+    "emotion-recognition-or-biometric-categorisation": "The system performs emotion recognition or biometric categorisation",
+    "deep-fake-or-public-interest-text": "The deployer publishes deep fakes or AI-generated text to inform the public",
+    "processes-personal-data": "The system processes personal data"
+  },
+  "groups": [
+    {
+      "id": "general",
+      "title": "General provisions and prohibitions"
+    },
+    {
+      "id": "classification",
+      "title": "Classification"
+    },
+    {
+      "id": "requirements",
+      "title": "Requirements for high-risk systems (Chapter III Section 2)"
+    },
+    {
+      "id": "provider",
+      "title": "Obligations of providers (Chapter III Section 3)"
+    },
+    {
+      "id": "deployer",
+      "title": "Obligations of deployers"
+    },
+    {
+      "id": "conformity",
+      "title": "Conformity assessment, declaration, marking and registration"
+    },
+    {
+      "id": "transparency",
+      "title": "Transparency obligations (Article 50)"
+    },
+    {
+      "id": "post-market",
+      "title": "Post-market monitoring and serious incidents"
+    },
+    {
+      "id": "annex-iv",
+      "title": "Annex IV technical documentation"
+    },
+    {
+      "id": "annex-v",
+      "title": "Annex V EU declaration of conformity"
+    }
+  ],
+  "sources": [
+    {
+      "id": "reg-2024-1689",
+      "title": "Regulation (EU) 2024/1689 of the European Parliament and of the Council of 13 June 2024 (Artificial Intelligence Act), OJ L, 12.7.2024",
+      "publisher": "Publications Office of the European Union (EUR-Lex)",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202401689",
+      "version_date": "2024-07-12",
+      "retrieved": "2026-12-29",
+      "sha256": "c6d881847aa989bb8201ac344038d6416363258cc76bc020ad7ed55a612573f2",
+      "verification": "verified",
+      "verification_method": "Article numbers and titles, Annex headings and Annex III, IV and V point numbers checked by scripts/regpacks/verify_sources.py against this EUR-Lex HTML (sha256 of the file as fetched)"
+    },
+    {
+      "id": "reg-2026-1744",
+      "title": "Regulation (EU) 2026/1744 of 8 July 2026 amending Regulation (EU) 2024/1689 (Digital Omnibus on AI)",
+      "publisher": "Publications Office of the European Union (EUR-Lex)",
+      "url": "https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng",
+      "version_date": "2026-07-08",
+      "retrieved": "2026-12-29",
+      "sha256": "26afb04e61dc8264c26fe8bf25c674b9c884e7a8c94fdeb18db6658a0b3da70b",
+      "verification": "verified",
+      "verification_method": "Amending points read for Articles 4, 4a, 5, 6, 10, 11, 17, 25, 27, 43(3), 50(7), 72(3), 99 and 113; inserted Article 4a title checked by scripts/regpacks/verify_sources.py"
+    }
+  ],
+  "tables": {
+    "annex_iii_points": {
+      "1": "Biometrics",
+      "2": "Critical infrastructure",
+      "3": "Education and vocational training",
+      "4": "Employment, workers' management and access to self-employment",
+      "5": "Access to and enjoyment of essential private services and essential public services and benefits",
+      "6": "Law enforcement",
+      "7": "Migration, asylum and border control management",
+      "8": "Administration of justice and democratic processes"
+    },
+    "conformity_routes": {
+      "internal_control_points": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "internal_control_reference": "Article 43(2): internal control (Annex VI), no notified body",
+      "point_1_reference": "Article 43(1): internal control (Annex VI) only where harmonised standards or common specifications are applied in full; otherwise Annex VII with a notified body",
+      "law_enforcement_note": "Article 43(1), third subparagraph: for systems put into service by law enforcement, immigration or asylum authorities or Union bodies, the market surveillance authority acts as notified body",
+      "outside_annex_iii": {
+        "financial_fraud_detection": "Annex III point 5(b) excludes AI systems used to detect financial fraud, so this use may not be high-risk under point 5(b). Record your Article 6 assessment.",
+        "political_campaign_organization": "Annex III point 8(b) excludes tools that organise, optimise or structure political campaigns where people are not directly exposed to the output. Record your Article 6 assessment."
+      }
+    },
+    "annex_v_items": [
+      {
+        "item": "1",
+        "content": "AI system name, type and an unambiguous reference for identification and traceability",
+        "source": "drafted"
+      },
+      {
+        "item": "2",
+        "content": "Name and address of the provider or authorised representative",
+        "source": "drafted"
+      },
+      {
+        "item": "3",
+        "content": "Statement that the declaration is issued under the sole responsibility of the provider",
+        "source": "drafted"
+      },
+      {
+        "item": "4",
+        "content": "Statement that the system is in conformity with the Regulation and other relevant Union law",
+        "source": "provider"
+      },
+      {
+        "item": "5",
+        "content": "Where personal data is processed, a statement on Regulations (EU) 2016/679 and 2018/1725 and Directive (EU) 2016/680",
+        "source": "provider"
+      },
+      {
+        "item": "6",
+        "content": "References to the harmonised standards or common specifications used",
+        "source": "provider"
+      },
+      {
+        "item": "7",
+        "content": "Where applicable, the notified body, the procedure performed and the certificate",
+        "source": "drafted"
+      },
+      {
+        "item": "8",
+        "content": "Place and date of issue, name and function of the signer, on whose behalf, and a signature",
+        "source": "provider"
+      }
+    ],
+    "serious_incident_deadlines_days": {
+      "death": 10,
+      "critical_infrastructure": 2,
+      "widespread_infringement": 2,
+      "health_harm": 15,
+      "fundamental_rights_infringement": 15,
+      "property_or_environment": 15
+    }
+  },
+  "legacy": {
+    "status_order": [
+      "compliance_profile_created",
+      "intended_purpose_documented",
+      "transparency_obligations_declared",
+      "human_oversight_measures",
+      "conformity_assessment_passed",
+      "declaration_of_conformity_issued",
+      "training_data_provenance",
+      "model_lineage_recorded",
+      "risk_management_system",
+      "data_governance",
+      "technical_documentation",
+      "record_keeping",
+      "transparency_to_users",
+      "accuracy_robustness_cybersecurity",
+      "post_market_monitoring",
+      "serious_incident_reporting"
+    ],
+    "obligations": {
+      "minimal": [
+        "voluntary_code_of_conduct"
+      ],
+      "limited": [
+        "transparency_disclosure",
+        "inform_users_of_ai_interaction"
+      ],
+      "high": [
+        "registration_in_eu_database",
+        "conformity_assessment",
+        "quality_management_system",
+        "risk_management_system",
+        "data_governance",
+        "technical_documentation",
+        "record_keeping",
+        "transparency_to_users",
+        "human_oversight",
+        "accuracy_robustness_cybersecurity",
+        "post_market_monitoring",
+        "serious_incident_reporting"
+      ]
+    }
+  },
+  "items": [
+    {
+      "id": "euaia-art4",
+      "title": "AI literacy",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 4",
+        "verified": true,
+        "title": "AI literacy"
+      },
+      "obligation": "Providers and deployers take measures to support the AI literacy of staff and others who operate or use the AI system on their behalf. The 2026 amendment says no specific level has to be guaranteed.",
+      "evidence": [],
+      "attestix_cannot": "Attestix holds no training or staff records; literacy measures are organisational work.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2025-02-02",
+        "in_force_note": "Article 4 was replaced by Regulation (EU) 2026/1744; the duty itself has applied since 2 Feb 2025."
+      },
+      "lawyer_review": false,
+      "group": "general"
+    },
+    {
+      "id": "euaia-art5",
+      "title": "Prohibited AI practices",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 5",
+        "verified": true,
+        "title": "Prohibited AI practices"
+      },
+      "obligation": "Placing on the market, putting into service or using an AI system for a practice listed in Article 5 is prohibited.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "risk_category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix refuses a profile labelled 'unacceptable', but it cannot decide whether a use falls under Article 5. That is a legal assessment.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2025-02-02",
+        "in_force_note": "Points (ba) and (bb) of Article 5(1) and paragraphs 1a and 1b, inserted by Regulation (EU) 2026/1744, apply from 2 Dec 2026."
+      },
+      "lawyer_review": true,
+      "group": "general",
+      "lawyer_note": "Whether any intended use is a prohibited practice, including the new points (ba) and (bb)."
+    },
+    {
+      "id": "euaia-art6-class",
+      "title": "Risk classification recorded",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 6(1)-(3) and Annex III",
+        "verified": true,
+        "title": "Classification rules for high-risk AI systems"
+      },
+      "obligation": "Whether a system is high-risk follows from Article 6 and Annex III (or Annex I products). The operator records the class and Annex III point it has assigned.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "risk_category",
+            "annex_iii_category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the class the operator gives; it does not classify the system in law.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "minimal",
+          "limited",
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": true,
+      "group": "classification",
+      "checks": [
+        {
+          "record": "profile"
+        }
+      ],
+      "lawyer_note": "The classification itself, including Article 6(1a)-(1c) inserted by Regulation (EU) 2026/1744.",
+      "legacy": {
+        "status": "compliance_profile_created"
+      }
+    },
+    {
+      "id": "euaia-art6-purpose",
+      "title": "Intended purpose documented",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 6(2) and Article 3(12)",
+        "verified": true,
+        "title": "Classification rules for high-risk AI systems"
+      },
+      "obligation": "Classification depends on the intended purpose of the system, so the purpose is written down.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the text; it does not check it against the real use.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "minimal",
+          "limited",
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "classification",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ],
+      "legacy": {
+        "status": "intended_purpose_documented"
+      }
+    },
+    {
+      "id": "euaia-art6-4",
+      "title": "Documented assessment for an Annex III system found not high-risk",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 6(4)",
+        "verified": true,
+        "title": "Classification rules for high-risk AI systems"
+      },
+      "obligation": "A provider that concludes an Annex III system is not high-risk under Article 6(3) documents that assessment before placing it on the market and registers it under Article 49(2).",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no record type for the Article 6(3) assessment yet; keep it as a provider document.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "minimal",
+          "limited"
+        ],
+        "conditions": [
+          "relies-on-article-6-3"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": true,
+      "group": "classification",
+      "lawyer_note": "Whether the Article 6(3) conditions are met."
+    },
+    {
+      "id": "euaia-art9",
+      "title": "Risk management system",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 9",
+        "verified": true,
+        "title": "Risk management system"
+      },
+      "obligation": "Providers establish, document and maintain a risk management process across the lifecycle: identify and estimate known and foreseeable risks, evaluate risks seen after release, adopt measures, accept residual risk, and test.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks",
+            "risk_estimation",
+            "risk_measures",
+            "residual_risks",
+            "testing_summary",
+            "vulnerable_groups_considered",
+            "next_review"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the provider's risk-management record and its review date. It does not judge whether risks are complete or measures adequate.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ],
+      "legacy": {
+        "status": "risk_management_system"
+      }
+    },
+    {
+      "id": "euaia-art10",
+      "title": "Data and data governance",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 10",
+        "verified": true,
+        "title": "Data and data governance"
+      },
+      "obligation": "Training, validation and testing data are governed: origin, collection, preparation, bias examination and gaps are documented. Regulation (EU) 2026/1744 moved the special-category data rule to Article 4a.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "dataset_name",
+            "source_url",
+            "contains_personal_data",
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the data source and governance statement; it does not test data quality or bias.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "provenance",
+          "field": "data_governance_measures",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ],
+      "legacy": {
+        "status": "data_governance"
+      }
+    },
+    {
+      "id": "euaia-art4a",
+      "title": "Special categories of personal data for bias detection",
+      "citation": {
+        "source": "reg-2026-1744",
+        "ref": "Article 4a (inserted by Regulation (EU) 2026/1744)",
+        "verified": true,
+        "title": "Processing of special categories of personal data for bias detection and correction"
+      },
+      "obligation": "Special-category data may be processed for bias detection only when strictly necessary and under the listed safeguards, with the reasons kept in the records of processing.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "contains_personal_data",
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records that training data holds personal data. The necessity test and the GDPR records of processing are the provider's.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "conditions": [
+          "processes-special-categories-for-bias"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": true,
+      "group": "requirements",
+      "lawyer_note": "Whether the Article 4a conditions and the GDPR basis are met."
+    },
+    {
+      "id": "euaia-art11",
+      "title": "Technical documentation",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 11(1)",
+        "verified": true,
+        "title": "Technical documentation"
+      },
+      "obligation": "Providers draw up technical documentation before release and keep it current; it contains at least the Annex IV elements.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "entry_type"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds records that feed parts of Annex IV (see the Annex IV items). It does not write the documentation.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        },
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ],
+      "legacy": {
+        "status": "technical_documentation"
+      }
+    },
+    {
+      "id": "euaia-art12",
+      "title": "Record-keeping",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 12",
+        "verified": true,
+        "title": "Record-keeping"
+      },
+      "obligation": "High-risk systems technically allow automatic logging of events over their lifetime, including events relevant to risks, post-market monitoring and deployer monitoring.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "action_type",
+            "input_summary",
+            "output_summary",
+            "decision_rationale",
+            "chain_hash",
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps a hash-chained log of the events the integrator sends. It does not capture events on its own or decide which events are relevant.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ],
+      "legacy": {
+        "status": "record_keeping"
+      }
+    },
+    {
+      "id": "euaia-art13",
+      "title": "Transparency and information to deployers",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 13",
+        "verified": true,
+        "title": "Transparency and provision of information to deployers"
+      },
+      "obligation": "High-risk systems are transparent enough for deployers to interpret output, and come with instructions for use covering purpose, accuracy, limits and oversight.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the provider's transparency statement. The instructions for use are written by the provider.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.obligations"
+        }
+      ],
+      "legacy": {
+        "status": "transparency_to_users"
+      }
+    },
+    {
+      "id": "euaia-art14",
+      "title": "Human oversight",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 14",
+        "verified": true,
+        "title": "Human oversight"
+      },
+      "obligation": "High-risk systems are designed so that people can oversee them, including deciding not to use, override or reverse an output.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the oversight measures and each human override in the log. Building the override into the system is the provider's design work.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.human_oversight_measures"
+        }
+      ],
+      "legacy": {
+        "status": "human_oversight_measures"
+      }
+    },
+    {
+      "id": "euaia-art15",
+      "title": "Accuracy, robustness and cybersecurity",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 15",
+        "verified": true,
+        "title": "Accuracy, robustness and cybersecurity"
+      },
+      "obligation": "High-risk systems reach an appropriate level of accuracy, robustness and cybersecurity, and declare accuracy metrics in the instructions for use.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the metrics the provider reports. It runs no tests and checks no thresholds.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "requirements",
+      "checks": [
+        {
+          "record": "provenance",
+          "field": "evaluation_metrics",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ],
+      "legacy": {
+        "status": "accuracy_robustness_cybersecurity"
+      }
+    },
+    {
+      "id": "euaia-art16",
+      "title": "Obligations of providers of high-risk systems",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 16",
+        "verified": true,
+        "title": "Obligations of providers of high-risk AI systems"
+      },
+      "obligation": "Lists the provider duties: meet Section 2, show name and address, keep a quality management system, documentation and logs, run the conformity assessment, issue the declaration, affix the CE marking, register, correct and cooperate.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "provider.name",
+            "provider.address"
+          ]
+        }
+      ],
+      "attestix_cannot": "An index item. Each duty has its own item; Attestix holds evidence for some of them only.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "provider.name"
+        }
+      ]
+    },
+    {
+      "id": "euaia-art17",
+      "title": "Quality management system",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 17",
+        "verified": true,
+        "title": "Quality management system"
+      },
+      "obligation": "Providers put in place a documented quality management system, proportionate to their size (Article 17(2) as replaced by Regulation (EU) 2026/1744).",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no quality-management record. The system is an organisational process.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider"
+    },
+    {
+      "id": "euaia-art18",
+      "title": "Documentation keeping",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 18",
+        "verified": true,
+        "title": "Documentation keeping"
+      },
+      "obligation": "Providers keep the technical documentation, quality-system documents, notified-body decisions and the declaration available to authorities for 10 years.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "declaration_id",
+            "issued_at"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "profile_id"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records are signed and can be exported, but Attestix sets no retention period and the export bundle does not yet carry every record.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider"
+    },
+    {
+      "id": "euaia-art19",
+      "title": "Automatically generated logs kept by providers",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 19",
+        "verified": true,
+        "title": "Automatically generated logs"
+      },
+      "obligation": "Providers keep the logs under their control for a period suited to the purpose, at least six months.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the log but has no retention setting yet, so it cannot show the six-month minimum is kept.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "euaia-art20",
+      "title": "Corrective actions and duty of information",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 20",
+        "verified": true,
+        "title": "Corrective actions and duty of information"
+      },
+      "obligation": "A provider that has reason to think a system does not conform takes corrective action, withdraws or recalls it, and informs distributors, deployers and others.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "corrective_action"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records corrective action on a serious-incident record only; it sends no notices.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider"
+    },
+    {
+      "id": "euaia-art21",
+      "title": "Cooperation with competent authorities",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 21",
+        "verified": true,
+        "title": "Cooperation with competent authorities"
+      },
+      "obligation": "On request, providers give authorities the information and documentation needed to show conformity, including access to logs.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can export records for a request; answering the authority is the provider's act.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider"
+    },
+    {
+      "id": "euaia-art22",
+      "title": "Authorised representative",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 22",
+        "verified": true,
+        "title": "Authorised representatives of providers of high-risk AI systems"
+      },
+      "obligation": "A provider established outside the Union appoints, by written mandate, an authorised representative in the Union.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "provider.authorised_representative"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the representative's name; it does not hold or check the mandate.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "provider-outside-eu"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "provider",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "provider.authorised_representative"
+        }
+      ]
+    },
+    {
+      "id": "euaia-art25",
+      "title": "Responsibilities along the value chain",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 25",
+        "verified": true,
+        "title": "Responsibilities along the AI value chain"
+      },
+      "obligation": "A deployer or other party that rebrands, substantially modifies or repurposes a system into a high-risk one becomes its provider. Suppliers of components agree in writing what information and access the provider gets.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model",
+            "base_model_provider"
+          ]
+        },
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records model lineage and delegations, which help trace components. Contracts and the role change are legal matters.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": true,
+      "group": "provider",
+      "lawyer_note": "Whether a modification makes the operator a provider (Article 25(1)), and the written agreement under Article 25(4) as replaced by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-art26-1",
+      "title": "Use according to the instructions for use",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(1)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Deployers take technical and organisational measures to use the system according to its instructions for use.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "action_type",
+            "decision_rationale"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can log uses and the policy applied to them; it does not know the instructions for use.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art26-2",
+      "title": "Human oversight assigned to competent people",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(2)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Deployers assign oversight to people with the competence, training, authority and support to do it.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records overrides by a named reviewer in the log; staff competence and training are outside Attestix.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art26-4",
+      "title": "Relevant and representative input data",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(4)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Where the deployer controls input data, it makes sure the data is relevant and representative for the intended purpose.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "input_summary"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores input summaries; it does not judge representativeness.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art26-5",
+      "title": "Monitoring by deployers and information to providers",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(5)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Deployers monitor operation, inform the provider (and authorities) of risks, suspend use where needed, and report serious incidents first to the provider.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "aware_at",
+            "category",
+            "provider_informed_at"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records serious incidents and their reporting dates; it does not notify anyone.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art26-6",
+      "title": "Logs kept by deployers",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(6)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Deployers keep the logs under their control for a period suited to the purpose, at least six months.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the log but has no retention setting yet.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "euaia-art26-7",
+      "title": "Information to workers before workplace use",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(7)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Employers inform workers' representatives and affected workers before a high-risk system is used at the workplace.",
+      "evidence": [],
+      "attestix_cannot": "Attestix holds no record of worker information; it is an employer duty.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "employer-deploying-at-workplace"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art26-11",
+      "title": "Information to people subject to decisions",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 26(11)",
+        "verified": true,
+        "title": "Obligations of deployers of high-risk AI systems"
+      },
+      "obligation": "Deployers of Annex III systems that make or assist decisions about people inform those people that the system is used.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "action_type",
+            "output_summary"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can log that a notice was shown if the integrator sends that event; it does not show notices.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "decisions-about-natural-persons"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "deployer"
+    },
+    {
+      "id": "euaia-art27",
+      "title": "Fundamental rights impact assessment",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 27",
+        "verified": true,
+        "title": "Fundamental rights impact assessment for high-risk AI systems"
+      },
+      "obligation": "Deployers that are public bodies or provide public services, and deployers of Annex III points 5(b) and 5(c) systems, assess the impact on fundamental rights before first use.",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no impact-assessment record. Its records (purpose, oversight, log) can be inputs.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "fria-deployer"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": true,
+      "group": "deployer",
+      "lawyer_note": "Whether the deployer falls under Article 27(1), and reuse of the GDPR DPIA under Article 27(4) as replaced by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-art43",
+      "title": "Conformity assessment",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 43(1)-(2)",
+        "verified": true,
+        "title": "Conformity assessment"
+      },
+      "obligation": "Annex III points 2 to 8 follow internal control (Annex VI) with no notified body. Point 1 may use internal control where harmonised standards or common specifications are applied in full; otherwise Annex VII with a notified body.",
+      "evidence": [
+        {
+          "record": "assessments",
+          "fields": [
+            "assessment_type",
+            "assessor_name",
+            "result"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "conformity.assessment_completed"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the provider's own assessment and routes it by Annex III point. It does not perform the assessment and never asserts legal conformity.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "conformity",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "conformity.assessment_completed"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744.",
+      "legacy": {
+        "status": "conformity_assessment_passed"
+      }
+    },
+    {
+      "id": "euaia-art47",
+      "title": "EU declaration of conformity",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 47",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The provider draws up, signs and keeps a declaration for each high-risk system, with the Annex V content.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "declaration_id",
+            "annex_v_items"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "conformity.declaration_id"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts a declaration from records for the provider to complete and sign. Adopting it is the provider's act.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "conformity",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "conformity.declaration_id"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744.",
+      "legacy": {
+        "status": "declaration_of_conformity_issued"
+      }
+    },
+    {
+      "id": "euaia-art48",
+      "title": "CE marking",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 48",
+        "verified": true,
+        "title": "CE marking"
+      },
+      "obligation": "The provider affixes the CE marking after a successful conformity assessment.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "conformity.ce_marking_eligible"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix only stores the provider's own flag, marked unverified. It cannot confer eligibility.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "conformity",
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-art49",
+      "title": "Registration in the EU database",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 49",
+        "verified": true,
+        "title": "Registration"
+      },
+      "obligation": "Providers register Annex III high-risk systems (point 2 nationally) and systems found not high-risk under Article 6(3); public-authority deployers register their use.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not register anything and holds no registration record.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "conformity",
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-art50-1",
+      "title": "Telling people they interact with an AI system",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 50(1)",
+        "verified": true,
+        "title": "Transparency obligations for providers and deployers of certain AI systems"
+      },
+      "obligation": "Providers design systems that interact directly with people so the people are told they are dealing with an AI system, unless obvious.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the disclosure text and can log when it was shown; it does not show it.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "limited",
+          "high"
+        ]
+      },
+      "lawyer_review": false,
+      "group": "transparency",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.obligations"
+        }
+      ],
+      "legacy": {
+        "status": "transparency_obligations_declared"
+      }
+    },
+    {
+      "id": "euaia-art50-2",
+      "title": "Marking synthetic content",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 50(2)",
+        "verified": true,
+        "title": "Transparency obligations for providers and deployers of certain AI systems"
+      },
+      "obligation": "Providers of systems that generate synthetic audio, image, video or text mark the output in a machine-readable, detectable way.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not mark content. Codes of practice under Article 50(7) (as replaced by Regulation (EU) 2026/1744) may define methods.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "conditions": [
+          "generates-synthetic-content"
+        ]
+      },
+      "lawyer_review": false,
+      "group": "transparency"
+    },
+    {
+      "id": "euaia-art50-3",
+      "title": "Informing people exposed to emotion recognition or biometric categorisation",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 50(3)",
+        "verified": true,
+        "title": "Transparency obligations for providers and deployers of certain AI systems"
+      },
+      "obligation": "Deployers of emotion-recognition or biometric-categorisation systems inform the people exposed.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "action_type"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can log a notice event; it does not show notices.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2026-08-02",
+        "conditions": [
+          "emotion-recognition-or-biometric-categorisation"
+        ]
+      },
+      "lawyer_review": false,
+      "group": "transparency"
+    },
+    {
+      "id": "euaia-art50-4",
+      "title": "Disclosing deep fakes and AI-generated public-interest text",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 50(4)",
+        "verified": true,
+        "title": "Transparency obligations for providers and deployers of certain AI systems"
+      },
+      "obligation": "Deployers disclose that deep-fake content, or AI-generated text published to inform the public, is artificially generated or manipulated.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not label content.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2026-08-02",
+        "conditions": [
+          "deep-fake-or-public-interest-text"
+        ]
+      },
+      "lawyer_review": false,
+      "group": "transparency"
+    },
+    {
+      "id": "euaia-art72",
+      "title": "Post-market monitoring system and plan",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 72",
+        "verified": true,
+        "title": "Post-market monitoring by providers and post-market monitoring plan for high-risk AI systems"
+      },
+      "obligation": "Providers set up and document post-market monitoring that collects and analyses performance data over the lifetime, based on a plan that is part of the technical documentation.",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "data_sources",
+            "metrics",
+            "review_frequency",
+            "deployer_feedback_channel",
+            "interaction_with_other_systems"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the plan and its data sources. It does not run the monitoring or analyse the data. The Commission template is due by 2 Sep 2027 (Article 72(3) as replaced by Regulation (EU) 2026/1744).",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "post-market",
+      "checks": [
+        {
+          "record": "post_market_monitoring_plan"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744.",
+      "legacy": {
+        "status": "post_market_monitoring"
+      }
+    },
+    {
+      "id": "euaia-art73",
+      "title": "Reporting of serious incidents",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 73",
+        "verified": true,
+        "title": "Reporting of serious incidents"
+      },
+      "obligation": "Providers report serious incidents to the market surveillance authority: at the latest 15 days after awareness, 2 days for a widespread infringement or critical-infrastructure incident, 10 days for a death. An incomplete first report is allowed, then investigation and corrective action.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure",
+            "authorities"
+          ]
+        },
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category",
+            "aware_at",
+            "report_due_by",
+            "initial_report_at",
+            "complete_report_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the reporting procedure, each incident and its deadline, and flags overdue reports. It does not file reports or decide what counts as a serious incident.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "post-market",
+      "checks": [
+        {
+          "record": "incident_procedure"
+        }
+      ],
+      "lawyer_note": "When the provider 'becomes aware' and whether an event is a serious incident (Article 3(49)); also the application date.",
+      "legacy": {
+        "status": "serious_incident_reporting"
+      }
+    },
+    {
+      "id": "euaia-art86",
+      "title": "Right to explanation of individual decisions",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 86",
+        "verified": true,
+        "title": "Right to explanation of individual decision-making"
+      },
+      "obligation": "A person subject to a decision based on an Annex III system output (except point 2) with legal or similar effects can get a clear explanation of the system's role and the main elements of the decision from the deployer.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale",
+            "output_summary"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix logs the rationale recorded for each decision, which can feed an explanation. It does not write explanations.",
+      "applicability": {
+        "roles": [
+          "deployer"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "decisions-about-natural-persons"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "deployer",
+      "checks": [
+        {
+          "record": "audit_log",
+          "field": "decision_rationale"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-art95",
+      "title": "Voluntary codes of conduct",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Article 95",
+        "verified": true,
+        "title": "Codes of conduct for voluntary application of specific requirements"
+      },
+      "obligation": "Providers and deployers of systems that are not high-risk may apply some high-risk requirements voluntarily under a code of conduct.",
+      "evidence": [],
+      "attestix_cannot": "Voluntary; Attestix records can show which requirements a team chose to follow.",
+      "applicability": {
+        "roles": [
+          "provider",
+          "deployer"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "minimal",
+          "limited"
+        ]
+      },
+      "lawyer_review": false,
+      "group": "general"
+    },
+    {
+      "id": "euaia-annex-iv-1",
+      "title": "Annex IV point 1",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 1",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: General description: purpose, provider, version, interfaces, forms of release, hardware, user interface and instructions for use.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose",
+            "provider.name",
+            "system_version"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds purpose, provider and version. Interfaces, hardware and instructions are provider content.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-2a",
+      "title": "Annex IV point 2(a)",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 2(a)",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Development methods, including pre-trained systems or third-party tools used.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model",
+            "base_model_provider",
+            "fine_tuning_method"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds model lineage; it does not describe the full method.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ],
+      "legacy": {
+        "status": "model_lineage_recorded"
+      }
+    },
+    {
+      "id": "euaia-annex-iv-2d",
+      "title": "Annex IV point 2(d)",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 2(d)",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Data requirements and datasheets: training data, provenance, scope, selection, labelling and cleaning.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "dataset_name",
+            "source_url",
+            "license",
+            "contains_personal_data",
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds data-source records; labelling and cleaning methods are provider content.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ],
+      "legacy": {
+        "status": "training_data_provenance"
+      }
+    },
+    {
+      "id": "euaia-annex-iv-2e",
+      "title": "Annex IV point 2(e)",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 2(e)",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Assessment of human oversight measures under Article 14.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the stated measures; the assessment is the provider's.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.human_oversight_measures"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-2g",
+      "title": "Annex IV point 2(g)",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 2(g)",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Validation and testing procedures, data and metrics, including discriminatory impacts.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds reported metrics; it has no test logs.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "provenance",
+          "field": "evaluation_metrics",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-3",
+      "title": "Annex IV point 3",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 3",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Monitoring, functioning and control: capabilities, limits, accuracy for groups, foreseeable unintended outcomes.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Provider content; Attestix holds only the reported metrics.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv"
+    },
+    {
+      "id": "euaia-annex-iv-4",
+      "title": "Annex IV point 4",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 4",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Appropriateness of the performance metrics.",
+      "evidence": [],
+      "attestix_cannot": "Provider content; Attestix has no record for it.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv"
+    },
+    {
+      "id": "euaia-annex-iv-5",
+      "title": "Annex IV point 5",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 5",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Risk management system under Article 9.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks",
+            "risk_measures",
+            "residual_risks"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the risk-management record; the description is the provider's.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-6",
+      "title": "Annex IV point 6",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 6",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Relevant changes made through the lifecycle.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "entry_type",
+            "recorded_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps dated lineage entries; it has no change log for the system.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv"
+    },
+    {
+      "id": "euaia-annex-iv-7",
+      "title": "Annex IV point 7",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 7",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: Harmonised standards applied, or the solutions adopted instead.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "standards_applied"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the list the provider gives; it does not check standards were applied.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "standards_applied"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-8",
+      "title": "Annex IV point 8",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 8",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: A copy of the EU declaration of conformity.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "declaration_id"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds its draft declaration; the signed declaration is the provider's.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-iv-9",
+      "title": "Annex IV point 9",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex IV, point 9",
+        "verified": true,
+        "title": "Technical documentation referred to in Article 11(1)"
+      },
+      "obligation": "Technical documentation contains: The post-market performance evaluation system and the post-market monitoring plan (Article 72(3)).",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "data_sources",
+            "metrics",
+            "review_frequency"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds the plan record; running the monitoring is the provider's.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2027-12-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
+      },
+      "lawyer_review": false,
+      "group": "annex-iv",
+      "checks": [
+        {
+          "record": "post_market_monitoring_plan"
+        }
+      ]
+    },
+    {
+      "id": "euaia-annex-v-1",
+      "title": "Annex V item 1",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 1",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: AI system name, type and an unambiguous reference for identification and traceability.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-2",
+      "title": "Annex V item 2",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 2",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Name and address of the provider or authorised representative.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-3",
+      "title": "Annex V item 3",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 3",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Statement that the declaration is issued under the sole responsibility of the provider.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-4",
+      "title": "Annex V item 4",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 4",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Statement that the system is in conformity with the Regulation and other relevant Union law.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-5",
+      "title": "Annex V item 5",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 5",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Where personal data is processed, a statement on Regulations (EU) 2016/679 and 2018/1725 and Directive (EU) 2016/680.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "conditions": [
+          "processes-personal-data"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "The data protection statement is a legal statement by the provider."
+    },
+    {
+      "id": "euaia-annex-v-6",
+      "title": "Annex V item 6",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 6",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: References to the harmonised standards or common specifications used.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-7",
+      "title": "Annex V item 7",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 7",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Where applicable, the notified body, the procedure performed and the certificate.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    },
+    {
+      "id": "euaia-annex-v-8",
+      "title": "Annex V item 8",
+      "citation": {
+        "source": "reg-2024-1689",
+        "ref": "Annex V, point 8",
+        "verified": true,
+        "title": "EU declaration of conformity"
+      },
+      "obligation": "The declaration contains: Place and date of issue, name and function of the signer, on whose behalf, and a signature.",
+      "evidence": [
+        {
+          "record": "declarations",
+          "fields": [
+            "annex_v_items"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix drafts this item from records where it can and marks the rest for the provider to complete. The provider signs and adopts the declaration.",
+      "applicability": {
+        "roles": [
+          "provider"
+        ],
+        "in_force": "2026-08-02",
+        "risk_classes": [
+          "high"
+        ],
+        "in_force_note": "Article 113 sets 2 Aug 2026 as the general date, but this duty attaches to high-risk systems whose classification rules (Chapter III Section 1) apply only from 2 Dec 2027 (Annex III) or 2 Aug 2028 (Annex I)."
+      },
+      "lawyer_review": true,
+      "group": "annex-v",
+      "checks": [
+        {
+          "record": "declarations"
+        }
+      ],
+      "lawyer_note": "Whether this duty applies before the Chapter III Section 1 dates set by Regulation (EU) 2026/1744."
+    }
+  ]
+}
