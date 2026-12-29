@@ -4,6 +4,17 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] regulation packs (unreleased, private branch)
+
+### Added
+- Regulation packs (`attestix.packs`): versioned, signed JSON files mapping the EU AI Act (with Regulation (EU) 2026/1744), NIST AI RMF 1.0 and the GenAI profile, ISO/IEC 42001 and 27001 (numbers and titles only), the CBUAE AI and ML guidance note, DIFC Regulation 10, the UAE PDPL and India DPDP to the records that support evidence for each item. Schema checks and DSSE signature checks run in the Rust core (`attestix_core.regpack`, attestix-core 0.2.0). See `docs/regulation-packs.md`.
+- `attestix packs list/show/report/verify/sign/oscal`, MCP tools `regulation_packs` and `record_eu_ai_act_evidence`, and OSCAL 1.2.3 catalog and profile export per pack.
+- Records for EU AI Act Article 9 (risk management), Article 72 (post-market monitoring plan) and Article 73 (incident procedure, serious incidents with report deadlines and overdue alerts).
+
+### Changed
+- EU AI Act gap checks, obligation lists, Article 43 routes and Annex III labels are read from the signed `eu-ai-act` pack instead of code.
+- Corrections: Annex III points 5(b) and 8(b) exclusions warn instead of forcing a notified body; point 1 may use internal control when harmonised standards are applied in full; Article 49 registration and the conformity, declaration, training-data and lineage checks apply to high-risk profiles only; the draft declaration lists the 8 Annex V items and the recorded system version.
+
 ## [Unreleased]
 
 Patch release candidate. Security fixes are described in the advisories published with the release.
