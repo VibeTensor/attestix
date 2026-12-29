@@ -61,6 +61,16 @@ LIST_ENTRY_TYPES = {"BitstringStatusListEntry", "StatusList2021Entry"}
 # rotation when an instance issues more than 131,072 VC 2.0 credentials.
 STATUS_LIST_BITS = 131_072
 MAX_SAFE_INTEGER = 2**53 - 1
+# Every ASCII digit byte to "d", every other byte to " ": a run of 16 digits in
+# the JSON text is then one substring search (C speed, no regex, no walk).
+_DIGIT_BYTES = bytes(100 if 48 <= b <= 57 else 32 for b in range(256))
+_SIXTEEN_DIGITS = b"d" * 16
+
+
+def _may_hold_unsafe_integer(text: str) -> bool:
+    """False only when ``text`` has no run of 16 digits, so no integer in it can
+    exceed 2^53 - 1 (json.dumps writes an int as plain digits)."""
+    return _SIXTEEN_DIGITS in text.encode("utf-8", "surrogatepass").translate(_DIGIT_BYTES)
 
 
 def _vc():
@@ -1130,11 +1140,15 @@ class CredentialService:
                 issuer, proof.get("verificationMethod", ""),
                 None if document is None else _json(document),
             )
-            checks["signature_valid"] = vc.verify_proof(_json(credential), key)
+            text = _json(credential)
+            checks["signature_valid"] = vc.verify_proof(text, key)
         except (ValueError, TypeError, AttributeError):
+            text = None
             checks["signature_valid"] = False
         # attestix-core 0.1.1 and older verify such integers ambiguously: refuse here too.
-        checks["integers_in_range"] = _exact_integers(credential)
+        checks["integers_in_range"] = (
+            True if text is not None and not _may_hold_unsafe_integer(text) else _exact_integers(credential)
+        )
         entry = credential.get("credentialStatus")
         if entry is None:
             checks["data_model_valid"] = not _vc2_data_model_errors(credential)

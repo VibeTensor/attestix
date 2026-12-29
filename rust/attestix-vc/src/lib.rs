@@ -19,7 +19,9 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::Mutex;
 
 pub const ED25519_SIGNATURE_2020: &str = "Ed25519Signature2020";
 pub const DATA_INTEGRITY_PROOF: &str = "DataIntegrityProof";
@@ -47,6 +49,11 @@ pub enum Suite {
 
 pub fn canonicalize(value: &Value) -> Result<Vec<u8>> {
     serde_json_canonicalizer::to_vec(value).map_err(|e| format!("cannot canonicalize: {e}"))
+}
+
+/// JCS of an object without first copying it into a `Value`.
+fn canonicalize_map(map: &Map<String, Value>) -> Result<Vec<u8>> {
+    serde_json_canonicalizer::to_vec(map).map_err(|e| format!("cannot canonicalize: {e}"))
 }
 
 pub fn parse(text: &str) -> Result<Value> {
@@ -95,7 +102,7 @@ pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) 
     if !document.values().chain(proof.values()).all(exact_integers) {
         return Err("integer outside the I-JSON range +/-(2^53-1)".into());
     }
-    let doc = canonicalize(&Value::Object(document.clone()))?;
+    let doc = canonicalize_map(document)?;
     match suite(proof)? {
         Suite::Ed25519Signature2020 => Ok(doc),
         Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => {
@@ -107,7 +114,7 @@ pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) 
                     return Err("proof @context does not lead the document @context".into());
                 }
             }
-            let mut out = Sha256::digest(canonicalize(&Value::Object(proof.clone()))?).to_vec();
+            let mut out = Sha256::digest(canonicalize_map(proof)?).to_vec();
             out.extend_from_slice(&Sha256::digest(&doc));
             Ok(out)
         }
@@ -149,15 +156,40 @@ pub fn unsecure(document: &Value) -> Result<(Map<String, Value>, Map<String, Val
         .ok_or("document is not an object")?
         .clone();
     let proof = doc.remove("proof").ok_or("document has no proof")?;
-    let mut proof = proof
-        .as_object()
-        .ok_or("proof is not a single object")?
-        .clone();
+    let Value::Object(mut proof) = proof else {
+        return Err("proof is not a single object".into());
+    };
     let value = proof
         .remove("proofValue")
         .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or("proof has no proofValue")?;
     Ok((doc, proof, value))
+}
+
+/// Decompressed keys by their encoded bytes: decompression is a pure function of
+/// them, only keys that decompressed are kept, and `verify_strict` still checks
+/// weak keys and the signature on every call. Cleared when full.
+static KEYS: Mutex<Option<HashMap<[u8; 32], VerifyingKey>>> = Mutex::new(None);
+const KEY_CACHE_MAX: usize = 1024;
+
+fn verifying_key(public_key: &[u8; 32]) -> Result<VerifyingKey> {
+    if let Some(vk) = KEYS
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(public_key).copied()))
+    {
+        return Ok(vk);
+    }
+    let vk = VerifyingKey::from_bytes(public_key)
+        .map_err(|_| "not an Ed25519 public key".to_string())?;
+    if let Ok(mut guard) = KEYS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= KEY_CACHE_MAX {
+            map.clear();
+        }
+        map.insert(*public_key, vk);
+    }
+    Ok(vk)
 }
 
 /// Verify the one `assertionMethod` proof on `document` with `public_key`:
@@ -186,8 +218,7 @@ pub fn verify_proof(document: &Value, public_key: &[u8]) -> Result<()> {
         .try_into()
         .map_err(|_| "not an Ed25519 public key".to_string())?;
     let signature = Signature::from_bytes(&raw);
-    let key = VerifyingKey::from_bytes(public_key)
-        .map_err(|_| "not an Ed25519 public key".to_string())?;
+    let key = verifying_key(public_key)?;
     key.verify_strict(&data, &signature)
         .map_err(|_| "signature does not verify".to_string())
 }
