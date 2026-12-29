@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Patch release candidate. Security fixes are described in the advisories published with the release.
 
 ### Security
+- Ed25519: every Python verify path applies one strict policy (the one the Rust core and the VC 2.0 suite already used). Small-order and non-canonical public keys and signatures are refused, and `did_key_to_public_key` refuses small-order and non-canonical did:key values.
 - VC 2.0 credentials: issuance refuses integers outside plus or minus (2^53 - 1) (the I-JSON range that the JCS form assumes), and verification reports such a credential as invalid (`checks.integers_in_range`). Encode larger numbers as strings.
 - `attestix audit --trust FILE` takes the anchor verify policy only from the verifier: the trust file's optional `[verify]` table (`policy`, `at_least`, `require`, `interval`) or the new flags `--policy`, `--at-least`, `--require` and `--interval`. The audited data directory's `[verify]` table is not read, and the report says where the policy came from. Without an interval the STALE check uses 1 hour, so set one if you anchor less often.
 - Anchoring plugins (`attestix.anchor_providers`) go through the same native receipt checks as the built-in providers before the plugin is asked. A plugin runs only when the verifier's trust file names it, and duplicate or reserved names are refused. `verify` now receives the checkpoint digest, the same value `publish` receives. Plugin receipts stored by 0.6.0 must be republished.
@@ -20,6 +21,9 @@ Patch release candidate. Security fixes are described in the advisories publishe
 - `attestix.services.receiver_checks.check_chain` (receiver-side chain checks) and `attestix.auth.jcs` (RFC 8785 bytes beside the Attestix signing form; what Attestix signs does not change).
 
 ### Changed
+- `verify_credential_external` verifies a VC 2.0 credential with an eddsa-jcs-2022 proof and no `credentialStatus` (revocation `unknown`); it used to report it invalid. A new check, `data_model_valid`, reports VC 2.0 data-model problems.
+- VC 2.0 issuance refuses a credential that breaks the VC 2.0 data model (contexts, types, URL-shaped ids and issuer, credentialSubject, date forms, typed status and schema entries) with the usual error. Credentials Attestix builds itself are unchanged.
+- `verify_presentation` accepts the VC 2.0 presentation shapes (type as a string, holder as an object, one credential object, several subjects), checks the presentation type exactly, and refuses a presentation without a base context.
 - A child delegation's `exp` is clamped to its parent's at issuance; verification of existing tokens is unchanged.
 - The CrewAI adapter records a SHA-256 of task inputs unless `store_inputs=True`.
 - `verify_redacted_export` reports `count_and_order` instead of `verified`, because a redacted export cannot bind the row fields it keeps; it reports `missing` when rows are marked as checkpointed and the checkpoint is gone.
