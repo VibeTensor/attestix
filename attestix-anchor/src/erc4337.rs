@@ -1,6 +1,7 @@
 //! ERC-4337 publisher (cargo feature `erc4337`): `AnchorLog.anchor(root)` called
-//! through `SimpleAccount.execute`, sent to a bundler as an EntryPoint v0.7
-//! UserOperation, gas optionally sponsored by an ERC-7677 paymaster.
+//! through `SimpleAccount.execute`, sent to a bundler as an EntryPoint v0.6 or v0.7
+//! UserOperation (`entry_point_version`, or "auto" from what the bundler offers), gas
+//! optionally sponsored by an ERC-7677 paymaster.
 //!
 //! Receipts are plain evm contract-mode receipts whose attester is the smart
 //! account (AnchorLog's `Anchored(sender, root)`), so the generic evm verifier
@@ -27,7 +28,9 @@ use crate::receipt::*;
 use crate::signer::keccak;
 
 /// EntryPoint v0.7 (eth-infinitism release v0.7.0).
-pub const ENTRY_POINT: &str = "0x0000000071727de22e5e9d8baf0edac6f37da032";
+pub const ENTRY_POINT_V07: &str = "0x0000000071727de22e5e9d8baf0edac6f37da032";
+/// EntryPoint v0.6 (eth-infinitism release v0.6.0).
+pub const ENTRY_POINT_V06: &str = "0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789";
 /// Valid shape (low s, v = 28) so SimpleAccount's ECDSA.recover returns during estimation.
 const DUMMY_SIG: &str = "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c";
 const GAS_FIELDS: &[&str] = &[
@@ -37,6 +40,52 @@ const GAS_FIELDS: &[&str] = &[
     "paymasterVerificationGasLimit",
     "paymasterPostOpGasLimit",
 ];
+
+/// The EntryPoint versions spoken here. Only the op shape, its hash and the paymaster
+/// fields differ; everything else is shared.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Version {
+    V06,
+    V07,
+}
+
+impl Version {
+    fn entry_point(self) -> &'static str {
+        match self {
+            Version::V06 => ENTRY_POINT_V06,
+            Version::V07 => ENTRY_POINT_V07,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Version::V06 => "0.6",
+            Version::V07 => "0.7",
+        }
+    }
+    /// Op fields an ERC-7677 paymaster fills in.
+    fn pm_fields(self) -> &'static [&'static str] {
+        match self {
+            Version::V06 => &["paymasterAndData"],
+            Version::V07 => &[
+                "paymaster",
+                "paymasterData",
+                "paymasterVerificationGasLimit",
+                "paymasterPostOpGasLimit",
+            ],
+        }
+    }
+    /// Gas fields the bundler estimates.
+    fn gas_fields(self) -> &'static [&'static str] {
+        match self {
+            Version::V06 => &GAS_FIELDS[..3],
+            Version::V07 => GAS_FIELDS,
+        }
+    }
+}
+
+fn auto() -> String {
+    "auto".into()
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +103,14 @@ pub struct Erc4337Config {
     pub paymaster_context: Map<String, Value>,
     pub signer: String,
     pub anchor_log: String,
-    pub factory: String,
+    /// "0.6", "0.7" or "auto": the newest version the bundler offers that has a factory here.
+    #[serde(default = "auto")]
+    pub entry_point_version: String,
+    /// The SimpleAccountFactory for each EntryPoint version in use.
+    #[serde(default)]
+    pub factory_v06: Option<String>,
+    #[serde(default)]
+    pub factory_v07: Option<String>,
     #[serde(default)]
     pub salt: u64,
     #[serde(default)]
@@ -78,7 +134,10 @@ pub struct Erc4337Publisher {
     bundler: Rpc,
     paymaster: Option<Rpc>,
     context: Value,
-    factory: [u8; 20],
+    /// SimpleAccountFactory for v0.6 and v0.7.
+    factories: [Option<[u8; 20]>; 2],
+    want: Option<Version>,
+    version: std::sync::OnceLock<Version>,
     anchor_log: [u8; 20],
     salt: u64,
 }
@@ -95,9 +154,13 @@ fn present(op: &Map<String, Value>, k: &str) -> bool {
     op.get(k).and_then(Value::as_str).is_some_and(|v| v != "0x")
 }
 
-/// The v0.7 userOpHash: keccak(abi.encode(keccak(pack(op)), entryPoint, chainId)),
-/// from the bundler-RPC (unpacked) form of the op.
-pub fn user_op_hash(op: &Map<String, Value>, chain_id: u64) -> Result<[u8; 32], String> {
+/// userOpHash = keccak(abi.encode(keccak(pack(op)), entryPoint, chainId)), from the
+/// bundler-RPC form of the op; `pack` is the v0.6 or v0.7 layout of that EntryPoint.
+pub fn user_op_hash(
+    op: &Map<String, Value>,
+    entry_point: &str,
+    chain_id: u64,
+) -> Result<[u8; 32], String> {
     let g = |k: &str| op.get(k).map_or(Ok(0), qty);
     let b = |k: &str| op.get(k).and_then(Value::as_str).map_or(Ok(vec![]), unhex);
     let n = op
@@ -110,6 +173,38 @@ pub fn user_op_hash(op: &Map<String, Value>, chain_id: u64) -> Result<[u8; 32], 
         &mut nonce,
     )
     .map_err(|_| "bad nonce")?;
+    let sender = addr(
+        op.get("sender")
+            .and_then(Value::as_str)
+            .ok_or("op.sender missing")?,
+    )?;
+    let head = [word_addr(&sender), nonce.to_vec()].concat();
+    let outer = |packed: Vec<u8>| -> Result<[u8; 32], String> {
+        Ok(keccak(
+            &[
+                keccak(&packed).to_vec(),
+                word_addr(&addr(entry_point)?),
+                w128(chain_id.into()),
+            ]
+            .concat(),
+        ))
+    };
+    if entry_point == ENTRY_POINT_V06 {
+        return outer(
+            [
+                head,
+                keccak(&b("initCode")?).to_vec(),
+                keccak(&b("callData")?).to_vec(),
+                w128(g("callGasLimit")?),
+                w128(g("verificationGasLimit")?),
+                w128(g("preVerificationGas")?),
+                w128(g("maxFeePerGas")?),
+                w128(g("maxPriorityFeePerGas")?),
+                keccak(&b("paymasterAndData")?).to_vec(),
+            ]
+            .concat(),
+        );
+    }
     let init = if present(op, "factory") {
         [b("factory")?, b("factoryData")?].concat()
     } else {
@@ -126,38 +221,33 @@ pub fn user_op_hash(op: &Map<String, Value>, chain_id: u64) -> Result<[u8; 32], 
     } else {
         vec![]
     };
-    let sender = addr(
-        op.get("sender")
-            .and_then(Value::as_str)
-            .ok_or("op.sender missing")?,
-    )?;
-    let packed = [
-        word_addr(&sender),
-        nonce.to_vec(),
-        keccak(&init).to_vec(),
-        keccak(&b("callData")?).to_vec(),
+    outer(
         [
-            g("verificationGasLimit")?.to_be_bytes(),
-            g("callGasLimit")?.to_be_bytes(),
+            head,
+            keccak(&init).to_vec(),
+            keccak(&b("callData")?).to_vec(),
+            [
+                g("verificationGasLimit")?.to_be_bytes(),
+                g("callGasLimit")?.to_be_bytes(),
+            ]
+            .concat(),
+            w128(g("preVerificationGas")?),
+            [
+                g("maxPriorityFeePerGas")?.to_be_bytes(),
+                g("maxFeePerGas")?.to_be_bytes(),
+            ]
+            .concat(),
+            keccak(&pnd).to_vec(),
         ]
         .concat(),
-        w128(g("preVerificationGas")?),
-        [
-            g("maxPriorityFeePerGas")?.to_be_bytes(),
-            g("maxFeePerGas")?.to_be_bytes(),
-        ]
-        .concat(),
-        keccak(&pnd).to_vec(),
-    ]
-    .concat();
-    Ok(keccak(
-        &[
-            keccak(&packed).to_vec(),
-            word_addr(&addr(ENTRY_POINT)?),
-            w128(chain_id.into()),
-        ]
-        .concat(),
-    ))
+    )
+}
+
+/// The entry point a journalled op was built for (v0.7 before v0.6 support).
+fn ep_of(d: &Map<String, Value>) -> &str {
+    d.get("entry_point")
+        .and_then(Value::as_str)
+        .unwrap_or(ENTRY_POINT_V07)
 }
 
 fn merge(op: &mut Map<String, Value>, from: &Value, keys: &[&str]) {
@@ -170,6 +260,29 @@ fn merge(op: &mut Map<String, Value>, from: &Value, keys: &[&str]) {
 
 impl Erc4337Publisher {
     pub fn new(name: &str, c: Erc4337Config) -> Result<Erc4337Publisher, String> {
+        let want = match c.entry_point_version.as_str() {
+            "0.6" => Some(Version::V06),
+            "0.7" => Some(Version::V07),
+            "auto" => None,
+            _ => return Err("entry_point_version must be \"0.6\", \"0.7\" or \"auto\"".into()),
+        };
+        let factories = [
+            c.factory_v06.as_deref().map(addr).transpose()?,
+            c.factory_v07.as_deref().map(addr).transpose()?,
+        ];
+        match want {
+            Some(v) if factories[(v == Version::V07) as usize].is_none() => {
+                return Err(format!(
+                    "entry_point_version {} needs factory_v{}",
+                    v.name(),
+                    v.name().replace('.', "")
+                ))
+            }
+            None if factories.iter().all(Option::is_none) => {
+                return Err("set factory_v06 or factory_v07 (the SimpleAccountFactory)".into())
+            }
+            _ => {}
+        }
         let timeout = c.timeout_secs.unwrap_or(30);
         let evm = EvmPublisher::new(
             name,
@@ -198,7 +311,9 @@ impl Erc4337Publisher {
             bundler: rpc(&c.bundler_url)?,
             paymaster: c.paymaster_url.as_deref().map(rpc).transpose()?,
             context: Value::Object(c.paymaster_context),
-            factory: addr(&c.factory)?,
+            factories,
+            want,
+            version: std::sync::OnceLock::new(),
             anchor_log: addr(&c.anchor_log)?,
             salt: c.salt,
         })
@@ -208,7 +323,12 @@ impl Erc4337Publisher {
         self.bundler.call(m, p).map_err(read)
     }
 
-    fn check_bundler(&self) -> Result<(), AnchorError> {
+    fn factory(&self, v: Version) -> Option<[u8; 20]> {
+        self.factories[(v == Version::V07) as usize]
+    }
+
+    /// Check the bundler's chain; pick the EntryPoint version once from what it offers.
+    fn version(&self) -> Result<Version, AnchorError> {
         let id = qty(&self.bcall("eth_chainId", json!([]))?).map_err(AnchorError::Retryable)?;
         if id != u128::from(self.evm.chain_id) {
             return Err(AnchorError::Permanent(format!(
@@ -216,22 +336,42 @@ impl Erc4337Publisher {
                 self.evm.chain_id
             )));
         }
-        let eps = self.bcall("eth_supportedEntryPoints", json!([]))?;
-        if !eps
+        if let Some(v) = self.version.get() {
+            return Ok(*v);
+        }
+        let eps: Vec<String> = self
+            .bcall("eth_supportedEntryPoints", json!([]))?
             .as_array()
             .into_iter()
             .flatten()
-            .any(|e| lc(e) == ENTRY_POINT)
-        {
-            return Err(AnchorError::Permanent(
-                "bundler does not support EntryPoint v0.7".into(),
-            ));
-        }
-        Ok(())
+            .map(lc)
+            .collect();
+        let usable =
+            |v: Version| eps.iter().any(|e| e == v.entry_point()) && self.factory(v).is_some();
+        let v = match self.want {
+            Some(v) if usable(v) => v,
+            Some(v) => {
+                return Err(AnchorError::Permanent(format!(
+                    "bundler does not support EntryPoint v{}",
+                    v.name()
+                )))
+            }
+            None => [Version::V07, Version::V06]
+                .into_iter()
+                .find(|v| usable(*v))
+                .ok_or_else(|| {
+                    AnchorError::Permanent(
+                        "bundler supports neither EntryPoint v0.7 nor v0.6 with a factory set here"
+                            .into(),
+                    )
+                })?,
+        };
+        let _ = self.version.set(v);
+        Ok(v)
     }
 
     /// The counterfactual SimpleAccount for (owner, salt), from the factory.
-    fn account(&self) -> Result<[u8; 20], AnchorError> {
+    fn account(&self, v: Version) -> Result<[u8; 20], AnchorError> {
         if let Some(a) = self.evm.account.get() {
             return Ok(*a);
         }
@@ -243,7 +383,7 @@ impl Erc4337Publisher {
         .concat();
         let ret = self.evm.call(
             "eth_call",
-            json!([{"to": ahex(&self.factory), "data": ahex(&data)}, "latest"]),
+            json!([{"to": ahex(&self.factory(v).unwrap()), "data": ahex(&data)}, "latest"]),
         )?;
         let w = unhex(ret.as_str().unwrap_or("")).map_err(AnchorError::Retryable)?;
         let a: [u8; 20] = w
@@ -256,7 +396,7 @@ impl Erc4337Publisher {
     }
 
     /// Sequence number of the account's nonce key for this root (EntryPoint.getNonce).
-    fn nonce_seq(&self, account: &[u8; 20], key: &str) -> Result<u64, AnchorError> {
+    fn nonce_seq(&self, account: &[u8; 20], key: &str, ep: &str) -> Result<u64, AnchorError> {
         let data = [
             selector("getNonce(address,uint192)").to_vec(),
             word_addr(account),
@@ -266,7 +406,7 @@ impl Erc4337Publisher {
         .concat();
         let ret = self.evm.call(
             "eth_call",
-            json!([{"to": ENTRY_POINT, "data": ahex(&data)}, "latest"]),
+            json!([{"to": ep, "data": ahex(&data)}, "latest"]),
         )?;
         let w = unhex(ret.as_str().unwrap_or("")).map_err(AnchorError::Retryable)?;
         w.get(24..32)
@@ -282,6 +422,7 @@ impl Erc4337Publisher {
     /// Fill gas through the bundler and paymaster, check the fee budget, sign.
     fn build_op(
         &self,
+        v: Version,
         root: &Root,
         account: &[u8; 20],
         key: &str,
@@ -323,11 +464,22 @@ impl Erc4337Publisher {
                 word(self.salt as usize),
             ]
             .concat();
-            op.insert("factory".into(), json!(ahex(&self.factory)));
-            op.insert("factoryData".into(), json!(ahex(&data)));
+            let f = self.factory(v).unwrap();
+            if v == Version::V06 {
+                op.insert("initCode".into(), json!(ahex(&[&f[..], &data].concat())));
+            } else {
+                op.insert("factory".into(), json!(ahex(&f)));
+                op.insert("factoryData".into(), json!(ahex(&data)));
+            }
         }
-        let (ep, chain) = (json!(ENTRY_POINT), json!(hexq(self.evm.chain_id.into())));
-        let pm_keys = ["paymaster", "paymasterData"];
+        if v == Version::V06 {
+            op.entry("initCode").or_insert(json!("0x"));
+            op.insert("paymasterAndData".into(), json!("0x"));
+        }
+        let (ep, chain) = (
+            json!(v.entry_point()),
+            json!(hexq(self.evm.chain_id.into())),
+        );
         let mut is_final = true;
         if let Some(pm) = &self.paymaster {
             let stub = pm
@@ -336,16 +488,24 @@ impl Erc4337Publisher {
                     json!([op, ep, chain, self.context]),
                 )
                 .map_err(read)?;
-            merge(&mut op, &stub, &pm_keys);
-            merge(&mut op, &stub, &GAS_FIELDS[3..]);
+            merge(&mut op, &stub, v.pm_fields());
             is_final = stub["isFinal"] == json!(true);
         }
         let est = self.bcall("eth_estimateUserOperationGas", json!([op, ep]))?;
-        merge(&mut op, &est, GAS_FIELDS);
-        let gas: u128 = GAS_FIELDS
-            .iter()
-            .map(|k| op.get(*k).and_then(|v| qty(v).ok()).unwrap_or(0))
-            .sum();
+        merge(&mut op, &est, v.gas_fields());
+        let g = |k: &str| op.get(k).and_then(|x| qty(x).ok()).unwrap_or(0);
+        // v0.6 reserves the verification gas three times over when a paymaster pays.
+        let gas: u128 = match v {
+            Version::V07 => GAS_FIELDS.iter().map(|k| g(k)).sum(),
+            Version::V06 => {
+                let m = if present(&op, "paymasterAndData") {
+                    3
+                } else {
+                    1
+                };
+                g("preVerificationGas") + g("callGasLimit") + m * g("verificationGasLimit")
+            }
+        };
         let cost = gas.saturating_mul(max_fee);
         if self
             .evm
@@ -360,10 +520,11 @@ impl Erc4337Publisher {
             let data = pm
                 .call("pm_getPaymasterData", json!([op, ep, chain, self.context]))
                 .map_err(read)?;
-            merge(&mut op, &data, &pm_keys);
+            merge(&mut op, &data, v.pm_fields());
         }
-        let hash = user_op_hash(&op, self.evm.chain_id).map_err(AnchorError::Permanent)?;
-        // SimpleAccount v0.7: owner == ECDSA.recover(toEthSignedMessageHash(userOpHash), sig).
+        let hash = user_op_hash(&op, v.entry_point(), self.evm.chain_id)
+            .map_err(AnchorError::Permanent)?;
+        // SimpleAccount v0.6 and v0.7: owner == ECDSA.recover(toEthSignedMessageHash(userOpHash), sig).
         let digest = keccak(&[&b"\x19Ethereum Signed Message:\n32"[..], &hash].concat());
         let mut sig = self
             .evm
@@ -438,7 +599,7 @@ impl Erc4337Publisher {
         };
         match self
             .bundler
-            .call("eth_sendUserOperation", json!([d["op"], ENTRY_POINT]))
+            .call("eth_sendUserOperation", json!([d["op"], ep_of(d)]))
         {
             Ok(h) if lc(&h) == hash => {}
             Ok(_) => {
@@ -460,7 +621,7 @@ impl Erc4337Publisher {
                 let account =
                     addr(d["account"].as_str().unwrap_or("")).map_err(AnchorError::Permanent)?;
                 let seq = d["seq"].as_u64().unwrap_or(0);
-                if self.nonce_seq(&account, key)? > seq
+                if self.nonce_seq(&account, key, ep_of(d))? > seq
                     || !self
                         .bcall("eth_getUserOperationByHash", json!([hash]))?
                         .is_null()
@@ -506,8 +667,16 @@ impl AnchorPublisher for Erc4337Publisher {
     fn describe(&self) -> Description {
         let mut params = std::collections::BTreeMap::new();
         params.insert("chain_id".into(), self.evm.chain_id.to_string());
-        params.insert("entry_point".into(), ENTRY_POINT.into());
-        params.insert("factory".into(), ahex(&self.factory));
+        let want = self.want.map_or("auto", Version::name);
+        params.insert("entry_point_version".into(), want.into());
+        for (k, f) in [
+            ("factory_v06", self.factories[0]),
+            ("factory_v07", self.factories[1]),
+        ] {
+            if let Some(f) = f {
+                params.insert(k.into(), ahex(&f));
+            }
+        }
         params.insert("salt".into(), self.salt.to_string());
         params.insert("owner".into(), ahex(&self.evm.signer.address()));
         params.insert("contract".into(), ahex(&self.anchor_log));
@@ -532,8 +701,8 @@ impl AnchorPublisher for Erc4337Publisher {
         let key = cp.key();
         let tmpl = Receipt::new("evm", &self.evm.name, cp, false, Map::new());
         self.evm.check_chain()?;
-        self.check_bundler()?;
-        let account = self.account()?;
+        let v = self.version()?;
+        let account = self.account(v)?;
         let latest = journal.latest(&self.evm.name, &key);
         match latest.as_ref().map(|e| e.state) {
             Some(State::Final) => {
@@ -542,7 +711,7 @@ impl AnchorPublisher for Erc4337Publisher {
             Some(State::Failed) | None => {}
             Some(_) => return self.resume(&tmpl, &key, &latest.unwrap().data, journal),
         }
-        let seq = self.nonce_seq(&account, &key)?;
+        let seq = self.nonce_seq(&account, &key, v.entry_point())?;
         if seq > 0 && latest.is_none() {
             return Err(AnchorError::Permanent(
                 "the account already sent an op for this root and the journal has no entry; not sending another".into(),
@@ -554,8 +723,9 @@ impl AnchorPublisher for Erc4337Publisher {
                 "{count} anchors in 24 h reaches max_anchors_per_day"
             )));
         }
-        let (op, hash, cost) = self.build_op(&Root(cp.digest), &account, &key, seq, spent)?;
+        let (op, hash, cost) = self.build_op(v, &Root(cp.digest), &account, &key, seq, spent)?;
         let mut d = Map::new();
+        d.insert("entry_point".into(), json!(v.entry_point()));
         d.insert("op".into(), Value::Object(op));
         d.insert("userop_hash".into(), json!(ahex(&hash)));
         d.insert("account".into(), json!(ahex(&account)));
@@ -573,7 +743,8 @@ impl AnchorPublisher for Erc4337Publisher {
         pending: &Receipt,
         journal: &mut dyn Journal,
     ) -> Result<Outcome, AnchorError> {
-        self.account()?;
+        let v = self.version()?;
+        self.account(v)?;
         if pending
             .proof
             .get("tx_hash")
@@ -612,7 +783,7 @@ mod tests {
 
     fn cfg(chain_id: u64, signer: &str) -> Erc4337Config {
         serde_json::from_value(json!({"chain_id": chain_id, "rpc_url": "https://rpc.invalid", "bundler_url": "https://bundler.invalid",
-            "signer": signer, "anchor_log": format!("0x{}", "11".repeat(20)), "factory": format!("0x{}", "22".repeat(20)),
+            "signer": signer, "anchor_log": format!("0x{}", "11".repeat(20)), "factory_v07": format!("0x{}", "22".repeat(20)),
             "max_fee_per_day_wei": "1"})).unwrap()
     }
 
@@ -640,9 +811,48 @@ mod tests {
     }
 
     #[test]
+    fn entry_point_version_needs_its_factory() {
+        let key = std::env::temp_dir().join(format!("atx-aa-ver-{}", std::process::id()));
+        std::fs::write(&key, "11".repeat(32)).unwrap();
+        let f = format!("0x{}", "22".repeat(20));
+        for (extra, want) in [
+            (
+                json!({"entry_point_version": "0.8", "factory_v07": f}),
+                "entry_point_version",
+            ),
+            (
+                json!({"entry_point_version": "0.6", "factory_v07": f}),
+                "factory_v06",
+            ),
+            (
+                json!({"entry_point_version": "0.7", "factory_v06": f}),
+                "factory_v07",
+            ),
+            (json!({"entry_point_version": "auto"}), "factory"),
+        ] {
+            let mut c = json!({"chain_id": 31337, "rpc_url": "https://rpc.invalid", "bundler_url": "https://b.invalid",
+                "signer": format!("keyfile:{}", key.display()), "anchor_log": format!("0x{}", "11".repeat(20))});
+            c.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let e = Erc4337Publisher::new("aa", serde_json::from_value(c).unwrap())
+                .err()
+                .unwrap();
+            assert!(e.contains(want), "{extra}: {e}");
+        }
+        let ok = json!({"chain_id": 31337, "rpc_url": "https://rpc.invalid", "bundler_url": "https://b.invalid",
+            "signer": format!("keyfile:{}", key.display()), "anchor_log": format!("0x{}", "11".repeat(20)), "factory_v06": f});
+        assert!(
+            Erc4337Publisher::new("aa", serde_json::from_value(ok).unwrap()).is_ok(),
+            "auto with one factory"
+        );
+        let _ = std::fs::remove_file(&key);
+    }
+
+    #[test]
     fn config_is_strict() {
         let mut c = serde_json::to_value(json!({"chain_id": 31337, "bundler_url": "http://127.0.0.1:1", "signer": "x",
-            "anchor_log": format!("0x{}", "11".repeat(20)), "factory": format!("0x{}", "22".repeat(20)), "rpc_url": "http://127.0.0.1:2"})).unwrap();
+            "anchor_log": format!("0x{}", "11".repeat(20)), "factory_v07": format!("0x{}", "22".repeat(20)), "rpc_url": "http://127.0.0.1:2"})).unwrap();
         let k = "keyfile:/nonexistent";
         c["signer"] = json!(k);
         let parsed: Erc4337Config = serde_json::from_value(c.clone()).unwrap();

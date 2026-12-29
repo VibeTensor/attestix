@@ -139,6 +139,8 @@ struct Proxy {
     url: String,
     seen: Arc<Mutex<Vec<Vec<u8>>>>,
     stall_send: Arc<AtomicBool>,
+    /// If set, the answer to eth_supportedEntryPoints (a bundler offering other versions).
+    entry_points: Arc<Mutex<Option<Value>>>,
 }
 
 fn proxy(target: String) -> Proxy {
@@ -146,12 +148,19 @@ fn proxy(target: String) -> Proxy {
     let url = format!("http://{}", server.server_addr().to_ip().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let stall = Arc::new(AtomicBool::new(false));
-    let (s2, st2) = (seen.clone(), stall.clone());
+    let eps = Arc::new(Mutex::new(None::<Value>));
+    let (s2, st2, e2) = (seen.clone(), stall.clone(), eps.clone());
     std::thread::spawn(move || {
         for mut req in server.incoming_requests() {
             let mut body = Vec::new();
             req.as_reader().read_to_end(&mut body).unwrap();
             s2.lock().unwrap().push(body.clone());
+            let ask = String::from_utf8_lossy(&body).contains("eth_supportedEntryPoints");
+            if let Some(v) = e2.lock().unwrap().clone().filter(|_| ask) {
+                let out = json!({"jsonrpc": "2.0", "id": 1, "result": v}).to_string();
+                let _ = req.respond(tiny_http::Response::from_string(out));
+                continue;
+            }
             let ct = req
                 .headers()
                 .iter()
@@ -186,6 +195,7 @@ fn proxy(target: String) -> Proxy {
         url,
         seen,
         stall_send: stall,
+        entry_points: eps,
     }
 }
 
@@ -1158,7 +1168,7 @@ fn receipt_parser_never_panics_or_verifies_on_fuzz() {
 #[cfg(feature = "erc4337")]
 mod aa {
     use super::*;
-    use attestix_anchor::erc4337::ENTRY_POINT;
+    use attestix_anchor::erc4337::{ENTRY_POINT_V06, ENTRY_POINT_V07};
     use attestix_anchor::signer::keccak;
 
     /// A fresh owner key (no funds: the paymaster pays gas) and a random account salt.
@@ -1169,7 +1179,20 @@ mod aa {
         (path, u64::from_le_bytes(seed[..8].try_into().unwrap()))
     }
 
+    /// The account factory's env var for an EntryPoint version.
+    fn factory_var(version: &str) -> &'static str {
+        if version == "0.6" {
+            "AA_FACTORY_V06"
+        } else {
+            "AA_FACTORY"
+        }
+    }
+
     fn account(key: &str, salt: u64) -> String {
+        account_v(key, salt, "0.7")
+    }
+
+    fn account_v(key: &str, salt: u64, version: &str) -> String {
         let k = k256::ecdsa::SigningKey::from_slice(
             &hex::decode(std::fs::read_to_string(key).unwrap()).unwrap(),
         )
@@ -1182,14 +1205,15 @@ mod aa {
         let ret = rpc(
             &env("AA_RPC"),
             "eth_call",
-            json!([{"to": env("AA_FACTORY"), "data": format!("0x{}", hex::encode(data))}, "latest"]),
+            json!([{"to": env(factory_var(version)), "data": format!("0x{}", hex::encode(data))}, "latest"]),
         );
         format!("0x{}", &ret.as_str().unwrap()[26..])
     }
 
     fn cfg(key: &str, salt: u64, bundler: &str, paymaster: Option<&str>, extra: Value) -> Value {
         let mut c = json!({"type": "erc4337", "chain_id": 31337, "rpc_url": env("AA_RPC"), "bundler_url": bundler,
-                           "signer": format!("keyfile:{key}"), "anchor_log": env("AA_ANCHOR_LOG"), "factory": env("AA_FACTORY"),
+                           "signer": format!("keyfile:{key}"), "anchor_log": env("AA_ANCHOR_LOG"), "factory_v07": env("AA_FACTORY"),
+                           "factory_v06": env("AA_FACTORY_V06"), "entry_point_version": "0.7",
                            "salt": salt, "allow_private": true, "confirmations": 0, "timeout_secs": 5, "receipt_wait_secs": 20});
         if let Some(p) = paymaster {
             c["paymaster_url"] = json!(p);
@@ -1209,8 +1233,12 @@ mod aa {
         Trust::parse(&trust_json(account).to_string()).unwrap()
     }
 
-    /// UserOperationEvent logs of the EntryPoint for `account` (topic 2 is the sender).
+    /// UserOperationEvent logs of both EntryPoints for `account` (topic 2 is the sender).
     fn ops_of(account: &str) -> usize {
+        ops_at(&[ENTRY_POINT_V07, ENTRY_POINT_V06], account)
+    }
+
+    fn ops_at(entry_points: &[&str], account: &str) -> usize {
         let topic = format!(
             "0x{}",
             hex::encode(keccak(
@@ -1221,7 +1249,7 @@ mod aa {
         rpc(
             &env("AA_RPC"),
             "eth_getLogs",
-            json!([{"fromBlock": "0x0", "toBlock": "latest", "address": ENTRY_POINT,
+            json!([{"fromBlock": "0x0", "toBlock": "latest", "address": entry_points,
                                                      "topics": [topic, null, sender]}]),
         )
         .as_array()
@@ -1246,16 +1274,27 @@ mod aa {
     }
 
     #[test]
-    fn erc4337_publish_verify_and_first_op_deploys_account() {
+    fn erc4337_v07_publish_verify_and_first_op_deploys_account() {
         need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        publish_verify("0.7");
+    }
+
+    #[test]
+    fn erc4337_v06_publish_verify_and_first_op_deploys_account() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL", "AA_FACTORY_V06");
+        publish_verify("0.6");
+    }
+
+    fn publish_verify(version: &str) {
         let (key, salt) = owner();
-        let acct = account(&key, salt);
+        let acct = account_v(&key, salt, version);
         assert_eq!(code(&acct), "0x");
         // Bundler and paymaster URLs carry fake API keys in their paths; they must never leak.
         let (pb, pp) = (proxy(env("BUNDLER_URL")), proxy(env("PAYMASTER_URL")));
         let bundler = format!("{}/v1/SECRETBUNDLER", pb.url);
         let pm = format!("{}/SECRETPM", pp.url);
-        let c = cfg(&key, salt, &bundler, Some(&pm), json!({}));
+        let v = json!({"entry_point_version": version});
+        let c = cfg(&key, salt, &bundler, Some(&pm), v.clone());
         let log = Log::new();
         let rec = log.tick();
         let jpath = tmp("aa-journal");
@@ -1275,15 +1314,12 @@ mod aa {
             ("evm", "final", Some("contract"), Some(acct.as_str()))
         );
         assert_ne!(code(&acct), "0x", "the first op deployed the account");
-        let other = account(&key, salt.wrapping_add(1));
+        let other = account_v(&key, salt.wrapping_add(1), version);
         conformance(&r, &aa_trust(&acct), &aa_trust(&other), false);
         // 11: kept for the run with the provider compiled out (removal test).
-        std::fs::write(env("AA_RECEIPT"), r.to_json()).unwrap();
-        std::fs::write(
-            format!("{}.trust.json", env("AA_RECEIPT")),
-            trust_json(&acct).to_string(),
-        )
-        .unwrap();
+        let out = format!("{}.{version}", env("AA_RECEIPT"));
+        std::fs::write(&out, r.to_json()).unwrap();
+        std::fs::write(format!("{out}.trust.json"), trust_json(&acct).to_string()).unwrap();
         // The same root again reuses the journal: no second op.
         let again = published(&publish_json(
             "base-aa",
@@ -1316,8 +1352,12 @@ mod aa {
             .filter(|b| b.contains("eth_sendUserOperation"))
             .collect();
         assert_eq!(ops.len(), 2);
-        assert!(ops[0].contains(&hex::encode(rec.digest)) && ops[0].contains("\"factory\""));
-        assert!(!ops[1].contains("\"factory\""));
+        // v0.7 names the factory; v0.6 packs it into initCode.
+        let fv = env(factory_var(version)).to_ascii_lowercase();
+        let fresh =
+            |b: &str| b.contains("\"factory\"") || b.to_ascii_lowercase().contains(&fv[2..]);
+        assert!(ops[0].contains(&hex::encode(rec.digest)) && fresh(ops[0]));
+        assert!(!fresh(ops[1]));
         // 9: no URL or key in receipts, journal, description or errors.
         let key_hex = std::fs::read_to_string(&key).unwrap();
         let banned = [
@@ -1340,7 +1380,7 @@ mod aa {
                 salt,
                 "http://127.0.0.1:9/v1/SECRETBUNDLER",
                 Some(&pm),
-                json!({}),
+                v.clone(),
             ),
             &log.tick(),
             &mut MemJournal::default(),
@@ -1348,7 +1388,13 @@ mod aa {
         assert_eq!(dead["error"], "retryable", "{dead}");
         no_secret(&dead.to_string(), &["SECRETBUNDLER", "127.0.0.1", &key_hex]);
         // Wrong chain id: the publisher refuses; a verifier on another chain's RPC is Unavailable.
-        let wrong = cfg(&key, salt, &bundler, Some(&pm), json!({"chain_id": 1337}));
+        let wrong = cfg(
+            &key,
+            salt,
+            &bundler,
+            Some(&pm),
+            json!({"chain_id": 1337, "entry_point_version": version}),
+        );
         assert_eq!(
             publish_json("base-aa", &wrong, &log.tick(), &mut MemJournal::default())["error"],
             "permanent"
@@ -1362,10 +1408,24 @@ mod aa {
     }
 
     #[test]
-    fn erc4337_paymaster_allowlist_caps_and_budgets() {
+    fn erc4337_v07_paymaster_allowlist_caps_and_budgets() {
         need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        paymaster_caps("0.7");
+    }
+
+    #[test]
+    fn erc4337_v06_paymaster_allowlist_caps_and_budgets() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL", "AA_FACTORY_V06");
+        paymaster_caps("0.6");
+    }
+
+    fn paymaster_caps(version: &str) {
         let (key, salt) = owner();
-        let acct = account(&key, salt);
+        let acct = account_v(&key, salt, version);
+        let ver = |mut x: Value| {
+            x["entry_point_version"] = json!(version);
+            x
+        };
         let (b, pm) = (env("BUNDLER_URL"), env("PAYMASTER_URL"));
         let log = Log::new();
         // A call the paymaster does not allowlist (anchor() on another contract): refused, nothing sent.
@@ -1374,7 +1434,7 @@ mod aa {
             salt,
             &b,
             Some(&pm),
-            json!({"anchor_log": env("AA_FACTORY")}),
+            ver(json!({"anchor_log": env("AA_FACTORY")})),
         );
         let out = publish_json("aa", &off_list, &log.tick(), &mut MemJournal::default());
         assert!(
@@ -1390,7 +1450,7 @@ mod aa {
                 salt,
                 &b,
                 Some(&format!("{pm}/{policy}/{run}")),
-                json!({}),
+                ver(json!({})),
             );
             let first = published(&publish_json(
                 "aa",
@@ -1405,7 +1465,13 @@ mod aa {
         assert_eq!(ops_of(&acct), 2);
         // Local budgets, as for evm: anchors per day and worst-case fee per day.
         let mut j = MemJournal::default();
-        let c = cfg(&key, salt, &b, Some(&pm), json!({"max_anchors_per_day": 1}));
+        let c = cfg(
+            &key,
+            salt,
+            &b,
+            Some(&pm),
+            ver(json!({"max_anchors_per_day": 1})),
+        );
         assert_eq!(
             published(&publish_json("aa", &c, &log.tick(), &mut j)).status,
             "final"
@@ -1417,13 +1483,66 @@ mod aa {
             salt,
             &b,
             Some(&pm),
-            json!({"max_fee_per_day_wei": "1000"}),
+            ver(json!({"max_fee_per_day_wei": "1000"})),
         );
         assert_eq!(
             publish_json("aa", &tight, &log.tick(), &mut MemJournal::default())["error"],
             "budget_exceeded"
         );
         assert_eq!(ops_of(&acct), 3);
+    }
+
+    #[test]
+    fn erc4337_auto_picks_the_entry_point_the_bundler_offers() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL", "AA_FACTORY_V06");
+        let (v6, v7) = (ENTRY_POINT_V06, ENTRY_POINT_V07);
+        let log = Log::new();
+        for (offered, want) in [
+            (vec![v6], Some("0.6")),
+            (vec![v7], Some("0.7")),
+            (vec![v6, v7], Some("0.7")),
+            (vec![], None),
+        ] {
+            let (key, salt) = owner();
+            let pb = proxy(env("BUNDLER_URL"));
+            *pb.entry_points.lock().unwrap() = Some(json!(offered));
+            let auto = json!({"entry_point_version": "auto"});
+            let c = cfg(&key, salt, &pb.url, Some(&env("PAYMASTER_URL")), auto);
+            let out = publish_json("aa", &c, &log.tick(), &mut MemJournal::default());
+            let Some(version) = want else {
+                let d = out["detail"].as_str().unwrap_or("");
+                assert!(
+                    out["error"] == "permanent" && d.contains("neither"),
+                    "{out}"
+                );
+                continue;
+            };
+            let acct = account_v(&key, salt, version);
+            let ep = if version == "0.6" { v6 } else { v7 };
+            assert_eq!(
+                published(&out).proof["attester"],
+                json!(acct),
+                "{offered:?}"
+            );
+            assert_eq!(
+                ops_at(&[ep], &acct),
+                1,
+                "{offered:?}: op on EntryPoint v{version}"
+            );
+        }
+        // An explicit version the bundler does not offer is refused.
+        let (key, salt) = owner();
+        let pb = proxy(env("BUNDLER_URL"));
+        *pb.entry_points.lock().unwrap() = Some(json!([v7]));
+        let c = cfg(
+            &key,
+            salt,
+            &pb.url,
+            None,
+            json!({"entry_point_version": "0.6"}),
+        );
+        let out = publish_json("aa", &c, &log.tick(), &mut MemJournal::default());
+        assert!(out["detail"].as_str().unwrap().contains("v0.6"), "{out}");
     }
 
     #[test]
@@ -1504,17 +1623,19 @@ mod aa {
 #[test]
 fn erc4337_receipt_verifies_with_the_provider_compiled_out() {
     need!("AA_RECEIPT");
-    let path = env("AA_RECEIPT");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: no receipt from an erc4337 feature run");
-        return;
-    };
     assert!(build("aa", &json!({"type": "erc4337"}))
         .err()
         .unwrap()
         .contains("unknown provider type"));
-    let t = Trust::parse(&std::fs::read_to_string(format!("{path}.trust.json")).unwrap()).unwrap();
-    let r = Receipt::parse(&text).unwrap();
-    let v = verify_text(&text, &r.root, &t, false);
-    assert_eq!(v.status, Status::Verified, "{}", v.detail);
+    for version in ["0.7", "0.6"] {
+        let path = format!("{}.{version}", env("AA_RECEIPT"));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("skipped: no v{version} receipt from an erc4337 feature run");
+            return;
+        };
+        let t = std::fs::read_to_string(format!("{path}.trust.json")).unwrap();
+        let r = Receipt::parse(&text).unwrap();
+        let v = verify_text(&text, &r.root, &Trust::parse(&t).unwrap(), false);
+        assert_eq!(v.status, Status::Verified, "v{version}: {}", v.detail);
+    }
 }

@@ -351,7 +351,7 @@ def test_erc4337_anchor_and_audit_end_to_end(tmp_path):
     os.environ["ATX_TEST_BUNDLER"] = os.environ["BUNDLER_URL"]
     _config(tmp_path, {"aa": {"type": "erc4337", "chain_id": 31337, "rpc_url": os.environ["AA_RPC"], "bundler_url": "env:ATX_TEST_BUNDLER",
                               "paymaster_url": os.environ["PAYMASTER_URL"], "signer": f"keyfile:{keyfile}", "anchor_log": os.environ["AA_ANCHOR_LOG"],
-                              "factory": os.environ["AA_FACTORY"], "salt": salt, "allow_private": True, "confirmations": 0}},
+                              "factory_v07": os.environ["AA_FACTORY"], "salt": salt, "allow_private": True, "confirmations": 0}},
             '\n[verify]\ntrust_file = "anchor-trust.toml"\n')
     _trust(tmp_path, f'[[evm]]\nchain_id = 31337\nrpc_url = "{os.environ["AA_RPC"]}"\nallow_private = true\nconfirmations = 0\n'
                      f'anchor_log = ["{os.environ["AA_ANCHOR_LOG"]}"]\nattesters = [{{address = "{account}"}}]\n')

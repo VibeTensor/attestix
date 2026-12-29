@@ -1,12 +1,13 @@
-"""Test ERC-7677 paymaster service for the v0.7 VerifyingPaymaster (test infra only).
+"""Test ERC-7677 paymaster service for the eth-infinitism VerifyingPaymaster, v0.7 and
+v0.6 (test infra only). One URL serves both; the entryPoint parameter picks one.
 
 Sponsors only SimpleAccount.execute(ANCHOR_LOG, 0, anchor(bytes32)), plus account
-creation through the test factory, for EntryPoint v0.7 on this chain, and enforces a
-global and a per-UTC-day cap. The first URL path segment picks the caps: none
-(1000, and 1000 a day), /daily1 (1 a day), /global1 (1 in total); each full path
-counts separately, so a test run can use a fresh /daily1/<run>. Key from $PM_KEY.
+creation through the test factory, on this chain, and enforces a global and a
+per-UTC-day cap. The first URL path segment picks the caps: none (1000, and 1000 a
+day), /daily1 (1 a day), /global1 (1 in total); each full path counts separately, so
+a test run can use a fresh /daily1/<run>. The signer key comes from $PM_KEY.
 
-Usage: paymaster.py RPC_URL PAYMASTER ANCHOR_LOG FACTORY PORT
+Usage: paymaster.py RPC_URL ANCHOR_LOG PORT EP:PAYMASTER:FACTORY...
 """
 
 import http.server
@@ -16,13 +17,14 @@ import sys
 import time
 import urllib.request
 
+from eth_abi import encode
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_utils import keccak
 
-RPC, PM, ANCHOR_LOG, FACTORY = sys.argv[1], sys.argv[2].lower(), sys.argv[3].lower(), sys.argv[4].lower()
-PORT = int(sys.argv[5])
-EP = "0x0000000071727de22e5e9d8baf0edac6f37da032"
+RPC, ANCHOR_LOG, PORT = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3])
+EPS = {ep.lower(): (pm.lower(), f.lower()) for ep, pm, f in (a.split(":") for a in sys.argv[4:])}
+V06 = "0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789"
 KEY = Account.from_key(os.environ["PM_KEY"])
 EXECUTE = keccak(text="execute(address,uint256,bytes)")[:4]
 ANCHOR = keccak(text="anchor(bytes32)")[:4]
@@ -31,6 +33,7 @@ CAPS = {"": (1000, 1000), "daily1": (1000, 1), "global1": (1, 1000)}
 USED = {}
 # Valid shape (low s, v = 28) so ECDSA.recover returns an address during estimation.
 DUMMY_SIG = bytes.fromhex("f" * 31 + "0" * 33 + "7" + "a" * 63 + "1c")
+OP06 = "(address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes)"
 
 
 def rpc(method, params):
@@ -63,8 +66,8 @@ def aw(a):
 
 
 def check(op, ep, chain):
-    if str(ep).lower() != EP:
-        raise Refused("only EntryPoint v0.7 is sponsored")
+    if str(ep).lower() not in EPS:
+        raise Refused("only EntryPoint v0.7 and v0.6 are sponsored")
     if n(chain) != CHAIN:
         raise Refused("wrong chain id")
     cd = b(op.get("callData"))
@@ -73,7 +76,9 @@ def check(op, ep, chain):
           and cd[132:136] == ANCHOR and cd[168:] == bytes(28))
     if not ok:
         raise Refused("not sponsored: only SimpleAccount.execute(AnchorLog, 0, anchor(bytes32))")
-    if op.get("factory") and (op["factory"].lower() != FACTORY or b(op.get("factoryData"))[:4] != CREATE):
+    factory = EPS[ep.lower()][1]
+    init = b(op.get("factory")) + b(op.get("factoryData")) if op.get("factory") else b(op.get("initCode"))
+    if init and (init[:20] != b(factory) or init[20:24] != CREATE):
         raise Refused("not sponsored: unknown account factory")
 
 
@@ -91,16 +96,32 @@ def charge(path):
     u["today"] += 1
 
 
-def paymaster_data(op, valid_until, valid_after):
+def sign(h):
+    return bytes(KEY.sign_message(encode_defunct(primitive=h)).signature)
+
+
+def data_v07(op, pm, until):
     init = b(op.get("factory")) + b(op.get("factoryData")) if op.get("factory") else b""
     g16 = lambda k: n(op.get(k)).to_bytes(16, "big")  # noqa: E731
     h = keccak(aw(op["sender"]) + w(n(op["nonce"])) + keccak(init) + keccak(b(op["callData"]))
                + g16("verificationGasLimit") + g16("callGasLimit")
                + g16("paymasterVerificationGasLimit") + g16("paymasterPostOpGasLimit")
                + w(n(op["preVerificationGas"])) + g16("maxPriorityFeePerGas") + g16("maxFeePerGas")
-               + w(CHAIN) + aw(PM) + w(valid_until) + w(valid_after))
-    sig = KEY.sign_message(encode_defunct(primitive=h)).signature
-    return "0x" + (w(valid_until) + w(valid_after) + bytes(sig)).hex()
+               + w(CHAIN) + aw(pm) + w(until) + w(0))
+    return {"paymaster": pm, "paymasterData": "0x" + (w(until) + w(0) + sign(h)).hex()}
+
+
+def data_v06(op, pm, until):
+    # v0.6 getHash also covers the paymaster's per-sender nonce, so ask the contract. It
+    # hashes raw calldata up to paymasterAndData, ABI head offsets included, so pass a
+    # placeholder of the final length.
+    final = b(pm) + w(until) + w(0) + DUMMY_SIG
+    t = (op["sender"], n(op["nonce"]), b(op.get("initCode")), b(op["callData"]), n(op["callGasLimit"]),
+         n(op["verificationGasLimit"]), n(op["preVerificationGas"]), n(op["maxFeePerGas"]),
+         n(op["maxPriorityFeePerGas"]), final, b"")
+    call = keccak(text=f"getHash({OP06},uint48,uint48)")[:4] + encode([OP06, "uint48", "uint48"], [t, until, 0])
+    h = b(rpc("eth_call", [{"to": pm, "data": "0x" + call.hex()}, "latest"]))
+    return {"paymasterAndData": "0x" + (b(pm) + w(until) + w(0) + sign(h)).hex()}
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -109,19 +130,22 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        path = self.path
         try:
             op, ep, chain, _ctx = req["params"]
             check(op, ep, chain)
+            pm = EPS[ep.lower()][0]
             # Chain time plus a day: parallel tests mine 1000 blocks (anvil_mine), which moves
             # chain time ahead and would expire a short window under another test's op.
             until = int(rpc("eth_getBlockByNumber", ["latest", False])["timestamp"], 16) + 86_400
             if req["method"] == "pm_getPaymasterStubData":
-                result = {"paymaster": PM, "paymasterData": "0x" + (w(until) + w(0) + DUMMY_SIG).hex(),
-                          "paymasterVerificationGasLimit": hex(100_000), "paymasterPostOpGasLimit": "0x1", "isFinal": False}
+                stub = w(until) + w(0) + DUMMY_SIG
+                result = ({"paymasterAndData": "0x" + (b(pm) + stub).hex()} if ep.lower() == V06 else
+                          {"paymaster": pm, "paymasterData": "0x" + stub.hex(),
+                           "paymasterVerificationGasLimit": hex(100_000), "paymasterPostOpGasLimit": "0x1"})
+                result["isFinal"] = False
             elif req["method"] == "pm_getPaymasterData":
-                charge(path)
-                result = {"paymaster": PM, "paymasterData": paymaster_data(op, until, 0)}
+                charge(self.path)
+                result = data_v06(op, pm, until) if ep.lower() == V06 else data_v07(op, pm, until)
             else:
                 raise Refused("method not found")
             out = {"jsonrpc": "2.0", "id": req.get("id"), "result": result}
