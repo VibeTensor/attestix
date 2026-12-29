@@ -34,6 +34,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -260,16 +261,41 @@ class PolicyService:
         finally:
             os.close(fd)
 
-    def _flush(self) -> None:
-        """Make every record written so far durable. Called after the storage
-        lock is released and before the decision is returned, so the record is
-        on disk before the call can run, while concurrent callers' fsyncs
-        overlap instead of queueing behind the lock."""
-        fd = os.open(str(self.log_path), os.O_WRONLY | os.O_APPEND)
+    def _flush(self, idx: "_Index", end: int) -> None:
+        """Make the log durable up to byte ``end`` (the caller's record) before
+        the decision returns. Called after the storage lock is released.
+
+        Group commit (PostgreSQL XLogFlush): a caller whose record an fsync
+        that started after its write has already covered returns at once;
+        otherwise one waiting caller fsyncs for everyone written so far. No
+        caller returns before an fsync that covers its own record has finished.
+        """
+        g = idx.group
+        with g.cond:
+            g.written = max(g.written, end)
+            while g.durable < end:
+                if not g.flushing:
+                    g.flushing, upto = True, g.written
+                    break
+                g.cond.wait()
+            else:
+                METRICS["fsync_shared"] += 1
+                return
         try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            fd = os.open(str(self.log_path), os.O_WRONLY | os.O_APPEND)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except BaseException:
+            with g.cond:
+                g.flushing = False
+                g.cond.notify_all()
+            raise
+        with g.cond:
+            g.durable, g.flushing = max(g.durable, upto), False
+            g.cond.notify_all()
+        METRICS["fsync"] += 1
 
     @staticmethod
     def _lines(path: Path) -> list:
@@ -348,7 +374,8 @@ class PolicyService:
                 outcome, reason = self._stateful_checks(idx, body, extra, outcome, reason)
                 body.update(result=outcome, reason_code=reason)
                 rec = self._append(idx, body)
-            self._flush()
+                end = idx.size
+            self._flush(idx, end)
         except (OSError, ValueError) as exc:
             self._index = None  # disk state unknown: read the log again next time
             # The decision record could not be written. Record-only means policy
@@ -514,11 +541,12 @@ class PolicyService:
                 eff = self._append(idx, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
                                          "call_id": dec.get("call_id"), "outcome": outcome,
                                          "result_digest": result_digest})
+                end = idx.size
             except OSError:
                 self._index = None
                 raise
         try:
-            self._flush()
+            self._flush(idx, end)
         except OSError:
             self._index = None
             raise
@@ -575,6 +603,16 @@ class PolicyService:
             decision=dec["id"], trace_id=trace_id, span_id=span_id, parent_entry=parent_entry)
 
 
+class _GroupCommit:
+    """Byte offsets of one decision log: written (by callers waiting to flush),
+    durable (covered by a finished fsync) and whether an fsync is running."""
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.written = self.durable = 0
+        self.flushing = False
+
+
 class _Index:
     """What the stateful checks need from the log, kept up to date incrementally.
 
@@ -585,6 +623,9 @@ class _Index:
 
     def __init__(self, path: Path):
         self.path, self.size, self.seq, self.head, self.tail = path, 0, 0, GENESIS, b""
+        # Group commit state lives with the index: a log read again from the
+        # start (shrunk, edited, after an error) starts with nothing durable.
+        self.group = _GroupCommit()
         self.open, self.closed, self.approvals, self.spent = {}, set(), set(), defaultdict(int)
 
     def tail_matches(self) -> bool:
