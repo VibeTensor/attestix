@@ -46,3 +46,6 @@ rand = "0.8"
 [features]
 # `cargo test` runs without Python; crates/attestix-py turns the bindings on.
 python = ["dep:pyo3"]
+# ERC-4337 publisher (EntryPoint v0.7, SimpleAccount, bundler + ERC-7677 paymaster).
+# Off by default; its receipts are evm contract-mode receipts, so verifying them never needs it.
+erc4337 = []

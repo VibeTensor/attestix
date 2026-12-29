@@ -133,7 +133,8 @@ fn trust(mut v: Value) -> Trust {
 }
 
 /// Forwards every request to `target` (path dropped), records bodies, and can
-/// swallow the answer to the next eth_sendRawTransaction (a timeout after submit).
+/// swallow the answer to the next eth_sendRawTransaction or eth_sendUserOperation
+/// (a timeout after submit).
 struct Proxy {
     url: String,
     seen: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -170,7 +171,9 @@ fn proxy(target: String) -> Proxy {
                 Err(_) => (502, vec![]),
             };
             if st2.load(Ordering::SeqCst)
-                && String::from_utf8_lossy(&body).contains("eth_sendRawTransaction")
+                && ["eth_sendRawTransaction", "eth_sendUserOperation"]
+                    .iter()
+                    .any(|m| String::from_utf8_lossy(&body).contains(m))
             {
                 st2.store(false, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_secs(3));
@@ -1144,4 +1147,344 @@ fn receipt_parser_never_panics_or_verifies_on_fuzz() {
         let v = verify_text(&s, &rec.leaf.hex(), &t, true);
         assert_ne!(v.status, Status::Verified);
     }
+}
+
+// --- ERC-4337 (cargo feature erc4337) ---------------------------------------------------
+//
+// EntryPoint v0.7, SimpleAccount, the Alto bundler and the test ERC-7677 paymaster
+// (tests/infra/aa_setup.sh). Receipts are plain evm contract-mode receipts whose
+// attester is the smart account, so the generic evm verifier checks them.
+
+#[cfg(feature = "erc4337")]
+mod aa {
+    use super::*;
+    use attestix_anchor::erc4337::ENTRY_POINT;
+    use attestix_anchor::signer::keccak;
+
+    /// A fresh owner key (no funds: the paymaster pays gas) and a random account salt.
+    fn owner() -> (String, u64) {
+        let seed = rand32();
+        let path = tmp("owner");
+        std::fs::write(&path, hex::encode(seed)).unwrap();
+        (path, u64::from_le_bytes(seed[..8].try_into().unwrap()))
+    }
+
+    fn account(key: &str, salt: u64) -> String {
+        let k = k256::ecdsa::SigningKey::from_slice(
+            &hex::decode(std::fs::read_to_string(key).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let mut data = evm::selector("getAddress(address,uint256)").to_vec();
+        data.extend([0u8; 12]);
+        data.extend(address_of(k.verifying_key()));
+        data.extend([0u8; 24]);
+        data.extend(salt.to_be_bytes());
+        let ret = rpc(
+            &env("AA_RPC"),
+            "eth_call",
+            json!([{"to": env("AA_FACTORY"), "data": format!("0x{}", hex::encode(data))}, "latest"]),
+        );
+        format!("0x{}", &ret.as_str().unwrap()[26..])
+    }
+
+    fn cfg(key: &str, salt: u64, bundler: &str, paymaster: Option<&str>, extra: Value) -> Value {
+        let mut c = json!({"type": "erc4337", "chain_id": 31337, "rpc_url": env("AA_RPC"), "bundler_url": bundler,
+                           "signer": format!("keyfile:{key}"), "anchor_log": env("AA_ANCHOR_LOG"), "factory": env("AA_FACTORY"),
+                           "salt": salt, "allow_private": true, "confirmations": 0, "timeout_secs": 5, "receipt_wait_secs": 20});
+        if let Some(p) = paymaster {
+            c["paymaster_url"] = json!(p);
+        }
+        c.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        c
+    }
+
+    fn trust_json(account: &str) -> Value {
+        json!({"log": [{"vkey": log_vkey()}], "evm": [{"chain_id": 31337, "rpc_url": env("AA_RPC"), "allow_private": true,
+               "confirmations": 0, "attesters": [{"address": account}], "anchor_log": [env("AA_ANCHOR_LOG")]}]})
+    }
+
+    fn aa_trust(account: &str) -> Trust {
+        Trust::parse(&trust_json(account).to_string()).unwrap()
+    }
+
+    /// UserOperationEvent logs of the EntryPoint for `account` (topic 2 is the sender).
+    fn ops_of(account: &str) -> usize {
+        let topic = format!(
+            "0x{}",
+            hex::encode(keccak(
+                b"UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)"
+            ))
+        );
+        let sender = format!("0x{:0>64}", account.trim_start_matches("0x"));
+        rpc(&env("AA_RPC"), "eth_getLogs", json!([{"fromBlock": "0x0", "toBlock": "latest", "address": ENTRY_POINT,
+                                                     "topics": [topic, null, sender]}]))
+        .as_array()
+        .unwrap()
+        .len()
+    }
+
+    fn code(account: &str) -> String {
+        rpc(&env("AA_RPC"), "eth_getCode", json!([account, "latest"]))
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn texts(p: &Proxy) -> Vec<String> {
+        p.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn erc4337_publish_verify_and_first_op_deploys_account() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        let (key, salt) = owner();
+        let acct = account(&key, salt);
+        assert_eq!(code(&acct), "0x");
+        // Bundler and paymaster URLs carry fake API keys in their paths; they must never leak.
+        let (pb, pp) = (proxy(env("BUNDLER_URL")), proxy(env("PAYMASTER_URL")));
+        let bundler = format!("{}/v1/SECRETBUNDLER", pb.url);
+        let pm = format!("{}/SECRETPM", pp.url);
+        let c = cfg(&key, salt, &bundler, Some(&pm), json!({}));
+        let log = Log::new();
+        let rec = log.tick();
+        let jpath = tmp("aa-journal");
+        let r = published(&publish_json(
+            "base-aa",
+            &c,
+            &rec,
+            &mut FileJournal::open(&jpath).unwrap(),
+        ));
+        assert_eq!(
+            (
+                r.provider.as_str(),
+                r.status.as_str(),
+                r.proof["mode"].as_str(),
+                r.proof["attester"].as_str()
+            ),
+            ("evm", "final", Some("contract"), Some(acct.as_str()))
+        );
+        assert_ne!(code(&acct), "0x", "the first op deployed the account");
+        let other = account(&key, salt.wrapping_add(1));
+        conformance(&r, &aa_trust(&acct), &aa_trust(&other), false);
+        // 11: kept for the run with the provider compiled out (removal test).
+        std::fs::write(env("AA_RECEIPT"), r.to_json()).unwrap();
+        std::fs::write(
+            format!("{}.trust.json", env("AA_RECEIPT")),
+            trust_json(&acct).to_string(),
+        )
+        .unwrap();
+        // The same root again reuses the journal: no second op.
+        let again = published(&publish_json(
+            "base-aa",
+            &c,
+            &rec,
+            &mut FileJournal::open(&jpath).unwrap(),
+        ));
+        assert_eq!(again.proof["tx_hash"], r.proof["tx_hash"]);
+        assert_eq!(ops_of(&acct), 1);
+        // A second root: the account exists now, so no factory call.
+        let rec2 = log.tick();
+        let r2 = published(&publish_json(
+            "base-aa",
+            &c,
+            &rec2,
+            &mut MemJournal::default(),
+        ));
+        assert_eq!(
+            verify(&r2, &rec2.leaf, &aa_trust(&acct), false).status,
+            Status::Verified
+        );
+        assert_eq!(ops_of(&acct), 2);
+        // 8: only the user operation (whose callData holds the checkpoint digest) goes out.
+        let sent = [texts(&pb), texts(&pp)].concat();
+        for b in &sent {
+            no_secret(b, &[&rec.leaf.hex(), &rec2.leaf.hex(), ORIGIN, "SECRET"]);
+        }
+        let ops: Vec<&String> = sent
+            .iter()
+            .filter(|b| b.contains("eth_sendUserOperation"))
+            .collect();
+        assert_eq!(ops.len(), 2);
+        assert!(ops[0].contains(&hex::encode(rec.digest)) && ops[0].contains("\"factory\""));
+        assert!(!ops[1].contains("\"factory\""));
+        // 9: no URL or key in receipts, journal, description or errors.
+        let key_hex = std::fs::read_to_string(&key).unwrap();
+        let banned = [
+            "SECRETBUNDLER",
+            "SECRETPM",
+            pb.url.as_str(),
+            pp.url.as_str(),
+            key_hex.as_str(),
+            "http",
+        ];
+        for text in [r.to_json(), std::fs::read_to_string(&jpath).unwrap()] {
+            no_secret(&text, &banned);
+        }
+        let d = build("base-aa", &c).unwrap().describe();
+        no_secret(&serde_json::to_string(&d).unwrap(), &banned);
+        let dead = publish_json(
+            "base-aa",
+            &cfg(
+                &key,
+                salt,
+                "http://127.0.0.1:9/v1/SECRETBUNDLER",
+                Some(&pm),
+                json!({}),
+            ),
+            &log.tick(),
+            &mut MemJournal::default(),
+        );
+        assert_eq!(dead["error"], "retryable", "{dead}");
+        no_secret(&dead.to_string(), &["SECRETBUNDLER", "127.0.0.1", &key_hex]);
+        // Wrong chain id: the publisher refuses; a verifier on another chain's RPC is Unavailable.
+        let wrong = cfg(&key, salt, &bundler, Some(&pm), json!({"chain_id": 1337}));
+        assert_eq!(
+            publish_json("base-aa", &wrong, &log.tick(), &mut MemJournal::default())["error"],
+            "permanent"
+        );
+        if let Ok(u) = std::env::var("ANVIL_URL_1337") {
+            let mut t = trust_json(&acct);
+            t["evm"][0]["rpc_url"] = json!(u);
+            let v = verify(&r, &rec.leaf, &Trust::parse(&t.to_string()).unwrap(), false);
+            assert_eq!(v.status, Status::Unavailable, "{}", v.detail);
+        }
+    }
+
+    #[test]
+    fn erc4337_paymaster_allowlist_caps_and_budgets() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        let (key, salt) = owner();
+        let acct = account(&key, salt);
+        let (b, pm) = (env("BUNDLER_URL"), env("PAYMASTER_URL"));
+        let log = Log::new();
+        // A call the paymaster does not allowlist (anchor() on another contract): refused, nothing sent.
+        let off_list = cfg(
+            &key,
+            salt,
+            &b,
+            Some(&pm),
+            json!({"anchor_log": env("AA_FACTORY")}),
+        );
+        let out = publish_json("aa", &off_list, &log.tick(), &mut MemJournal::default());
+        assert!(
+            out["ok"] == false && out["detail"].as_str().unwrap().contains("not sponsored"),
+            "{out}"
+        );
+        assert_eq!(ops_of(&acct), 0);
+        // Paymaster caps: the second sponsorship under each policy is refused.
+        let run = hex::encode(&rand32()[..4]);
+        for (policy, what) in [("daily1", "daily cap"), ("global1", "global cap")] {
+            let c = cfg(&key, salt, &b, Some(&format!("{pm}/{policy}/{run}")), json!({}));
+            published(&publish_json("aa", &c, &log.tick(), &mut MemJournal::default()));
+            let out = publish_json("aa", &c, &log.tick(), &mut MemJournal::default());
+            assert!(out["detail"].as_str().unwrap_or("").contains(what), "{out}");
+        }
+        assert_eq!(ops_of(&acct), 2);
+        // Local budgets, as for evm: anchors per day and worst-case fee per day.
+        let mut j = MemJournal::default();
+        let c = cfg(&key, salt, &b, Some(&pm), json!({"max_anchors_per_day": 1}));
+        published(&publish_json("aa", &c, &log.tick(), &mut j));
+        assert_eq!(
+            publish_json("aa", &c, &log.tick(), &mut j)["error"],
+            "budget_exceeded"
+        );
+        let tight = cfg(&key, salt, &b, Some(&pm), json!({"max_fee_per_day_wei": "1000"}));
+        assert_eq!(
+            publish_json("aa", &tight, &log.tick(), &mut MemJournal::default())["error"],
+            "budget_exceeded"
+        );
+        assert_eq!(ops_of(&acct), 3);
+    }
+
+    #[test]
+    fn erc4337_timeout_after_submit_sends_one_op() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        let (key, salt) = owner();
+        let acct = account(&key, salt);
+        let pb = proxy(env("BUNDLER_URL"));
+        let c = cfg(
+            &key,
+            salt,
+            &pb.url,
+            Some(&env("PAYMASTER_URL")),
+            json!({"timeout_secs": 2}),
+        );
+        let log = Log::new();
+        let rec = log.tick();
+        let mut j = MemJournal::default();
+        pb.stall_send.store(true, Ordering::SeqCst);
+        let first = publish_json("aa", &c, &rec, &mut j);
+        assert_eq!(first["error"], "unknown", "{first}");
+        assert_eq!(j.entries.last().unwrap().state, State::Submitted);
+        assert_eq!(published(&publish_json("aa", &c, &rec, &mut j)).status, "final");
+        assert_eq!(ops_of(&acct), 1, "a timeout after submit must not make a second op");
+    }
+
+    #[test]
+    fn erc4337_crash_at_each_journal_state_resumes() {
+        need!("AA_RPC", "BUNDLER_URL", "PAYMASTER_URL");
+        for state in [
+            State::Prepared,
+            State::Submitted,
+            State::Pending,
+            State::Final,
+        ] {
+            let (key, salt) = owner();
+            let acct = account(&key, salt);
+            let confirmations = if state == State::Pending { 1000 } else { 0 };
+            let c = cfg(
+                &key,
+                salt,
+                &env("BUNDLER_URL"),
+                Some(&env("PAYMASTER_URL")),
+                json!({"confirmations": confirmations}),
+            );
+            let log = Log::new();
+            let rec = log.tick();
+            let mut crash = Crash::new(state);
+            let first = publish_json("aa", &c, &rec, &mut crash);
+            assert_eq!(first["ok"], false, "{state:?}: {first}");
+            let mut out = publish_json("aa", &c, &rec, &mut crash.inner);
+            if state == State::Pending {
+                assert_eq!(out["status"], "pending", "{out}");
+                let p = published(&out);
+                let mut t = trust_json(&acct);
+                t["evm"][0]["confirmations"] = json!(1000);
+                let t = Trust::parse(&t.to_string()).unwrap();
+                assert_eq!(verify(&p, &rec.leaf, &t, false).status, Status::Pending);
+                rpc(&env("AA_RPC"), "anvil_mine", json!([1000]));
+                out = publish_json("aa", &c, &rec, &mut crash.inner);
+            }
+            assert_eq!(published(&out).status, "final", "{state:?}");
+            assert_eq!(ops_of(&acct), 1, "{state:?}: exactly one op");
+        }
+    }
+}
+
+/// Removal test: with the erc4337 feature compiled out, the provider is gone and a
+/// receipt it produced earlier still verifies with the generic evm verifier.
+#[cfg(not(feature = "erc4337"))]
+#[test]
+fn erc4337_receipt_verifies_with_the_provider_compiled_out() {
+    need!("AA_RECEIPT");
+    let path = env("AA_RECEIPT");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("skipped: no receipt from an erc4337 feature run");
+        return;
+    };
+    assert!(build("aa", &json!({"type": "erc4337"}))
+        .err()
+        .unwrap()
+        .contains("unknown provider type"));
+    let t = Trust::parse(&std::fs::read_to_string(format!("{path}.trust.json")).unwrap()).unwrap();
+    let r = Receipt::parse(&text).unwrap();
+    let v = verify_text(&text, &r.root, &t, false);
+    assert_eq!(v.status, Status::Verified, "{}", v.detail);
 }

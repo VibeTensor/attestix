@@ -5,6 +5,8 @@
 //! verifier's own trust file: never the writer's keys, config, RPC or vendor.
 //! Python bindings are built by maturin with `--features python`.
 
+#[cfg(feature = "erc4337")]
+pub mod erc4337;
 pub mod evm;
 pub mod journal;
 pub mod net;
@@ -57,7 +59,14 @@ impl AnchorPublisher for NonePublisher {
     }
 }
 
-pub const BUILTIN: &[&str] = &["none", "witness", "rfc3161", "evm"];
+pub const BUILTIN: &[&str] = &[
+    "none",
+    "witness",
+    "rfc3161",
+    "evm",
+    #[cfg(feature = "erc4337")]
+    "erc4337",
+];
 
 /// Build one provider from its config table (`type` plus options; no secrets).
 pub fn build(name: &str, table: &Value) -> Result<Box<dyn AnchorPublisher>, String> {
@@ -86,6 +95,11 @@ pub fn build(name: &str, table: &Value) -> Result<Box<dyn AnchorPublisher>, Stri
             serde_json::from_value(rest).map_err(cfg_err)?,
         )?)),
         "evm" => Ok(Box::new(evm::EvmPublisher::new(
+            name,
+            serde_json::from_value(rest).map_err(cfg_err)?,
+        )?)),
+        #[cfg(feature = "erc4337")]
+        "erc4337" => Ok(Box::new(erc4337::Erc4337Publisher::new(
             name,
             serde_json::from_value(rest).map_err(cfg_err)?,
         )?)),
