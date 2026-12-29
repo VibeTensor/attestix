@@ -303,8 +303,15 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     overrides = {"policy": policy_name, "at_least": at_least, "require": list(require) or None, "interval": interval}
     anchoring_report = _anchoring_report(svc, agent_id, trust_file, offline, strict, overrides)
     if as_json:
-        click.echo(json.dumps({"integrity": report, "anchoring": anchoring_report}, indent=2))
-        sys.exit(_audit_exit(report, anchoring_report, require_anchor, strict))
+        out = {"integrity": report, "anchoring": anchoring_report}
+        code = _audit_exit(report, anchoring_report, require_anchor, strict)
+        if (export_file or redacted_file) and report["valid"]:
+            # Same files as the text output; stdout stays one JSON document.
+            out["exports"] = _audit_exports(svc, agent_id, export_file, redacted_file)
+            if out["exports"].get("error"):
+                code = code or 1
+        click.echo(json.dumps(out, indent=2))
+        sys.exit(code)
 
     if not entries and report["valid"] and report["checkpoint"]["status"] == "none" and external is None:
         _warn(f"No audit entries found for {agent_id}")
@@ -355,18 +362,31 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     for i, line in enumerate(format_report(anchoring_report)):
         (_success if i == 0 and anchoring_report["state"] == "VERIFIED" else click.echo)(line)
 
-    if export_file:
-        latest = svc.latest_checkpoint(agent_id)
-        if latest is None:
-            _error("No checkpoint to export: this log has none yet.")
-        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+    exports = _audit_exports(svc, agent_id, export_file, redacted_file)
+    if exports.get("error"):
+        _error(exports["error"])
+    if exports.get("checkpoint"):
         click.echo(f"  Checkpoint written to {export_file}")
-    if redacted_file:
-        Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
+    if exports.get("redacted"):
         click.echo(f"  Redacted export written to {redacted_file}")
     code = _audit_exit(report, anchoring_report, require_anchor, strict)
     if code:
         sys.exit(code)
+
+
+def _audit_exports(svc, agent_id, export_file, redacted_file) -> dict:
+    """Write the requested export files; report what was written, or the error."""
+    done = {}
+    if export_file:
+        latest = svc.latest_checkpoint(agent_id)
+        if latest is None:
+            return {**done, "error": "No checkpoint to export: this log has none yet."}
+        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+        done["checkpoint"] = export_file
+    if redacted_file:
+        Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
+        done["redacted"] = redacted_file
+    return done
 
 
 def _anchoring_report(svc, agent_id, trust_file, offline, strict, overrides=None):

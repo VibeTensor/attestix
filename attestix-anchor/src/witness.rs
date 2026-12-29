@@ -275,6 +275,16 @@ impl WitnessService {
         })
     }
 
+    /// The C2SP verifier key for `seed` and `name`, without reading any state
+    /// file (for keygen).
+    pub fn verifier_key(seed: [u8; 32], name: &str) -> Result<String, String> {
+        if !signed_note::is_key_name_valid(name) {
+            return Err("witness name must not contain spaces or +".into());
+        }
+        let key = SigningKey::from_bytes(&seed);
+        Ok(note::vkey(name, note::ALG_COSIGNATURE_V1, &key.verifying_key().to_bytes()))
+    }
+
     pub fn vkey(&self) -> String {
         note::vkey(
             &self.name,
