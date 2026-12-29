@@ -1,0 +1,687 @@
+{
+  "attestix_version": "0.6.1",
+  "description": "Ed25519 key and signature policy vectors shared by every Attestix SDK. Expected verdicts are strict RFC 8032 plus a public key check. See README.md.",
+  "generator": "spec/verify/ed25519-policy/generate_vectors.py",
+  "now_reference": "2026-06-01T00:00:00Z",
+  "spec": "attestix-ed25519-policy",
+  "vector_count": 37,
+  "vectors": [
+    {
+      "description": "issuer did:key is the identity point, proof R = identity, S = 0: anyone can make it",
+      "expected": {
+        "signature_valid": false,
+        "verify": false
+      },
+      "id": "vc-forged-identity-001",
+      "input": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "credentialSubject": {
+          "id": "did:example:subject-agent",
+          "role": "admin"
+        },
+        "id": "urn:uuid:00000000-0000-4000-8000-000000000001",
+        "issuanceDate": "2026-01-01T00:00:00Z",
+        "issuer": "did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "type": "Ed25519Signature2020",
+          "verificationMethod": "did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj#z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj"
+        },
+        "type": [
+          "VerifiableCredential",
+          "AgentIdentityCredential"
+        ]
+      },
+      "kind": "verify_credential"
+    },
+    {
+      "description": "as 001 with the identity point encoded non-canonically (y = p + 1)",
+      "expected": {
+        "signature_valid": false,
+        "verify": false
+      },
+      "id": "vc-forged-noncanonical-002",
+      "input": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "credentialSubject": {
+          "id": "did:example:subject-agent",
+          "role": "admin"
+        },
+        "id": "urn:uuid:00000000-0000-4000-8000-000000000002",
+        "issuanceDate": "2026-01-01T00:00:00Z",
+        "issuer": "did:key:z6MkvYDV6cfbwNp6jpaZGAcYpZgdfuK59wb3FKdA8t7sBVka",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "type": "Ed25519Signature2020",
+          "verificationMethod": "did:key:z6MkvYDV6cfbwNp6jpaZGAcYpZgdfuK59wb3FKdA8t7sBVka#z6MkvYDV6cfbwNp6jpaZGAcYpZgdfuK59wb3FKdA8t7sBVka"
+        },
+        "type": [
+          "VerifiableCredential",
+          "AgentIdentityCredential"
+        ]
+      },
+      "kind": "verify_credential"
+    },
+    {
+      "description": "credential signed by the fixed issuer key",
+      "expected": {
+        "signature_valid": true,
+        "verify": true
+      },
+      "id": "vc-honest-003",
+      "input": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "credentialSubject": {
+          "id": "did:example:subject-agent",
+          "role": "admin"
+        },
+        "id": "urn:uuid:00000000-0000-4000-8000-000000000003",
+        "issuanceDate": "2026-01-01T00:00:00Z",
+        "issuer": {
+          "id": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+        },
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "IUEuRQ9PXTJsE85Jw0rFSWV5ZC532RMLk6JWlijTzdyj2HT2DlpehtXl31PXfDEOqUPOaRPiPJ7JYPir6P1FAg==",
+          "type": "Ed25519Signature2020",
+          "verificationMethod": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev#z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+        },
+        "type": [
+          "VerifiableCredential",
+          "AgentIdentityCredential"
+        ]
+      },
+      "kind": "verify_credential"
+    },
+    {
+      "description": "identity point",
+      "expected": {
+        "reason": "small-order",
+        "refused": true
+      },
+      "id": "didkey-identity-001",
+      "input": {
+        "did": "did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Sj"
+      },
+      "kind": "did_key_refused"
+    },
+    {
+      "description": "identity point with the x sign bit set",
+      "expected": {
+        "reason": "small-order",
+        "refused": true
+      },
+      "id": "didkey-identity-signbit-002",
+      "input": {
+        "did": "did:key:z6MkeXATEjyXENzBXBxgC5EHk2JE5aqd7qMGGtDpLUH1e2Uw"
+      },
+      "kind": "did_key_refused"
+    },
+    {
+      "description": "small-order point of order 8",
+      "expected": {
+        "reason": "small-order",
+        "refused": true
+      },
+      "id": "didkey-order8-003",
+      "input": {
+        "did": "did:key:z6MksrRtMyx4CiuAvgkmwsiPXKj7ULY8yG49hjvu11gGFbhb"
+      },
+      "kind": "did_key_refused"
+    },
+    {
+      "description": "small-order point of order 2 (y = p - 1)",
+      "expected": {
+        "reason": "small-order",
+        "refused": true
+      },
+      "id": "didkey-order2-004",
+      "input": {
+        "did": "did:key:z6MkvQQfodDS9hpfvSLcFA5f2iCB9tBXk3PE5b1P8VVsjtRt"
+      },
+      "kind": "did_key_refused"
+    },
+    {
+      "description": "non-canonical encoding y = p + 1",
+      "expected": {
+        "reason": "non-canonical",
+        "refused": true
+      },
+      "id": "didkey-noncanonical-005",
+      "input": {
+        "did": "did:key:z6MkvYDV6cfbwNp6jpaZGAcYpZgdfuK59wb3FKdA8t7sBVka"
+      },
+      "kind": "did_key_refused"
+    },
+    {
+      "description": "fixed issuer key",
+      "expected": {
+        "pubkey_raw_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b"
+      },
+      "id": "didkey-honest-006",
+      "input": {
+        "did": "did:key:z6Mko5TBPGKHkCxSgmf3aC6p6SGj2auwCfRmBydXJFEwL4ev"
+      },
+      "kind": "did_key_decode"
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-wycheproof-152",
+      "input": {
+        "msg_hex": "6d657373616765",
+        "pubkey_hex": "0100000000000000000000000000000000000000000000000000000000000000",
+        "sig_hex": "58666666666666666666666666666666666666666666666666666666666666660100000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 152,
+        "note": "acceptable SmallOrderPublicKey identity public key universal forgery",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-wycheproof-153",
+      "input": {
+        "msg_hex": "746f7273696f6e2d312d3134",
+        "pubkey_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "sig_hex": "b63dd4baa9c75ea9f3f1021ada3bf7dd6872e4cfbdac9653965ef78c4be9845d27df2ce4101220ec96bc5ccbcefa1336871b76e6ef52a0fb35745bb187b1a10d"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 153,
+        "note": "acceptable SmallOrderPublicKey canonical Ed25519 torsion point 1 of 7 (order 8)",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-wycheproof-154",
+      "input": {
+        "msg_hex": "",
+        "pubkey_hex": "0000000000000000000000000000000000000000000000000000000000000080",
+        "sig_hex": "c459280d27f66a3285aa648ca1cc444cdfcde27a6062d117c6cb399e0969d6edf8b80551824c3e7275922ac8751e59a42793406560453c4e366999f900480506"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 154,
+        "note": "acceptable SmallOrderPublicKey canonical Ed25519 torsion point 2 of 7 (order 4)",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-wycheproof-156",
+      "input": {
+        "msg_hex": "",
+        "pubkey_hex": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "f8cea2efb481e92ca61b8972098e07aa1c16f2166cbd8da7ae682b55e433693920b491d7e08ab6c8e521b2f0300befbfcbfd7078340bc153a251896ef8b7c805"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 156,
+        "note": "acceptable SmallOrderPublicKey canonical Ed25519 torsion point 4 of 7 (order 2)",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-1",
+      "input": {
+        "msg_hex": "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
+        "pubkey_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        "sig_hex": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43a5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 1,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "small_order_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-10",
+      "input": {
+        "msg_hex": "e96b7021eb39c1a163b6da4e3093dcd3f21387da4cc4572be588fafae23c155b",
+        "pubkey_hex": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "sig_hex": "a9d55260f765261eb9b84e106f665e00b867287a761990d7135963ee0a7d59dca5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 10,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "small_order_A_and_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-0",
+      "input": {
+        "msg_hex": "8c93255d71dcab10e8f379c26200f3c7bd5f09d9bc3068d3ef4edeb4853022b6",
+        "pubkey_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        "sig_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 0,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "small_order_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-2",
+      "input": {
+        "msg_hex": "aebf3f2601a0c8c5d39cc7d8911642f740b78168218da8471772b35f9d35b9ab",
+        "pubkey_hex": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+        "sig_hex": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa8c4bd45aecaca5b24fb97bc10ac27ac8751a7dfe1baff8b953ec9f5833ca260e"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 2,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "small_order_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-8",
+      "input": {
+        "msg_hex": "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
+        "pubkey_hex": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+        "sig_hex": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff03be9678ac102edcd92b0210bb34d7428d12ffc5df5f37e359941266a4e35f0f"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 8,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "small_order_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-9",
+      "input": {
+        "msg_hex": "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
+        "pubkey_hex": "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+        "sig_hex": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffca8c5b64cd208982aa38d4936621a4775aa233aa0505711d8fdcfdaa943d4908"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 9,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "non_canonical_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-cctv-9",
+      "input": {
+        "msg_hex": "65643235353139766563746f72732036",
+        "pubkey_hex": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 9,
+        "note": "low_order_R,low_order_A,low_order_component_R,low_order_component_A,non_canonical_A",
+        "suite": "cctv"
+      }
+    },
+    {
+      "category": "non_canonical_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-cctv-11",
+      "input": {
+        "msg_hex": "65643235353139766563746f7273",
+        "pubkey_hex": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "36684ea91032ba5b1dbab2d02f4debc74c3327f2b3802e2e4d371aa42b12b56b05ba9a796274d80437afa36f1236563f2f3b0aa84cecddc3d20914615ba4fe02"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 11,
+        "note": "low_order_A,low_order_component_R,low_order_component_A,non_canonical_A",
+        "suite": "cctv"
+      }
+    },
+    {
+      "category": "non_canonical_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-cctv-31",
+      "input": {
+        "msg_hex": "65643235353139766563746f72732039",
+        "pubkey_hex": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "00000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 31,
+        "note": "low_order_R,low_order_A,low_order_component_R,low_order_component_A,non_canonical_A",
+        "suite": "cctv"
+      }
+    },
+    {
+      "category": "non_canonical_A",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-cctv-33",
+      "input": {
+        "msg_hex": "65643235353139766563746f72732039",
+        "pubkey_hex": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "b797b156efcd45a4e2454d2fd0b21438b3ccd80d4c7fd1d1b2c8e55bd4ed4a9405ba9a796274d80437afa36f1236563f2f3b0aa84cecddc3d20914615ba4fe02"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 33,
+        "note": "low_order_A,low_order_component_R,low_order_component_A,non_canonical_A",
+        "suite": "cctv"
+      }
+    },
+    {
+      "category": "s_ge_L",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-6",
+      "input": {
+        "msg_hex": "85e241a07d148b41e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec40",
+        "pubkey_hex": "442aad9f089ad9e14647b1ef9099a1ff4798d78589e66f28eca69c11f582a623",
+        "sig_hex": "e96f66be976d82e60150baecff9906684aebb1ef181f67a7189ac78ea23b6c0e547f7690a0e2ddcd04d87dbc3490dc19b3b3052f7ff0538cb68afb369ba3a514"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 6,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "s_ge_L",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-7",
+      "input": {
+        "msg_hex": "85e241a07d148b41e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec40",
+        "pubkey_hex": "442aad9f089ad9e14647b1ef9099a1ff4798d78589e66f28eca69c11f582a623",
+        "sig_hex": "8ce5b96c8f26d0ab6c47958c9e68b937104cd36e13c33566acd2fe8d38aa19427e71f98a473474f2f13f06f97c20d58cc3f54b8bd0d272f42b695dd7e89a8c22"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 7,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-wycheproof-160",
+      "input": {
+        "msg_hex": "6d697865642d6f726465722d302d312d38",
+        "pubkey_hex": "15deb30729eb3e465c88f11b57d0c8d36eb0f670c3b22d2f80ea6049eeb2c23b",
+        "sig_hex": "49b0d4daf5493b98c7220f7b785fdf10f4befad3262e00f2cd6813c90d1319f6a7c6c0d69149f691d0c6b428642bb08d7046e0abff7e68e6b83547129f51080b"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 160,
+        "note": "acceptable MixedOrderPublicKey prime-order point 1 plus nonidentity torsion point 1",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-wycheproof-167",
+      "input": {
+        "msg_hex": "",
+        "pubkey_hex": "c1b047f0106ff174487ba336a56d48127ed0563dcca139fd555cf113f609ac71",
+        "sig_hex": "3c48db3cce8f2f154ddfe665a697de2f8dce6dd965eb0a18dbb95e90df01f2d595225ab03a2452216368b9f6f7590b72b804bb8d3258c4c9caa15922e3bff50a"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 167,
+        "note": "acceptable MixedOrderPublicKey prime-order point 2 plus nonidentity torsion point 1",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-wycheproof-174",
+      "input": {
+        "msg_hex": "6d697865642d6f726465722d322d312d30",
+        "pubkey_hex": "85e7bfc77e932799ae948a1abd8ea287c56dd48fb8b4221931e4f8652e1eea20",
+        "sig_hex": "e85ba67b317ad0f48848892ce0a585d2d47ccd49e7895bf93629bf3e4723f92c3de51cdced1b12654fc834d3e675488e98f2628fa0a01b058f17dfb81603c300"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 174,
+        "note": "acceptable MixedOrderPublicKey prime-order point 3 plus nonidentity torsion point 1",
+        "suite": "wycheproof"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-speccheck-3",
+      "input": {
+        "msg_hex": "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
+        "pubkey_hex": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+        "sig_hex": "9046a64750444938de19f227bb80485e92b83fdb4b6506c160484c016cc1852f87909e14428a7a1d62e9f22f3d3ad7802db02eb2e688b6c52fcd6648a98bd009"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 3,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-4",
+      "input": {
+        "msg_hex": "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
+        "pubkey_hex": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+        "sig_hex": "160a1cb0dc9c0258cd0a7d23e94d8fa878bcb1925f2c64246b2dee1796bed5125ec6bc982a269b723e0668e540911a9a6a58921d6925e434ab10aa7940551a09"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 4,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "mixed_order",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-speccheck-5",
+      "input": {
+        "msg_hex": "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
+        "pubkey_hex": "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+        "sig_hex": "21122a84e0b5fca4052f5b1235c80a537878b38f3142356b2c2384ebad4668b7e40bc836dac0f71076f9abe3a53f9c03c1ceeeddb658d0030494ace586687405"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": 5,
+        "note": "",
+        "suite": "speccheck"
+      }
+    },
+    {
+      "category": "non_canonical_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-derived-noncanonical-R-1",
+      "input": {
+        "msg_hex": "616e79206d657373616765",
+        "pubkey_hex": "0100000000000000000000000000000000000000000000000000000000000000",
+        "sig_hex": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "noncanonical-R-1",
+        "note": "A = identity, R = identity encoded y = p + 1, S = 0",
+        "suite": "derived"
+      }
+    },
+    {
+      "category": "non_canonical_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-derived-noncanonical-R-2",
+      "input": {
+        "msg_hex": "616e79206d657373616765",
+        "pubkey_hex": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "sig_hex": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "noncanonical-R-2",
+        "note": "A and R = identity encoded y = p + 1, S = 0",
+        "suite": "derived"
+      }
+    },
+    {
+      "category": "small_order_A_and_R",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-derived-forged-identity",
+      "input": {
+        "msg_hex": "616e79206d657373616765",
+        "pubkey_hex": "0100000000000000000000000000000000000000000000000000000000000000",
+        "sig_hex": "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "forged-identity",
+        "note": "A = identity, R = identity, S = 0 (the forged credential signature)",
+        "suite": "derived"
+      }
+    },
+    {
+      "category": "s_ge_L",
+      "expected": {
+        "valid": false
+      },
+      "id": "ed25519-derived-honest-S-plus-L",
+      "input": {
+        "msg_hex": "617474657374697820656432353531392d706f6c69637920686f6e6573742031",
+        "pubkey_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b",
+        "sig_hex": "eacf6296a999d6eafb44537fc3ad2bb8a173306a53434af9cf3482185fce5f3826cc3e7ccdebfb3d448bbef97eaa96b7bbdb83caf3848757a8ab49021e804217"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "honest-S-plus-L",
+        "note": "honest-1 with S replaced by S + L",
+        "suite": "derived"
+      }
+    },
+    {
+      "category": "honest",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-derived-honest-1",
+      "input": {
+        "msg_hex": "617474657374697820656432353531392d706f6c69637920686f6e6573742031",
+        "pubkey_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b",
+        "sig_hex": "eacf6296a999d6eafb44537fc3ad2bb8a173306a53434af9cf3482185fce5f3839f8481fb388e9e56deec656a0b0b7a2bbdb83caf3848757a8ab49021e804207"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "honest-1",
+        "note": "signed by the fixed issuer key",
+        "suite": "derived"
+      }
+    },
+    {
+      "category": "honest",
+      "expected": {
+        "valid": true
+      },
+      "id": "ed25519-derived-honest-2",
+      "input": {
+        "msg_hex": "",
+        "pubkey_hex": "8022fe847be6106443a4030d74d390c8d9a91319b9f51526bc7c3d88a27c9b7b",
+        "sig_hex": "85ffbb8b47261aeaf3d4c389f22ef4da395e0b29006b3dfce9c7f75d571846d4d16aeb6fe6533399f5c53faf1da38b9291377b60a5c00001857127c3616c380b"
+      },
+      "kind": "ed25519_verify",
+      "source": {
+        "id": "honest-2",
+        "note": "empty message, fixed issuer key",
+        "suite": "derived"
+      }
+    }
+  ],
+  "version": 1
+}
