@@ -59,3 +59,8 @@ def test_migrate_reports_mismatch_with_exit_1(tmp_path, monkeypatch):
     r = CliRunner().invoke(cli, ["migrate", "--from", f"file://{src}", "--to", "memory"])
     assert r.exit_code == 1
     assert json.loads(r.output)["mismatches"] == ["default/audit.events: differs"]
+
+
+def test_migrate_never_echoes_a_query_password():
+    r = CliRunner().invoke(cli, ["migrate", "--from", "postgres://u@db/x?password=hunter2-query", "--to", "memory"])
+    assert r.exit_code == 2 and "hunter2-query" not in r.output

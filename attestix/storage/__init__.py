@@ -11,9 +11,10 @@ only accepted as ``env:NAME`` references; unknown backends or keys are errors.
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 from attestix.storage.repository import DEFAULT_TENANT, ConflictError, Repository
 from attestix.storage.file_repository import FileRepository
@@ -66,18 +67,53 @@ def default_repository() -> Repository:
     return config._repo()
 
 
-def redact(url: str) -> str:
-    """``url`` without its password, for messages and reports."""
+#: libpq conninfo ``password=...`` / ``sslpassword=...`` (quoted or bare).
+_CONNINFO_SECRET = re.compile(r"(?i)(\b\w*password\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)")
+
+
+def _secrets_in(url: str) -> list:
+    """Every password a Postgres URL or conninfo string carries: user info,
+    query parameters such as ``password`` or ``sslpassword``, conninfo pairs."""
+    text = str(url)
+    if "://" not in text:
+        return [m.group(2).strip("'") for m in _CONNINFO_SECRET.finditer(text)]
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(text)
+    except ValueError:
+        return [text]
+    found = [parts.password] if parts.password else []
+    found += [v for k, v in parse_qsl(parts.query, keep_blank_values=True) if "password" in k.lower() and v]
+    return found
+
+
+def redact(url: str) -> str:
+    """``url`` with every password replaced by ``***`` (user info, query
+    parameters, libpq conninfo pairs), for messages, ``describe()`` and reports."""
+    text = str(url)
+    if "://" not in text:
+        return _CONNINFO_SECRET.sub(lambda m: m.group(1) + "***", text)
+    try:
+        parts = urlsplit(text)
     except ValueError:
         return "(unparseable URL)"
-    if parts.password is None:
-        return url
-    host = parts.hostname or ""
-    if parts.port:
-        host = f"{host}:{parts.port}"
-    return urlunsplit((parts.scheme, f"{parts.username or ''}:***@{host}", parts.path, parts.query, ""))
+    netloc = parts.netloc
+    if parts.password is not None:
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        netloc = f"{parts.username or ''}:***@{host}"
+    query = "&".join(
+        pair.split("=", 1)[0] + "=***" if "password" in unquote(pair.split("=", 1)[0]).lower() else pair
+        for pair in parts.query.split("&")
+    ) if parts.query else ""
+    return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+
+
+def _scrubbed(message: str, url: str) -> str:
+    """An error message with any password from ``url`` taken out."""
+    for secret in _secrets_in(url):
+        message = message.replace(secret, "***")
+    return message
 
 
 def _settings_error(msg: str):
@@ -130,7 +166,7 @@ def select_repository(options: Optional[dict] = None, *, read_only: bool = False
         if not isinstance(table[key], bool):
             raise _settings_error(f"[storage] {key} must be true or false")
     url = table.get("url")
-    if url is not None and not url_from_env and urlsplit(str(url)).password is not None:
+    if url is not None and not url_from_env and _secrets_in(str(url)):
         raise _settings_error(f"[storage] url {redact(str(url))} holds a password; "
                               'set password = "env:NAME" (or ATTESTIX_STORAGE_URL) instead')
 
@@ -156,7 +192,7 @@ def select_repository(options: Optional[dict] = None, *, read_only: bool = False
         try:
             store = native.open_postgres(url, table.get("password"), table.get("schema"), table.get("ca_file"))
         except native.StorageError as e:
-            raise RuntimeError(f"postgres storage at {redact(url)}: {e}") from None
+            raise RuntimeError(_scrubbed(f"postgres storage at {redact(url)}: {e}", url)) from None
         return SqlRepository(store, name=redact(url))
 
     if not url:
@@ -184,10 +220,10 @@ def open_spec(spec: str, *, read_only: bool = False) -> Repository:
         return select_repository(dict(settings.section("storage", ALLOWED_KEYS, Path(spec))), read_only=read_only)
     if spec == "memory":
         return select_repository({"backend": "memory"}, read_only=read_only)
-    parts = urlsplit(spec)
-    if parts.password is not None:
+    if _secrets_in(spec):
         raise _settings_error(f"{redact(spec)}: do not put a password on the command line; "
                               'use a TOML file with password = "env:NAME"')
+    parts = urlsplit(spec)
     if parts.scheme == "file":
         return select_repository({"backend": "file", "path": parts.path or parts.netloc}, read_only=read_only)
     if parts.scheme == "sqlite":

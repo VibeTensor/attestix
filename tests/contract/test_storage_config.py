@@ -101,3 +101,40 @@ def test_postgres_tls_verify_full_needs_the_ca(monkeypatch):
     assert repo.get("identities", "a", id_field="agent_id")["agent_id"] == "a"
     with pytest.raises(RuntimeError, match="(?i)certificate|tls|unknown issuer"):
         select_repository(table)
+
+
+LEAK = "hunter2-leak"
+PASSWORD_FORMS = [
+    f"postgres://u@db.internal/x?password={LEAK}",
+    f"postgres://u@db.internal/x?sslmode=disable&sslpassword={LEAK}",
+    f"postgresql://u@db.internal/x?PassWord={LEAK}",
+    f"postgres://u:{LEAK}@db.internal/x",
+    f"host=db.internal user=u password={LEAK} dbname=x",
+    f"host=db.internal password = '{LEAK} with space' dbname=x",
+]
+
+
+@pytest.mark.parametrize("url", PASSWORD_FORMS)
+def test_literal_password_in_any_form_is_refused_and_never_echoed(url):
+    with pytest.raises(SettingsError) as e:
+        select_repository({"backend": "postgres", "url": url})
+    assert LEAK not in str(e.value)
+    assert LEAK not in storage.redact(url)
+    if "://" in url:
+        with pytest.raises(SettingsError) as e:
+            storage.open_spec(url)
+        assert LEAK not in str(e.value)
+
+
+@pytest.mark.parametrize("url", PASSWORD_FORMS)
+def test_password_from_the_environment_is_redacted_everywhere(url, monkeypatch):
+    import attestix_core.storage as native
+
+    monkeypatch.setenv("ATTESTIX_STORAGE", "postgres")
+    monkeypatch.setenv("ATTESTIX_STORAGE_URL", url)
+    monkeypatch.setattr(native, "open_postgres", lambda *a: (_ for _ in ()).throw(native.StorageError(f"bad {url}")))
+    with pytest.raises(RuntimeError) as e:
+        select_repository()
+    assert LEAK not in str(e.value)
+    monkeypatch.setattr(native, "open_postgres", lambda *a: object())
+    assert LEAK not in select_repository().describe()
