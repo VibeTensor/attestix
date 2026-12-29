@@ -195,8 +195,9 @@ def resolve_did(did: str, at=None, purpose: Optional[str] = None, current_key=No
         return _key_of(found) if found else None
     if current_key is not None and public_key_to_did_key(current_key) == did:
         return current_key
-    keys = {k for (p, d, _kid), k in _current.items() if d == did and (purpose is None or p == purpose)}
-    return keys.pop() if len(keys) == 1 else did_key_to_public_key(did)
+    keys = {public_key_to_bytes(k): k for (p, d, _kid), k in _current.items()
+            if d == did and (purpose is None or p == purpose)}
+    return next(iter(keys.values())) if len(keys) == 1 else did_key_to_public_key(did)
 
 
 def load(path: Optional[Path] = None, root: Optional[str] = None) -> Optional[List[dict]]:
@@ -244,8 +245,11 @@ def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, s
     if entries is None:
         if not did or did != current_did:
             return None
-        # The caller's own key (a hybrid needs both halves), else the did:key.
-        return current_key if current_key is not None else did_key_to_public_key(did)
+        # The caller's own key when it is this DID's (a hybrid needs both halves),
+        # else the did:key.
+        if current_key is not None and public_key_to_did_key(current_key) == did:
+            return current_key
+        return did_key_to_public_key(did)
     when = _when(at)
     if when is None:
         return None
