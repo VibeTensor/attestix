@@ -51,22 +51,22 @@ def test_hybrid_log_checkpoints_and_delegation(tmp_attestix):
     from attestix.services.provenance_service import ProvenanceService
 
     log = select_signer(purpose="log")
-    assert log.alg == "EdDSA+ML-DSA-65"
+    assert log.alg == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     agent = IdentityService().create_identity("pq-agent", "manual")["agent_id"]
     prov = ProvenanceService()
-    assert prov._signer.alg == "EdDSA+ML-DSA-65"
+    assert prov._signer.alg == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     prov.log_action(agent, "inference", input_summary="hybrid")
     prov.log_action(agent, "inference", input_summary="hybrid 2")
     trail = prov.verify_audit_trail(agent)
     assert trail["valid"] is True and trail["checkpoint"]["status"] == "verified", trail
     entry = next(e for e in prov.get_audit_trail(agent))
-    assert entry["alg"] == "EdDSA+ML-DSA-65"
+    assert entry["alg"] == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     assert len(base64.urlsafe_b64decode(entry["signature"])) == 64 + 3309
 
     d = DelegationService()
     tok = d.create_delegation("A", "B", ["read"])["token"]
     header = json.loads(base64.urlsafe_b64decode(tok.split(".")[0] + "=="))
-    assert header["alg"] == "EdDSA+ML-DSA-65"
+    assert header["alg"] == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     assert d.verify_delegation(tok)["valid"] is True
     h, p, sig = tok.split(".")
     raw = _segment(sig)
@@ -84,10 +84,10 @@ def test_a_verifier_without_pq_reports_unsupported(tmp_attestix, monkeypatch):
     monkeypatch.setattr(crypto, "SUPPORTED_ALGS", ("EdDSA", "ES256"))
     trail = prov.verify_audit_trail("pq-agent")
     assert trail["valid"] is False
-    assert any("Unsupported signature algorithm EdDSA+ML-DSA-65" in p for p in trail.get("problems", trail.get("issues", []))), trail
+    assert any("Unsupported signature algorithm attestix-hybrid-EdDSA+ML-DSA-65-v1" in p for p in trail.get("problems", trail.get("issues", []))), trail
     s = select_signer(purpose="log")
     assert crypto.signature_status(s.public_key(), s.sign_bytes(b"m"), b"m") == "unsupported"
-    monkeypatch.setattr(crypto, "SUPPORTED_ALGS", crypto.SUPPORTED_ALGS + ("EdDSA+ML-DSA-65",))
+    monkeypatch.setattr(crypto, "SUPPORTED_ALGS", crypto.SUPPORTED_ALGS + ("attestix-hybrid-EdDSA+ML-DSA-65-v1",))
     assert crypto.signature_status(s.public_key(), s.sign_bytes(b"m"), b"m") == "valid"
 
 
@@ -103,7 +103,7 @@ def test_rotation_from_classical_to_hybrid_keeps_old_tokens(tmp_attestix, monkey
     hybrid = select_signer(purpose="delegation", _check_history=False)
     history.rotate(classical, hybrid, ["delegation"])
     d2 = DelegationService()
-    assert d2._signer.alg == "EdDSA+ML-DSA-65"
+    assert d2._signer.alg == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     assert d2.verify_delegation(old)["valid"] is True
     assert d2.verify_delegation(d2.create_delegation("B", "C", ["read"], parent_token=old)["token"])["valid"] is True
 

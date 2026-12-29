@@ -40,11 +40,31 @@ fn safe_name(s: &str) -> Result<&str, KeyError> {
 }
 
 impl VaultTransit {
-    /// `version`: None pins the latest version at open time.
-    pub fn open(addr: &str, token: &str, key: &str, version: Option<u64>, wrap_key: Option<&str>) -> Result<VaultTransit, KeyError> {
+    /// `version`: None pins the latest version at open time. Plain `http://` is
+    /// allowed only to a loopback host unless `allow_http` is set: the token and
+    /// any data key would otherwise cross the network in clear.
+    pub fn open(
+        addr: &str,
+        token: &str,
+        key: &str,
+        version: Option<u64>,
+        wrap_key: Option<&str>,
+        allow_http: bool,
+    ) -> Result<VaultTransit, KeyError> {
         let addr = addr.trim_end_matches('/').to_string();
-        if !(addr.starts_with("https://") || addr.starts_with("http://")) {
-            return Err(KeyError::Invalid("Vault address must be an http(s) URL".into()));
+        if let Some(rest) = addr.strip_prefix("http://") {
+            let host = rest.split(['/', '?']).next().unwrap_or("");
+            let host = host.rsplit_once(':').map_or(host, |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) { h } else { host });
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            let loopback = host.eq_ignore_ascii_case("localhost")
+                || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+            if !(loopback || allow_http) {
+                return Err(KeyError::Invalid(
+                    "Vault address must be https:// (plain http only to a loopback host)".into(),
+                ));
+            }
+        } else if !addr.starts_with("https://") {
+            return Err(KeyError::Invalid("Vault address must be an https:// URL".into()));
         }
         safe_name(key)?;
         if let Some(w) = wrap_key {
@@ -156,5 +176,22 @@ impl KeyProvider for VaultTransit {
         STANDARD
             .decode(r["data"]["plaintext"].as_str().unwrap_or(""))
             .map_err(|_| KeyError::Invalid("Vault: plaintext is not base64".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_only_to_loopback_unless_opted_in() {
+        // Review finding 5: the token and data keys must not cross a network in clear.
+        let err = VaultTransit::open("http://vault.example:8200", "t", "k", None, None, false).unwrap_err();
+        assert!(matches!(&err, KeyError::Invalid(m) if m.contains("https")), "{err}");
+        // Loopback is allowed (it then fails to connect: nothing listens on port 9).
+        for addr in ["http://127.0.0.1:9", "http://localhost:9", "http://[::1]:9"] {
+            assert!(matches!(VaultTransit::open(addr, "t", "k", None, None, false), Err(KeyError::Unavailable(_))), "{addr}");
+        }
+        assert!(matches!(VaultTransit::open("http://vault.example:9", "t", "k", None, None, true), Err(KeyError::Unavailable(_))));
     }
 }

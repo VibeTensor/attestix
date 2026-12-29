@@ -108,7 +108,7 @@ class ProviderSigner(Signer):
 class HybridSigner(Signer):
     """A classical key (EdDSA or ES256) and an ML-DSA-65 key used together.
 
-    ``alg`` is ``EdDSA+ML-DSA-65`` or ``ES256+ML-DSA-65``; a signature is the
+    ``alg`` is ``attestix-hybrid-EdDSA+ML-DSA-65-v1`` or the ES256 one; a signature is the
     classical signature (64 bytes) followed by the ML-DSA-65 one, and verifies
     only if both do. The DID is the classical key's did:key; the key history
     records the whole key. Either provider failing makes signing fail.
@@ -122,7 +122,7 @@ class HybridSigner(Signer):
         from attestix.auth.crypto import RawPublicKey, public_key_to_bytes
 
         self._classical, self._pq = classical, pq
-        self._alg = f"{classical.alg}+ML-DSA-65"
+        self._alg = f"attestix-hybrid-{classical.alg}+ML-DSA-65-v1"  # not an IETF composite (docs/keys.md)
         self._public = RawPublicKey(self._alg, public_key_to_bytes(classical.public_key())
                                     + public_key_to_bytes(pq.public_key()))
         self.purpose = purpose

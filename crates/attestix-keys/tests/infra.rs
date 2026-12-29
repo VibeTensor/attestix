@@ -27,7 +27,7 @@ fn vault_transit_conformance() {
     };
     vault_setup(&addr, &token);
     for (key, alg) in [("atx-ed", Algorithm::EdDSA), ("atx-p256", Algorithm::ES256)] {
-        let v = VaultTransit::open(&addr, &token, key, None, Some("atx-wrap")).unwrap();
+        let v = VaultTransit::open(&addr, &token, key, None, Some("atx-wrap"), true).unwrap();
         let info = v.describe();
         assert_eq!(info.algorithm, alg);
         assert_eq!(info.provider, "vault-transit");
@@ -47,15 +47,15 @@ fn vault_transit_conformance() {
         let _ = ureq::post(&format!("{addr}/v1/transit/keys/{key}/rotate")).set("X-Vault-Token", &token).call();
         let sig = v.sign(b"after rotate").unwrap();
         assert!(verify(&pk, b"after rotate", &sig));
-        let latest = VaultTransit::open(&addr, &token, key, None, None).unwrap();
+        let latest = VaultTransit::open(&addr, &token, key, None, None, true).unwrap();
         assert_ne!(latest.public_key(), pk, "a fresh open pins the new version");
     }
-    match VaultTransit::open(&addr, "wrong-token", "atx-ed", None, None) {
+    match VaultTransit::open(&addr, "wrong-token", "atx-ed", None, None, true) {
         Err(KeyError::Auth(m)) => assert!(!m.contains("wrong-token")),
         other => panic!("expected auth error, got {:?}", other.err()),
     }
     // Provider down: signing fails, no fallback.
-    match VaultTransit::open("http://127.0.0.1:9", &token, "atx-ed", None, None) {
+    match VaultTransit::open("http://127.0.0.1:9", &token, "atx-ed", None, None, false) {
         Err(KeyError::Unavailable(_)) => {}
         other => panic!("expected unavailable, got {:?}", other.err()),
     }

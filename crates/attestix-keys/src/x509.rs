@@ -133,15 +133,6 @@ pub fn resolve(did: &str, chain: &[Vec<u8>], roots: &[Vec<u8>], unix_time: u64) 
             _ => return Err(bad("hash must be sha256, sha384 or sha512")),
         })
     };
-    let mut pinned = false;
-    for ca in &chain[1..] {
-        if URL_SAFE_NO_PAD.encode(digest(ca)?) == *fp {
-            pinned = true;
-        }
-    }
-    if !pinned {
-        return Err(bad("no CA certificate in the chain matches the DID fingerprint"));
-    }
     let leaf = Certificate::from_der(&chain[0]).map_err(|_| bad("leaf is not a DER certificate"))?;
     let eku: Vec<ObjectIdentifier> = extension::<ExtendedKeyUsage>(&leaf)?.map(|e| e.0).unwrap_or_default();
 
@@ -198,7 +189,12 @@ pub fn resolve(did: &str, chain: &[Vec<u8>], roots: &[Vec<u8>], unix_time: u64) 
     // Chain validation to the verifier's roots, never to a root the chain brings.
     let ders: Vec<CertificateDer> = chain.iter().map(|c| CertificateDer::from(c.as_slice())).collect();
     let root_ders: Vec<CertificateDer> = roots.iter().map(|c| CertificateDer::from(c.as_slice())).collect();
-    let anchors: Vec<_> = root_ders.iter().filter_map(|d| webpki::anchor_from_trusted_cert(d).ok()).collect();
+    // Keep which root each anchor came from, to hash the anchor of the verified path.
+    let (anchor_roots, anchors): (Vec<usize>, Vec<_>) = root_ders
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| webpki::anchor_from_trusted_cert(d).ok().map(|a| (i, a)))
+        .unzip();
     if anchors.is_empty() {
         return Err(bad("no usable trust root"));
     }
@@ -208,16 +204,35 @@ pub fn resolve(did: &str, chain: &[Vec<u8>], roots: &[Vec<u8>], unix_time: u64) 
         .unwrap_or("1.3.6.1.5.5.7.3.3");
     let usage = EKUS.iter().find(|(d, _)| *d == usage_oid).map(|(_, b)| *b)
         .ok_or_else(|| KeyError::Unsupported(format!("did:x509: EKU {usage_oid} is not in the supported list")))?;
-    ee.verify_for_usage(
-        webpki::ALL_VERIFICATION_ALGS,
-        &anchors,
-        &ders[1..],
-        UnixTime::since_unix_epoch(std::time::Duration::from_secs(unix_time)),
-        webpki::KeyUsage::required_if_present(usage),
-        None,
-        None,
-    )
-    .map_err(|e| bad(format!("chain does not validate to a trusted root: {e:?}")))?;
+    let path = ee
+        .verify_for_usage(
+            webpki::ALL_VERIFICATION_ALGS,
+            &anchors,
+            &ders[1..],
+            UnixTime::since_unix_epoch(std::time::Duration::from_secs(unix_time)),
+            webpki::KeyUsage::required_if_present(usage),
+            None,
+            None,
+        )
+        .map_err(|e| bad(format!("chain does not validate to a trusted root: {e:?}")))?;
+    // The pinned CA must be on the path webpki verified (an intermediate or its
+    // trust anchor), not merely somewhere in the chain the presenter sent.
+    let anchor_der = anchors
+        .iter()
+        .position(|a| std::ptr::eq(a, path.anchor()))
+        .map(|i| roots[anchor_roots[i]].clone())
+        .ok_or_else(|| bad("verified path has no known trust anchor"))?;
+    let mut on_path: Vec<Vec<u8>> = path.intermediate_certificates().map(|c| c.der().to_vec()).collect();
+    on_path.push(anchor_der);
+    let mut pinned = false;
+    for ca in &on_path {
+        if URL_SAFE_NO_PAD.encode(digest(ca)?) == *fp {
+            pinned = true;
+        }
+    }
+    if !pinned {
+        return Err(bad("no CA certificate on the verified path matches the DID fingerprint"));
+    }
 
     let pk = leaf_key(&leaf)?;
     let jwk = match pk.algorithm {

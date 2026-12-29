@@ -53,7 +53,16 @@ MLDSA65_MULTICODEC_PREFIX = bytes([0x91, 0x24])
 EDDSA = "EdDSA"
 ES256 = "ES256"
 MLDSA65 = "ML-DSA-65"
-HYBRIDS = ("EdDSA+ML-DSA-65", "ES256+ML-DSA-65")
+# Attestix-only hybrid labels: classical || ML-DSA-65 over the same message, not
+# the IETF composite construction (RFC 10073), so not its identifiers.
+HYBRIDS = ("attestix-hybrid-EdDSA+ML-DSA-65-v1", "attestix-hybrid-ES256+ML-DSA-65-v1")
+#: Names written by 0.7.0 development builds; read as the current labels.
+ALG_ALIASES = {"EdDSA+ML-DSA-65": HYBRIDS[0], "ES256+ML-DSA-65": HYBRIDS[1]}
+
+
+def canonical_alg(alg):
+    """The current name of an algorithm identifier (aliases resolved)."""
+    return ALG_ALIASES.get(alg, alg)
 #: Algorithms this verifier checks. Anything else is reported "unsupported",
 #: never valid (a verifier built without post-quantum support drops the last three).
 SUPPORTED_ALGS = (EDDSA, ES256, MLDSA65) + HYBRIDS
@@ -66,6 +75,7 @@ class RawPublicKey:
     __slots__ = ("alg", "raw")
 
     def __init__(self, alg: str, raw: bytes):
+        alg = canonical_alg(alg)
         if attestix_core.key_alg(raw) != alg:
             raise ValueError(f"not a valid {alg} public key")
         self.alg, self.raw = alg, bytes(raw)
@@ -78,7 +88,7 @@ class RawPublicKey:
 
     def classical(self):
         """The classical half of a hybrid key (its DID is the hybrid's DID)."""
-        cls = self.alg.split("+")[0]
+        cls = EDDSA if self.alg == HYBRIDS[0] else ES256
         return public_key_from_alg_bytes(cls, self.raw[: len(self.raw) - 1952])
 
 
@@ -122,6 +132,7 @@ def public_key_from_alg_bytes(alg: str, key_bytes: bytes):
         return public_key_from_bytes(key_bytes)
     if alg == ES256:
         return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key_bytes)
+    alg = canonical_alg(alg)
     if alg == MLDSA65 or alg in HYBRIDS:
         return RawPublicKey(alg, key_bytes)
     raise ValueError(f"unsupported algorithm {alg!r}; expected EdDSA, ES256, ML-DSA-65 or a hybrid")

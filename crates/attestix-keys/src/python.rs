@@ -118,10 +118,18 @@ fn seal_secret(py: Python<'_>, alg_name: &str, raw: Vec<u8>, password: String) -
 }
 
 #[pyfunction]
-#[pyo3(signature = (addr, token, key, version=None, wrap_key=None))]
-fn vault_transit(py: Python<'_>, addr: &str, token: String, key: &str, version: Option<u64>, wrap_key: Option<&str>) -> PyResult<PyKey> {
+#[pyo3(signature = (addr, token, key, version=None, wrap_key=None, allow_http=false))]
+fn vault_transit(
+    py: Python<'_>,
+    addr: &str,
+    token: String,
+    key: &str,
+    version: Option<u64>,
+    wrap_key: Option<&str>,
+    allow_http: bool,
+) -> PyResult<PyKey> {
     let token = zeroize::Zeroizing::new(token);
-    py.detach(|| vault::VaultTransit::open(addr, &token, key, version, wrap_key)).map(wrap).map_err(e)
+    py.detach(|| vault::VaultTransit::open(addr, &token, key, version, wrap_key, allow_http)).map(wrap).map_err(e)
 }
 
 #[pyfunction]

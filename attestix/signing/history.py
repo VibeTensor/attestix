@@ -160,26 +160,44 @@ _cache: dict = {}
 _current: dict = {}
 
 
+def signer_kid(signer) -> str:
+    return getattr(signer, "kid", None) or _thumbprint(signer.public_key())
+
+
 def register_current(purpose: str, signer) -> None:
     """Remember the key a selected signer uses for ``purpose`` (in process), so a
-    hybrid key, which a did:key cannot carry, is known without a history."""
-    _current[(purpose, signer.did)] = signer.public_key()
+    hybrid key, which a did:key cannot carry, is known without a history. Keyed
+    by key id too: a hybrid shares its classical key's DID."""
+    _current[(purpose, signer.did, signer_kid(signer))] = signer.public_key()
 
 
-def resolve_did(did: str):
-    """The public key for one of this server's DIDs: the key history entry or
-    the key of a selected signer (hybrids), else the did:key itself."""
-    try:
-        entries = load(root=_root()) or []
-    except KeyHistoryError:
-        entries = []
-    for e in reversed(entries):
-        if e["did"] == did:
-            return _key_of(e)
-    for (_p, d), key in _current.items():
-        if d == did:
-            return key
-    return did_key_to_public_key(did)
+def resolve_did(did: str, at=None, purpose: Optional[str] = None, current_key=None):
+    """The public key of one of this server's DIDs, chosen by purpose and time.
+
+    With a key history: the entry for ``did`` valid for ``purpose`` at ``at``
+    (the newest one when ``at`` is None); None when no entry fits, never the
+    bare did:key (a hybrid shares its classical DID). Without one:
+    ``current_key`` when it is this DID's, else a single in-process signer key
+    for (purpose, DID), else the did:key itself. Raises KeyHistoryError when the
+    history does not verify.
+    """
+    entries = load(root=_root()) or []
+    if any(e["did"] == did for e in entries):
+        when = _when(at) if at is not None else None
+        if at is not None and when is None:
+            return None
+        found = None
+        for e, p, start, end in _windows(entries):
+            if e["did"] != did or (purpose and p != purpose):
+                continue
+            if when is None or (start <= when and (end is None or when < end)):
+                found = e
+        return _key_of(found) if found else None
+    if current_key is not None and public_key_to_did_key(current_key) == did:
+        return current_key
+    keys = {public_key_to_bytes(k): k for (p, d, _kid), k in _current.items()
+            if d == did and (purpose is None or p == purpose)}
+    return next(iter(keys.values())) if len(keys) == 1 else did_key_to_public_key(did)
 
 
 def load(path: Optional[Path] = None, root: Optional[str] = None) -> Optional[List[dict]]:
@@ -201,12 +219,10 @@ def load(path: Optional[Path] = None, root: Optional[str] = None) -> Optional[Li
 
 
 def _root() -> Optional[str]:
-    try:
-        from attestix import settings
+    # A broken [keys] table is an error, never a silently dropped pin.
+    from attestix import settings
 
-        return settings.section("keys", _allowed_keys()).get("history_root")
-    except Exception:
-        return None
+    return settings.section("keys", _allowed_keys()).get("history_root")
 
 
 def _allowed_keys():
@@ -215,7 +231,8 @@ def _allowed_keys():
     return KEYS_TABLE_KEYS
 
 
-def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, slack_seconds: int = 0):
+def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, slack_seconds: int = 0,
+                current_key=None):
     """The public key of ``did`` if it was this server's ``purpose`` key at ``at``.
 
     ``slack_seconds`` widens ``at`` to an interval for coarse (bucketed) times.
@@ -228,7 +245,11 @@ def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, s
     if entries is None:
         if not did or did != current_did:
             return None
-        return _current.get((purpose, did)) or did_key_to_public_key(did)
+        # The caller's own key when it is this DID's (a hybrid needs both halves),
+        # else the did:key.
+        if current_key is not None and public_key_to_did_key(current_key) == did:
+            return current_key
+        return did_key_to_public_key(did)
     when = _when(at)
     if when is None:
         return None
@@ -298,7 +319,9 @@ def rotate(old_signer, new_signer, purposes=PURPOSES, at: Optional[datetime] = N
             genesis = _entry(old_signer, 0, None, PURPOSES, LEGACY_START, None)
             genesis["signatures"] = {genesis["kid"]: old_signer.sign(genesis)}
             entries.append(genesis)
-        old = next((e for e in entries if e["did"] == old_signer.did), None)
+        # By key id, newest first: a hybrid and its classical key share one DID.
+        old_kid = signer_kid(old_signer)
+        old = next((e for e in reversed(entries) if e["kid"] == old_kid), None)
         if old is None:
             raise KeyHistoryError("the outgoing key is not in the key history")
         when = (at or datetime.now(timezone.utc)).isoformat()

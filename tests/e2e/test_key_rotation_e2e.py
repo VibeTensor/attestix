@@ -35,6 +35,7 @@ def _new_key_ref(tmp, monkeypatch):
                 pass
         monkeypatch.setenv("VAULT_ADDR", addr)
         monkeypatch.setenv("VAULT_TOKEN", token)
+        monkeypatch.setenv("ATTESTIX_VAULT_ALLOW_HTTP", "1")  # dev server on a test network
         return f"vault-transit://{name}", "vault-transit"
     print("NOTE: no Vault configured; key B is a second local key file")
     monkeypatch.setenv("ATTESTIX_KEY_PASSWORD", PW)
