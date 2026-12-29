@@ -43,6 +43,18 @@ All backends pass the same conformance suite (`tests/contract/`).
 5. Stable scan cursors: a cursor names the last record returned (its sequence number in SQL and object storage, its id in the file backend), so deleting or updating records between pages returns every surviving record exactly once. File backend limit: if every record of a page and the record after it are deleted between two calls, the cursor falls back to the old position.
 6. Erasure: an erased record is no longer readable through the backend, including journal lines and folded copies (see the limits below for the backend's own history).
 
+## Deployment: one host or several
+
+| Backend | Several processes on one host | Several hosts (replicas) | Pre-action check state (decision chain, approvals, budgets, revocations) |
+|---|---|---|---|
+| `postgres` | yes | yes | in the database (`policy` ledger): one chain for all replicas, checked under a Postgres advisory lock and written as one conditional transaction; a second use of an approval is refused by a unique index, a budget row only moves if unchanged since read and within its limit |
+| `s3`, `azure`, `gcs` with conditional writes | yes | yes | in the bucket (`policy` document), each write conditional on the object version read, under the store's lease. Every decision rewrites the ledger object: for low decision rates only. With `single_writer = true` (no conditional writes) run exactly one writer; the instance logs a warning |
+| `sqlite` | yes | no | local files next to `decisions.jsonl` (OS file lock); the instance warns when it sees other hosts on the same log |
+| `file` (default) | yes | no (no shared or network file systems) | the same local files |
+| `memory` | one process | no | the same local files |
+
+Run several replicas only on Postgres (or object storage at low rates). On SQLite and files, replicas on several hosts do not share approvals or budgets.
+
 ## Concurrency and cost
 
 1. Locks. The file backend has one lock per data directory: every write, from any thread or process, waits for it. SQLite, Postgres and object storage take no global lock: `storage_transaction()` without a scope is free there, and every write is a compare-and-set instead: chain appends check the head they read, record updates replace a record only if it is still exactly as read (`swap`), and inserts that must be unique (a status-list index, an idempotency key, one compliance profile per agent) fail if the record already exists. A writer that loses re-reads and retries with a jittered backoff, so nothing is lost and no chain forks. A named scope (`storage_transaction("job:x")`) is still an exclusive lock across processes (a Postgres advisory lock, a SQLite lock file, an object-store lease) for callers that need one.

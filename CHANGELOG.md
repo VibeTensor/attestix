@@ -50,6 +50,7 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - Records for EU AI Act Article 9 (risk management), Article 72 (post-market monitoring plan) and Article 73 (incident procedure, serious incidents with report deadlines and overdue alerts).
 
 ### Security (independent review of the integrated branch)
+- Several replicas: on Postgres and object storage the pre-action check keeps one shared ledger (decision chain, single-use approvals with a unique index, budget rows updated conditionally, approvals, revocations, effect keys) in the database or bucket, so replicas on several hosts share approvals and budgets; file and SQLite stay single-host and say so in the log (`docs/storage.md`, Deployment).
 - Decision log, approvals, revocations and budgets are locked with an OS file lock on the log's directory whatever the storage backend; before, only the file backend serialised them, so on SQLite, Postgres, object storage and memory one approval could allow several calls, a budget could be overspent and concurrent appends forked the log.
 - CrewAI hook fails closed: any error (a signer or KMS outage, a storage failure) blocks the tool instead of reaching CrewAI, which swallows hook exceptions. Any failure to write the decision record now refuses the call on every surface.
 - Rule conditions compare JSON types strictly (`"true"` no longer dodges a deny on `true`); MCP Guard validates arguments against the upstream `inputSchema` and CrewAI against the tool's `args_schema` before the check.

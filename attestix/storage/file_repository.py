@@ -162,6 +162,7 @@ _FILE_ATTRS = {
     "anchors": "ANCHORS_FILE",
     "audit": "AUDIT_FILE",
     "idempotency": "IDEMPOTENCY_FILE",
+    "policy": "POLICY_FILE",
 }
 
 _THREAD_LOCK = RLock()

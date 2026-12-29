@@ -44,6 +44,11 @@ DOCUMENTS: Dict[str, dict] = {
     "audit": {"events": []},
     # v0.4.0 US3: idempotency keys (24h TTL).
     "idempotency": {"keys": []},
+    # 0.7.0: the pre-action check's shared ledger on multi-host backends
+    # (Postgres, object storage): the signed decision chain, single-use approval
+    # ids, budget totals, handed-over approvals, revocations and effect keys.
+    "policy": {"decisions": [], "approval_uses": [], "budgets": [], "stored_approvals": [],
+               "revocations": [], "effect_keys": []},
 }
 
 #: Collection -> (document, list key).
@@ -72,6 +77,13 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     "delegation_revoked_ids": ("delegations", "revoked_ids"),
     # Revoked VC 2.0 status list indexes (scalar rows).
     "status_list_revoked": ("status_list", "revoked"),
+    # 0.7.0: the pre-action check's shared ledger (multi-host backends only).
+    "policy_decisions": ("policy", "decisions"),
+    "policy_approval_uses": ("policy", "approval_uses"),
+    "policy_budgets": ("policy", "budgets"),
+    "policy_stored_approvals": ("policy", "stored_approvals"),
+    "policy_revocations": ("policy", "revocations"),
+    "policy_effect_keys": ("policy", "effect_keys"),
 }
 
 #: (document, list key) -> the field a row is looked up by ("" = the row itself,
@@ -97,6 +109,12 @@ ROW_IDS: Dict[Tuple[str, str], str] = {
     ("audit", "events"): "event_id",
     ("audit", "checkpoints"): "tenant_id",
     ("idempotency", "keys"): "key",
+    ("policy", "decisions"): "id",
+    ("policy", "approval_uses"): "id",
+    ("policy", "budgets"): "jti",
+    ("policy", "stored_approvals"): "id",
+    ("policy", "revocations"): "rev",
+    ("policy", "effect_keys"): "id",
 }
 
 

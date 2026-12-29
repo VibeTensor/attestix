@@ -55,6 +55,16 @@ logger = logging.getLogger("attestix.policy")
 METRICS = defaultdict(int)
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def metrics() -> dict:
     return dict(METRICS)
 
@@ -241,6 +251,8 @@ class PolicyService:
             allow_unrecorded = os.environ.get("ATTESTIX_POLICY_ALLOW_UNRECORDED") == "1"
         self._allow_unrecorded = bool(allow_unrecorded)
         self._index: Optional[_Index] = None
+        self._ledgers: dict = {}  # repository id -> shared ledger or None
+        self._announced = False
         self._effect_keys: dict = {}  # decision id -> SHA-256 of its effect token
         # Human-facing alerts, outside anything the model writes (see notifiers_from_env).
         self._notifiers = list(notifiers) if notifiers is not None else notifiers_from_env()
@@ -252,6 +264,47 @@ class PolicyService:
     def log_path(self) -> Path:
         return self._log_path or Path(config.DATA_DIR) / "decisions.jsonl"
 
+    def _ledger(self) -> Optional[_SharedLedger]:
+        """The shared ledger when the storage backend is shared between hosts
+        (Postgres, object storage) and no local ``log_path`` was given; else
+        None: the local files next to the log (file, SQLite and memory backends
+        are single-host)."""
+        if self._log_path is not None:
+            return None
+        repo = config._repo()
+        key = id(repo)
+        if key not in self._ledgers:
+            self._ledgers = {key: _ledger_for(repo)}
+        return self._ledgers[key]
+
+    def _announce_local(self) -> None:
+        """Once per instance: say that the local decision state is single-host,
+        louder when other processes or hosts use the same log."""
+        if self._announced:
+            return
+        self._announced = True
+        import socket
+        reg = self.log_path.with_name(self.log_path.stem + ".processes.jsonl")
+        me = {"host": socket.gethostname(), "pid": os.getpid(), "time": int(time.time())}
+        try:
+            self._append_line(reg, json.dumps(me), sync=False)
+            rows = [json.loads(x) for x in self._lines(reg)[-500:]]
+        except (OSError, ValueError):
+            return
+        recent = [r for r in rows if me["time"] - r.get("time", 0) < 86400]
+        hosts = sorted({r.get("host") for r in recent} - {me["host"]})
+        others = {r.get("pid") for r in recent if r.get("host") == me["host"] and r.get("pid") != me["pid"]}
+        alive = [p for p in others if isinstance(p, int) and _alive(p)]
+        if hosts:
+            logger.warning("pre-action check: the decision log %s is used from several hosts (%s): the file, SQLite "
+                           "and memory backends keep approvals and budgets per host, so a replay or a budget "
+                           "overrun across hosts is not stopped. Use Postgres for several replicas.",
+                           self.log_path, ", ".join([me["host"], *hosts]))
+        elif alive:
+            logger.warning("pre-action check: %d other process(es) on this host use the decision log %s; that is "
+                           "safe on one host (an OS file lock), but this backend is single-host: use Postgres "
+                           "for replicas on several hosts.", len(alive), self.log_path)
+
     def _log_lock(self):
         """Exclusive lock for the decision log and its approvals and revocations,
         across threads and processes, whatever the storage backend: they are
@@ -259,6 +312,10 @@ class PolicyService:
         the backend's transaction (which takes no lock on SQL and object
         backends), makes check-and-append, single-use approvals and budgets
         atomic. Per host: hosts that share a database do not share this log."""
+        ledger = self._ledger()
+        if ledger is not None:
+            return ledger.lock()
+        self._announce_local()
         from attestix.storage.file_repository import dir_lock
         return dir_lock(self.log_path.parent)
 
@@ -272,7 +329,11 @@ class PolicyService:
             return False
         want = hashlib.sha256(token.encode("utf-8")).hexdigest()
         have = self._effect_keys.get(eid)
-        if have is None:
+        ledger = self._ledger()
+        if have is None and ledger is not None:
+            row = ledger.find("effect_keys", {"id": eid})
+            have = (row or {}).get("key")
+        if have is None and ledger is None:
             # Another process of the same enforcement point (a CLI run, a hook).
             # ponytail: linear scan of a small file; index it if pending decisions pile up.
             for line in self._lines(self._effect_key_path):
@@ -295,6 +356,20 @@ class PolicyService:
         read: the check costs the same at 10 records or 100,000. A log that
         shrank, or whose last known line changed, is read again from the start.
         """
+        ledger = self._ledger()
+        if ledger is not None:
+            idx = self._index if self._index is not None and self._index.path is ledger else _Index(ledger)
+            if ledger.head() < idx.cursor:
+                idx = _Index(ledger)  # the ledger was restored or cut: read it again
+            while True:
+                rows = ledger.rows_after(idx.cursor)
+                if not rows:
+                    break
+                for pos, rec in rows:
+                    idx.add(rec, json.dumps(rec, separators=(",", ":")).encode("utf-8"))
+                    idx.cursor = pos
+            self._index = idx
+            return idx
         path = self.log_path
         idx = self._index if self._index is not None and self._index.path == path else _Index(path)
         size = path.stat().st_size if path.exists() else 0
@@ -330,6 +405,8 @@ class PolicyService:
         lock is released and before the decision is returned, so the record is
         on disk before the call can run, while concurrent callers' fsyncs
         overlap instead of queueing behind the lock."""
+        if self._ledger() is not None:
+            return  # the database or object store committed the write durably
         fd = os.open(str(self.log_path), os.O_WRONLY | os.O_APPEND)
         try:
             os.fsync(fd)
@@ -344,20 +421,56 @@ class PolicyService:
 
     def records(self) -> list:
         # A torn or edited line raises here, so nothing is appended after it.
+        ledger = self._ledger()
+        if ledger is not None:
+            out, cursor = [], 0
+            while True:
+                rows = ledger.rows_after(cursor)
+                if not rows:
+                    return out
+                out += [r for _, r in rows]
+                cursor = rows[-1][0]
         return [json.loads(ln) for ln in self._lines(self.log_path)]
 
     @staticmethod
     def record_hash(record: dict) -> str:
         return attestix_core.decision_record_hash(json.dumps(record))
 
-    def _append(self, idx: "_Index", body: dict) -> dict:
+    def _append(self, idx: "_Index", body: dict, effect_key: Optional[dict] = None,
+                limits: Optional[dict] = None) -> dict:
         rec = {"typ": RECORD_TYP, **body, "seq": idx.seq, "prev": idx.head,
                "time": int(self._clock()),
                "signed_by": {"did": self.operator_did, "role": "operator", "alg": self._alg}}
         sig = self._sign(attestix_core.decision_signing_bytes(json.dumps(rec)))
         rec["sig"] = cd._b64(sig)
         line = json.dumps(rec, separators=(",", ":"))
+        ledger = self._ledger()
+        if ledger is not None:
+            # One conditional write: the chain head read, a new approval id, each
+            # budget row as read and within its limit, and the effect key.
+            ops, guards = [["append", "decisions", rec]], [("decisions", idx.cursor)]
+            if rec.get("kind") == "decision" and rec.get("result") == "allow":
+                if rec.get("approval"):
+                    aid = rec["approval"]["id"]
+                    ops.append(["add_unique", "approval_uses", {"id": aid}, {"id": aid, "decision": rec["id"]}])
+                b_ops, b_guards = ledger.budget_ops(rec.get("charges", []), limits or {}, +1)
+                ops += b_ops
+                guards += b_guards
+            elif rec.get("kind") == "effect" and rec.get("outcome") == "not_run":
+                dec = idx.open.get(rec.get("decision_id")) or {}
+                b_ops, b_guards = ledger.budget_ops(dec.get("charges", []), {}, -1)
+                ops += b_ops
+                guards += b_guards
+            if effect_key is not None:
+                ops.append(["append", "effect_keys", effect_key])
+            ledger.write(ops, guards)
+            raw = line.encode("utf-8")
+            idx.add(rec, raw)
+            idx.cursor = ledger.head()
+            return rec
         self._append_line(self.log_path, line, sync=False)
+        if effect_key is not None:
+            self._append_line(self._effect_key_path, json.dumps(effect_key), sync=False)
         raw = line.encode("utf-8")
         idx.add(rec, raw)
         idx.size += len(raw) + 1
@@ -365,7 +478,10 @@ class PolicyService:
 
     def verify_log(self, operators: Optional[list] = None) -> dict:
         """Offline check of the whole log with the operators' did:keys."""
-        text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
+        if self._ledger() is not None:
+            text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in self.records())
+        else:
+            text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
         ops = operators or self._trust["operators"] or [self.operator_did]
         return json.loads(attestix_core.decision_log_verify(text, list(ops)))
 
@@ -374,9 +490,14 @@ class PolicyService:
         its signer may revoke the hop it names."""
         if not isinstance(statement, str) or len(statement) > 4096 or statement.count(".") != 2:
             raise ValueError("a revocation is a compact JWS of at most 4096 characters")
+        rev = cd.claims(statement).get("rev")
+        ledger = self._ledger()
         with self._log_lock():
-            self._append_line(self._revocation_path, statement)
-        return {"stored": True, "rev": cd.claims(statement).get("rev")}
+            if ledger is not None:
+                ledger.write([["append", "revocations", {"rev": rev, "statement": statement}]], [])
+            else:
+                self._append_line(self._revocation_path, statement)
+        return {"stored": True, "rev": rev}
 
     @property
     def _approval_path(self) -> Path:
@@ -396,8 +517,12 @@ class PolicyService:
         bnd = cd.claims(approval["state"]).get("bnd")
         if not isinstance(bnd, dict):
             raise ValueError("the approval does not name a call")
+        ledger = self._ledger()
         with self._log_lock():
-            self._append_line(self._approval_path, json.dumps(approval, separators=(",", ":")))
+            if ledger is not None:
+                ledger.write([["append", "stored_approvals", dict(approval)]], [])
+            else:
+                self._append_line(self._approval_path, json.dumps(approval, separators=(",", ":")))
         return {"stored": True, "id": approval["id"], "binding": bnd}
 
     def _stored_approval(self, binding: dict) -> Optional[dict]:
@@ -405,9 +530,12 @@ class PolicyService:
         else the newest used one (so a replay is reported as approval_used)."""
         # ponytail: linear scan of a small file; index by binding if approvals pile up.
         matches = []
-        for line in self._lines(self._approval_path):
+        ledger = self._ledger()
+        stored = ledger.rows("stored_approvals") if ledger is not None else [
+            line for line in self._lines(self._approval_path)]
+        for line in stored:
             try:
-                ap = json.loads(line)
+                ap = line if isinstance(line, dict) else json.loads(line)
                 if cd.claims(ap["state"]).get("bnd") == binding:
                     matches.append(ap)
             except (ValueError, KeyError, TypeError):
@@ -419,6 +547,9 @@ class PolicyService:
         return (fresh or matches)[-1]
 
     def revocation_statements(self) -> list:
+        ledger = self._ledger()
+        if ledger is not None:
+            return [r["statement"] for r in ledger.rows("revocations") if isinstance(r.get("statement"), str)]
         return self._lines(self._revocation_path)
 
     def _revocations(self) -> list:
@@ -500,13 +631,26 @@ class PolicyService:
                 idx = self._sync()
                 outcome, reason = self._stateful_checks(idx, body, extra, outcome, reason)
                 body.update(result=outcome, reason_code=reason)
-                rec = self._append(idx, body)
-                token = None
-                if eid in idx.open:
+                token = key = None
+                if outcome == "allow" or mode == "record_only":  # the decisions the index keeps open
                     token = secrets.token_urlsafe(24)
                     key = hashlib.sha256(token.encode("utf-8")).hexdigest()
-                    self._append_line(self._effect_key_path, json.dumps({"id": eid, "key": key}), sync=False)
-                    if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the file
+                limits = {b["jti"]: b["value"] for b in extra.get("budgets") or []}
+                try:
+                    rec = self._append(idx, body, {"id": eid, "key": key} if key else None, limits)
+                except _OverBudget:
+                    # The shared budget row (another host's charge) says no: refuse.
+                    body.pop("approval", None)
+                    body.pop("charges", None)
+                    outcome, reason = "deny", "over_budget"
+                    body.update(result=outcome, reason_code=reason)
+                    token = key = None
+                    if mode == "record_only":
+                        token = secrets.token_urlsafe(24)
+                        key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                    rec = self._append(idx, body, {"id": eid, "key": key} if key else None, limits)
+                if key:
+                    if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the store
                         self._effect_keys.clear()
                     self._effect_keys[eid] = key
             self._flush()
@@ -769,6 +913,84 @@ class PolicyService:
             decision=dec["id"], trace_id=trace_id, span_id=span_id, parent_entry=parent_entry)
 
 
+class _SharedLedger:
+    """The decision log and its state in a multi-host storage backend.
+
+    Postgres and object storage: every replica that uses the same database or
+    bucket shares one signed decision chain, one set of used approvals, one
+    budget total per delegation hop, and the handed-over approvals, revocations
+    and effect keys. A decision is checked and written under the backend's named
+    lock (a Postgres advisory lock, an object-store lease) and written as one
+    conditional write: the chain head must be the one read, the approval id is
+    inserted only if new (a unique index in the database), and each budget row
+    is replaced only if unchanged since it was read and only within its limit.
+    """
+
+    TENANT = "default"
+    DOC = "policy"
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    def describe(self) -> str:
+        return f"{self.repo.describe()} (policy ledger)"
+
+    def lock(self):
+        return self.repo.transaction("attestix-policy-ledger")
+
+    def head(self) -> int:
+        return self.repo._last(self.TENANT, self.DOC, "decisions")[1]
+
+    def rows_after(self, cursor: int, limit: int = 1000) -> list:
+        return self.repo._scan(self.TENANT, self.DOC, "decisions", cursor, limit)
+
+    def rows(self, key: str) -> list:
+        """Every row of one ledger list (that list only, not the whole document)."""
+        out, cursor = [], 0
+        while True:
+            page = self.repo._scan(self.TENANT, self.DOC, key, cursor, 1000)
+            if not page:
+                return [r for r in out if isinstance(r, dict)]
+            out += [r for _, r in page]
+            cursor = page[-1][0]
+
+    def find(self, key: str, match: dict):
+        return self.repo._find(self.TENANT, self.DOC, key, match)
+
+    def write(self, ops: list, guards: list) -> None:
+        self.repo.apply_ops("policy_decisions", ops, guard=guards or None)
+
+    def budget_ops(self, charges: list, limits: dict, sign: int):
+        """(ops, guards) moving each hop's total by ``sign * value``; ValueError
+        when a charge would pass its limit (the database row is the authority)."""
+        ops, guards = [], []
+        for ch in charges:
+            old = self.find("budgets", {"jti": ch["jti"]})
+            spent = (old or {}).get("spent", 0) + sign * ch["value"]
+            if sign > 0 and spent > limits.get(ch["jti"], float("inf")):
+                raise _OverBudget()
+            ops.append(["put_by", "budgets", {"jti": ch["jti"]}, {"jti": ch["jti"], "spent": spent}])
+            guards.append({"row": "budgets", "match": {"jti": ch["jti"]}, "expected": old})
+        return ops, guards
+
+
+class _OverBudget(Exception):
+    """The shared budget row says the charge would pass the limit."""
+
+
+def _ledger_for(repo) -> Optional[_SharedLedger]:
+    """A shared ledger when the backend is shared between hosts, else None."""
+    from attestix.storage.partitioned import ObjectRepository, SqlRepository
+    if isinstance(repo, ObjectRepository):
+        if getattr(repo, "_single", False):
+            logger.warning("pre-action check: object storage in single_writer mode; the policy ledger is "
+                           "only safe with exactly one decision point writing to it")
+        return _SharedLedger(repo)
+    if isinstance(repo, SqlRepository) and not repo.describe().startswith("sqlite:"):
+        return _SharedLedger(repo)
+    return None
+
+
 class _Index:
     """What the stateful checks need from the log, kept up to date incrementally.
 
@@ -777,8 +999,9 @@ class _Index:
     budget hop, net of calls whose effect was ``not_run``.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path):
         self.path, self.size, self.seq, self.head, self.tail = path, 0, 0, GENESIS, b""
+        self.cursor = 0  # shared ledger: backend position of the last record read
         self.open, self.closed, self.approvals, self.spent = {}, set(), set(), defaultdict(int)
 
     def tail_matches(self) -> bool:

@@ -43,6 +43,8 @@ ANCHORS_FILE = DATA_DIR / "anchors.json"
 # collection, so the self-host default needs no new services.
 AUDIT_FILE = DATA_DIR / "audit.json"
 IDEMPOTENCY_FILE = DATA_DIR / "idempotency.json"
+# 0.7.0: the pre-action check ledger document (used by multi-host backends; empty on files).
+POLICY_FILE = DATA_DIR / "policy.json"
 BLOCKCHAIN_CONFIG_FILE = DATA_DIR / ".blockchain_config.json"
 LOG_FILE = DATA_DIR / "attestix_errors.log"
 SIGNING_KEY_FILE = DATA_DIR / ".signing_key.json"

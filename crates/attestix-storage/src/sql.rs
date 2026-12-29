@@ -4,7 +4,7 @@
 use crate::{check_field, check_name, Error, Guard, Op, Result, Row};
 
 /// 1: rows. 2: record ids filled in for indexed lookups.
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 
 pub(crate) enum P {
     T(String),
@@ -41,6 +41,11 @@ pub(crate) const RECORDS_DDL: &str = "CREATE TABLE IF NOT EXISTS attestix_record
 pub(crate) const INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS attestix_records_rid_seq ON attestix_records (tenant_id, collection, list_key, record_id, seq)";
 
+/// Single-use rows: a second row with the same id in one of these lists is
+/// refused by the database itself (the pre-action check's approval uses), not
+/// only by the compare-and-set check, so two hosts can never both use one.
+pub(crate) const ONCE_DDL: &str = "CREATE UNIQUE INDEX IF NOT EXISTS attestix_records_once ON attestix_records (tenant_id, collection, list_key, record_id) WHERE list_key = 'approval_uses'";
+
 /// Create the schema or check the stored version. Newer schemas are refused.
 pub(crate) fn init(tx: &mut dyn Tx) -> Result<()> {
     tx.exec(
@@ -51,13 +56,20 @@ pub(crate) fn init(tx: &mut dyn Tx) -> Result<()> {
         None => {
             tx.exec(RECORDS_DDL, &[])?;
             tx.exec(INDEX_DDL, &[])?;
+            tx.exec(ONCE_DDL, &[])?;
             tx.exec("INSERT INTO attestix_schema (version) VALUES (?)", &[P::I(SCHEMA_VERSION)])?;
         }
         // Pre-release stores (1, 2) gain the index now; backfill_ids fills any
         // missing ids and marks the version.
         Some(1 | 2) => {
             tx.exec(INDEX_DDL, &[])?;
+            tx.exec(ONCE_DDL, &[])?;
             tx.exec("DROP INDEX IF EXISTS attestix_records_rid", &[])?;
+        }
+        // 0.7.0 pre-release schema 3 gains the single-use index.
+        Some(3) => {
+            tx.exec(ONCE_DDL, &[])?;
+            mark_version(tx)?;
         }
         Some(v) if v > SCHEMA_VERSION => {
             return Err(Error::Invalid(format!(

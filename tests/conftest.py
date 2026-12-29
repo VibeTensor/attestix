@@ -39,6 +39,7 @@ def tmp_attestix(tmp_path, monkeypatch):
         "ANCHORS_FILE",
         "AUDIT_FILE",
         "IDEMPOTENCY_FILE",
+        "POLICY_FILE",
         "BLOCKCHAIN_CONFIG_FILE",
         "SIGNING_KEY_FILE",
         "LOG_FILE",

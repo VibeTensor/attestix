@@ -389,7 +389,10 @@ class IdentityService:
 
         repository = config._repo()
         # One pass per document (document names are also collection names).
-        documents = {name: repository.load_document(name) for name in DOCUMENTS}
+        # The pre-action check ledger is signed evidence chained record to record
+        # (as decisions.jsonl on files): it holds ids and digests, never call
+        # arguments, and is not rewritten by erasure.
+        documents = {name: repository.load_document(name) for name in DOCUMENTS if name != "policy"}
 
         def mentions(value, references):
             if isinstance(value, str):
