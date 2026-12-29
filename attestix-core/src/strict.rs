@@ -9,7 +9,9 @@ use base64::Engine;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::Mutex;
 
 pub const MAX_SAFE: i64 = (1 << 53) - 1;
 
@@ -166,7 +168,7 @@ pub fn b64(text: &str) -> Result<Vec<u8>, String> {
 
 /// A did:key public key: Ed25519 (JOSE `EdDSA`) or P-256 (JOSE `ES256`, for
 /// HSM and Azure Key Vault keys, which have no Ed25519).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PubKey {
     Ed25519([u8; 32]),
     P256([u8; 33]),
@@ -201,8 +203,33 @@ impl PubKey {
     }
 }
 
+/// Parsed did:keys by their exact text. Parsing is a pure function of the text
+/// (base58 decode plus the canonical re-encode, about 8% of a chain verify);
+/// only DIDs that parsed are kept. Cleared when full.
+static DID_KEYS: Mutex<Option<HashMap<String, PubKey>>> = Mutex::new(None);
+const DID_CACHE_MAX: usize = 1024;
+
 /// Public key of an Ed25519 or P-256 did:key, refusing any other encoding.
 pub fn did_key(did: &str) -> Result<PubKey, String> {
+    if let Some(pk) = DID_KEYS
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(did).copied()))
+    {
+        return Ok(pk);
+    }
+    let pk = parse_did_key(did)?;
+    if let Ok(mut guard) = DID_KEYS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= DID_CACHE_MAX {
+            map.clear();
+        }
+        map.insert(did.to_owned(), pk);
+    }
+    Ok(pk)
+}
+
+fn parse_did_key(did: &str) -> Result<PubKey, String> {
     let digits = did.strip_prefix("did:key:z").ok_or("not a did:key")?;
     let raw = bs58::decode(digits)
         .into_vec()
@@ -299,6 +326,20 @@ pub fn get_int(m: &Map<String, Value>, k: &str) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_did_key_parse_matches_and_refusals_are_not_cached() {
+        let mut raw = vec![0xed, 0x01];
+        raw.extend_from_slice(&[9u8; 32]);
+        let did = format!("did:key:z{}", bs58::encode(&raw).into_string());
+        for _ in 0..3 {
+            assert_eq!(did_key(&did).unwrap(), PubKey::Ed25519([9u8; 32]));
+            assert!(did_key(&format!("{did}1")).is_err());
+            assert!(did_key("did:key:z1111").is_err());
+        }
+        let cache = DID_KEYS.lock().unwrap();
+        assert!(!cache.as_ref().unwrap().contains_key("did:key:z1111"));
+    }
 
     #[test]
     fn refuses_what_parsers_disagree_on() {

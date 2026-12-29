@@ -9,6 +9,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use crate::merkle::{leaf_hashes, root_of};
 
@@ -56,11 +58,33 @@ impl Status {
     }
 }
 
+/// Decompressed keys by their 32 encoded bytes. Decompression is a pure function
+/// of those bytes (about 9 us of a 51 us check); only keys that decompressed are
+/// kept, and `verify_strict` still runs its weak-key and signature checks on
+/// every call. Cleared when full, so it never grows past `KEY_CACHE_MAX`.
+static KEYS: Mutex<Option<HashMap<[u8; 32], VerifyingKey>>> = Mutex::new(None);
+const KEY_CACHE_MAX: usize = 1024;
+
 fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     let bytes: [u8; 32] = public_key
         .try_into()
         .map_err(|_| "public key must be 32 bytes".to_string())?;
-    VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))
+    if let Some(vk) = KEYS
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(&bytes).copied()))
+    {
+        return Ok(vk);
+    }
+    let vk = VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))?;
+    if let Ok(mut guard) = KEYS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= KEY_CACHE_MAX {
+            map.clear();
+        }
+        map.insert(bytes, vk);
+    }
+    Ok(vk)
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
@@ -280,6 +304,35 @@ mod tests {
 
     fn log(n: u8) -> Vec<Vec<u8>> {
         (0..n).map(|i| vec![i; 32]).collect()
+    }
+
+    #[test]
+    fn cached_key_still_checks_every_signature() {
+        let sk = signing_key();
+        let pk = sk.verifying_key().to_bytes();
+        let good = sk.sign(b"m").to_bytes();
+        for _ in 0..3 {
+            assert!(verify_sig(&pk, b"m", &good).unwrap());
+            assert!(!verify_sig(&pk, b"n", &good).unwrap());
+        }
+        let mut other = pk;
+        other[0] ^= 1;
+        assert!(!verify_sig(&other, b"m", &good).unwrap_or(false));
+        // Small-order key (the identity point): refused by verify_strict, cached or not.
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        for _ in 0..2 {
+            assert!(!verify_sig(&weak, b"m", &good).unwrap_or(false));
+        }
+        // Never grows past its bound.
+        for i in 0..(KEY_CACHE_MAX + 5) {
+            let mut seed = [7u8; 32];
+            seed[0] = (i % 256) as u8;
+            seed[1] = (i / 256) as u8;
+            let k = SigningKey::from_bytes(&seed);
+            let _ = verify_sig(&k.verifying_key().to_bytes(), b"m", &good);
+        }
+        assert!(KEYS.lock().unwrap().as_ref().unwrap().len() <= KEY_CACHE_MAX);
     }
 
     #[test]

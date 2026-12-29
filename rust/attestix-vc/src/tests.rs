@@ -743,3 +743,19 @@ fn pinned_root_keeps_its_own_list() {
         Ok(false)
     );
 }
+
+#[test]
+fn cached_key_still_refuses_a_changed_document() {
+    let issuer = Issuer::new(7);
+    let cred = issuer.credential("5");
+    let public = issuer.key.verifying_key().to_bytes();
+    for _ in 0..3 {
+        assert!(verify_proof(&cred, &public).is_ok());
+        let mut changed = cred.clone();
+        changed["credentialSubject"]["id"] = json!("did:example:other");
+        assert!(verify_proof(&changed, &public).is_err());
+    }
+    let mut wrong = public;
+    wrong[5] ^= 1;
+    assert!(verify_proof(&cred, &wrong).is_err());
+}
