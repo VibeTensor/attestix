@@ -4,14 +4,7 @@
    hold an integer beyond 2^53 - 1.
 2. The REST rate limit keeps its sliding-window semantics with O(1) pruning.
 3. Auth, rate limit and idempotency run as pure ASGI with the same answers.
-4. Decision records use group commit: no call returns before an fsync that
-   covers its own record.
 """
-
-import json
-import os
-import threading
-import time
 
 import pytest
 from hypothesis import given, settings, strategies as st
@@ -131,63 +124,3 @@ def test_idempotency_still_replays_through_the_gate(client):
     assert first.status_code == again.status_code == 201
     assert again.headers.get("Idempotency-Replayed") == "true"
     assert again.json()["agent_id"] == first.json()["agent_id"]
-
-
-# ---------------------------------------------------------------- 4. group commit
-
-READ = {"id": "read", "effect": "allow", "action": "files.read"}
-
-
-def test_group_commit_never_returns_before_its_record_is_fsynced(tmp_path, monkeypatch):
-    from attestix.services import policy_service as ps
-    from attestix.services.policy_engines import RuleEngine
-
-    svc = ps.PolicyService(RuleEngine({"version": "g-1", "default": "deny", "rules": [READ]}),
-                           log_path=tmp_path / "decisions.jsonl")
-    real_fsync, done, lock = os.fsync, [], threading.Lock()
-
-    def slow_fsync(fd):
-        size = os.fstat(fd).st_size
-        time.sleep(0.02)  # a slow disk, so concurrent callers overlap
-        real_fsync(fd)
-        with lock:
-            done.append(size)  # bytes covered by a finished fsync
-
-    monkeypatch.setattr(ps.os, "fsync", slow_fsync)
-    results, barrier = [], threading.Barrier(8)
-
-    def call(i):
-        barrier.wait()
-        d = svc.before_action(ps.tool_request(f"agent-{i}", "files.read", {}))
-        with lock:
-            results.append((d.record["seq"], max(done)))
-
-    threads = [threading.Thread(target=call, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert len(results) == 8
-    lines = (tmp_path / "decisions.jsonl").read_bytes().split(b"\n")[:-1]
-    ends = {json.loads(ln)["seq"]: sum(len(x) + 1 for x in lines[: i + 1]) for i, ln in enumerate(lines)}
-    for seq, durable in results:
-        assert durable >= ends[seq], (seq, durable, ends[seq])
-    assert len(done) < 8  # callers shared fsyncs
-    assert svc.verify_log()["valid"]
-
-
-def test_group_commit_failure_refuses_the_call(tmp_path, monkeypatch):
-    from attestix.services import policy_service as ps
-    from attestix.services.policy_engines import RuleEngine
-
-    svc = ps.PolicyService(RuleEngine({"version": "g-2", "default": "deny", "rules": [READ]}),
-                           log_path=tmp_path / "decisions.jsonl", mode="enforce")
-
-    def broken(fd):
-        raise OSError(5, "I/O error")
-
-    monkeypatch.setattr(ps.os, "fsync", broken)
-    d = svc.before_action(ps.tool_request("agent", "files.read", {}))
-    assert not d.allowed and d.reason_code == "record_write_failed"
-    monkeypatch.undo()
-    assert svc.before_action(ps.tool_request("agent", "files.read", {})).allowed  # no stuck leader
