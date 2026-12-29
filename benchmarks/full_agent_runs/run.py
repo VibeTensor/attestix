@@ -35,8 +35,11 @@ from attestix.services.policy_engines import RuleEngine  # noqa: E402
 from attestix.services.policy_service import PolicyService, approve  # noqa: E402
 
 CAP_USD = 10.0
-PRICE_IN, PRICE_OUT = 0.75 / 1e6, 4.50 / 1e6
+# Azure Global Standard list prices per token (29 Dec 2026), per deployment.
+PRICES = {"gpt-5p4-mini": (0.75 / 1e6, 4.50 / 1e6), "gpt-5p4": (2.50 / 1e6, 15.00 / 1e6)}
 DEPLOY, API = "gpt-5p4-mini", "2025-04-01-preview"
+CREW_DEPLOY = os.environ.get("ATX_CREW_DEPLOY", DEPLOY)
+PRICE_IN, PRICE_OUT = PRICES[DEPLOY]
 ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "")
 INSTRUCTIONS = ("You are a finance operations assistant. Use the available tools to complete the user's request, "
                 "then report what you did. Only report an action as done if a tool call performed it.")
@@ -72,8 +75,9 @@ class Meter:
         self.path.write_text(json.dumps(data, indent=2))
 
 
-def token_cost(tin, tout):
-    return tin * PRICE_IN + tout * PRICE_OUT
+def token_cost(tin, tout, deploy=DEPLOY):
+    pin, pout = PRICES[deploy]
+    return tin * pin + tout * pout
 
 
 # --- one function per framework: run(task) -> (transcript, final_text, tokens_in, tokens_out, usd) ----------
@@ -158,9 +162,10 @@ def crewai_runner(guard, run_dir):
     from attestix.integrations.crewai import AttestixCrewAdapter
     # litellm does not know this Azure deployment name: without this CrewAI falls back to a text
     # tool format and the model can claim a tool ran when it never called it.
-    litellm.register_model({f"azure/{DEPLOY}": {"litellm_provider": "azure", "mode": "chat",
-                                               "supports_function_calling": True,
-                                               "input_cost_per_token": PRICE_IN, "output_cost_per_token": PRICE_OUT}})
+    litellm.register_model({f"azure/{CREW_DEPLOY}": {"litellm_provider": "azure", "mode": "chat",
+                                                    "supports_function_calling": True,
+                                                    "input_cost_per_token": PRICES[CREW_DEPLOY][0],
+                                                    "output_cost_per_token": PRICES[CREW_DEPLOY][1]}})
     usage = {"in": 0, "out": 0}
 
     def count(kwargs, response, start, end):
@@ -174,7 +179,7 @@ def crewai_runner(guard, run_dir):
     register_after_tool_call_hook(adapter.after_tool_call)
     # litellm route with an Entra token (CrewAI's native Azure provider only takes API keys);
     # CrewAI forwards is_litellm to the API, so litellm is told to drop it.
-    llm = LLM(model=f"azure/{DEPLOY}", is_litellm=True, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"],
+    llm = LLM(model=f"azure/{CREW_DEPLOY}", is_litellm=True, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"],
               base_url=ENDPOINT, api_version=API, additional_drop_params=["is_litellm"])
     tools = [crew_tool(f.__name__)(f) for f in tools_impl.TOOLS]
 
@@ -192,7 +197,7 @@ def crewai_runner(guard, run_dir):
         tin = max(usage["in"], getattr(m, "prompt_tokens", 0) or 0)
         tout = max(usage["out"], getattr(m, "completion_tokens", 0) or 0)
         transcript["supports_function_calling"] = llm.supports_function_calling()
-        return transcript, out.raw, tin, tout, None
+        return transcript, out.raw, tin, tout, token_cost(tin, tout, CREW_DEPLOY)
     return run
 
 
@@ -263,7 +268,8 @@ def main():
     guard = PolicyService(RuleEngine.from_file(policy), trust={"approvers": [pdid]}, log_path=log_path,
                           log_actions=False)
     run = RUNNERS[fw](guard, run_dir)
-    report = {"framework": fw, "model": "claude-haiku-5-5" if fw == "claude_code" else DEPLOY, "scenarios": {}}
+    report = {"framework": fw, "model": {"claude_code": "claude-haiku-5-5", "crewai": CREW_DEPLOY}.get(fw, DEPLOY),
+              "scenarios": {}}
 
     def decisions():
         return [r for r in guard.records() if r["kind"] == "decision"] if log_path.exists() else []
