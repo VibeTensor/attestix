@@ -79,8 +79,11 @@ impl Verifier for CosignatureVerifier {
             return false;
         }
         let ts = u64::from_be_bytes(sig[..8].try_into().unwrap());
-        EdSig::from_slice(&sig[8..])
-            .is_ok_and(|s| self.vk.verify_strict(&cosigned_message(msg, ts), &s).is_ok())
+        EdSig::from_slice(&sig[8..]).is_ok_and(|s| {
+            self.vk
+                .verify_strict(&cosigned_message(msg, ts), &s)
+                .is_ok()
+        })
     }
 }
 
@@ -101,8 +104,7 @@ impl Verifier for LogVerifier {
         self.id
     }
     fn verify(&self, msg: &[u8], sig: &[u8]) -> bool {
-        EdSig::from_slice(sig)
-            .is_ok_and(|s| self.vk.verify_strict(msg, &s).is_ok())
+        EdSig::from_slice(sig).is_ok_and(|s| self.vk.verify_strict(msg, &s).is_ok())
     }
 }
 
@@ -114,8 +116,7 @@ pub fn log_verifier(v: &str) -> Result<LogVerifier, String> {
     Ok(LogVerifier {
         name,
         id,
-        vk: attestix_core::verify::ed25519_public_key(&pk)
-            .map_err(|e| format!("log key: {e}"))?,
+        vk: attestix_core::verify::ed25519_public_key(&pk).map_err(|e| format!("log key: {e}"))?,
     })
 }
 
