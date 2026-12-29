@@ -172,7 +172,8 @@ def _azure(alg):
     kw = {"verify_challenge_resource": False, "connection_verify": False}
     client = keys.KeyClient(url, cred, **kw)
     name = f"py-p256-{uuid.uuid4().hex[:6]}"
-    client.create_ec_key(name, curve="P-256", hardware_protected=False)
+    # The emulator, unlike Key Vault, needs the operations listed.
+    client.create_ec_key(name, curve="P-256", hardware_protected=False, key_operations=["sign", "verify"])
     return ProviderSigner(AzureKeyVaultBackend(url, name, credential=cred, client_kwargs=kw),
                           purpose="credentials"), None
 

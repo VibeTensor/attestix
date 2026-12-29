@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Keys (0.7.0, see docs/keys.md)
+- One KeyProvider contract (Rust crate `attestix-keys`, Python `attestix.signing`) behind every signature, delegation included; no service holds a private key. Providers: local encrypted files, HashiCorp Vault Transit, PKCS#11, Azure Key Vault, AWS KMS, GCP Cloud KMS, chosen per purpose (`log`, `delegation`, `credentials`, `anchoring`) with `ATTESTIX_SIGNER[_PURPOSE]` or `[keys]` in attestix.toml. Unknown or unreachable providers fail; nothing falls back. With no configuration every purpose keeps the one 0.6 key.
+- ES256 (P-256) next to EdDSA in did:key, JSON signatures, delegation JWS, checkpoints and DSSE; VC 2.0 credentials use `ecdsa-jcs-2019` with an ES256 key. Records signed with anything but EdDSA carry `alg`; EdDSA output is unchanged.
+- Opt-in ML-DSA-65 and hybrid (`EdDSA+ML-DSA-65`, `ES256+ML-DSA-65`) signing per purpose; both halves must verify.
+- Signed key history with `attestix keys show|upgrade|rotate|history`: rotation and provider changes keep old records valid; out-of-window, wrong-purpose or tampered-history keys are refused.
+- Key files: v2 format (Argon2id with a random salt, XChaCha20-Poly1305); the 0.6 formats still load. Agent keys in `.keypairs.json` use the same envelope when a key password is set.
+- did:x509 resolution against the verifier's own roots.
+- `ATTESTIX_SIGNER` is no longer refused at startup; an unknown value fails when a signer is selected.
+- `spec/verify/v1.1`: conformance vectors for the experimental post-quantum suites, now also checked by the Rust core.
+
 Patch release candidate. Security fixes are described in the advisories published with the release.
 
 ### Security

@@ -9,7 +9,7 @@ These names are stable. Other Attestix modules (delegation v2, the pre-action en
 | `alg` | Algorithm | Public key bytes | Signature bytes | Use |
 |---|---|---|---|---|
 | `EdDSA` | Ed25519, strict RFC 8032 | 32 | 64 | default, every purpose |
-| `ES256` | ECDSA P-256 with SHA-256 | 33 (SEC1 compressed) | 64, raw `r` then `s`, low S | every purpose except credential proofs |
+| `ES256` | ECDSA P-256 with SHA-256 | 33 (SEC1 compressed) | 64, raw `r` then `s`, low S | every purpose; VC 2.0 as `ecdsa-jcs-2019` |
 | `ES256K` | ECDSA secp256k1 with SHA-256 | 33 | 64, raw, low S | anchoring only |
 | `ML-DSA-65` | FIPS 204 ML-DSA-65, pure, empty context | 1952 | 3309 | opt-in |
 | `EdDSA+ML-DSA-65` | Ed25519 and ML-DSA-65 | 32 + 1952 | 64 + 3309 | opt-in, log, checkpoints, delegation |
@@ -56,7 +56,7 @@ Selection for a purpose, first match wins: `ATTESTIX_SIGNER_<PURPOSE>`, `[keys.<
 | `local`, `local:PATH` | EdDSA, ES256, ES256K, ML-DSA-65 | a key file, decrypted into process memory | unit and contract tests |
 | `vault-transit://KEY` | EdDSA (`ed25519`), ES256 (`ecdsa-p256`); wrap via Transit encrypt | inside Vault; Attestix sends the message and gets a signature | Vault 1.18 dev server |
 | `pkcs11:TOKEN/LABEL` | EdDSA (`CKM_EDDSA`), ES256 (`CKM_ECDSA` over SHA-256) | inside the token; keys made by Attestix are sensitive and not extractable | SoftHSM 2.6.1 |
-| `azurekv://VAULT/keys/NAME` | ES256 only | inside Key Vault (EC-HSM keys inside its HSMs) | SDK-level stub |
+| `azurekv://VAULT/keys/NAME` | ES256 only | inside Key Vault (EC-HSM keys inside its HSMs) | lowkey-vault 7.4.38 emulator and an SDK-level stub |
 | `awskms://KEY` | EdDSA, ES256, ML-DSA-65 | inside AWS KMS | moto server (ES256 only), stub (ML-DSA-65) |
 | `gcpkms://NAME` | EdDSA, ES256, ML-DSA-65 | inside Cloud KMS | SDK-level stub |
 | `inprocess` | EdDSA | the 0.6 key file through the 0.6 code | existing suite |
@@ -112,7 +112,7 @@ ML-KEM (FIPS 203) for wrapping private-mode payload keys at rest: not built. The
 
 ## Limits
 
-1. Credentials (VC 1.1 `Ed25519Signature2020`, VC 2.0 `eddsa-jcs-2022`) need an EdDSA credentials key; issuance with another key fails with a clear error. `ecdsa-jcs-2019` for P-256 is not implemented.
+1. VC 2.0 credentials and status lists are signed with `eddsa-jcs-2022` for an EdDSA key and `ecdsa-jcs-2019` ([W3C vc-di-ecdsa](https://www.w3.org/TR/vc-di-ecdsa/); checked against its [P-256 test vectors](https://github.com/w3c/vc-di-ecdsa/tree/ffa5f74f88f3ba50fcbd11f7bbd358ba5c804ae6/TestVectors/ecdsa-jcs-2019-p256)) for an ES256 key. VC 1.1 and presentations are `Ed25519Signature2020` only and need an EdDSA key; hybrid and ML-DSA credential keys are refused. As vc-di-ecdsa does not require low S, credential verification accepts both S forms, unlike the other ES256 checks.
 2. The key history file alone does not show that its newest entries were removed. Pin `history_root` and publish or anchor the file. A record's time is what its signer wrote, so a leaked old key can still sign backdated records.
 3. Delegation `iat` is whole seconds, so in the second of a rotation both keys are accepted.
 4. Local keys, the ML-DSA-65 half of an Azure hybrid, and any key the `inprocess` provider loads are in process memory.

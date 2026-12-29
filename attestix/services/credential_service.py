@@ -48,8 +48,11 @@ VC_CONTEXT = [
 VC2_CONTEXT = ["https://www.w3.org/ns/credentials/v2"]
 ED25519_2020_CONTEXT = "https://w3id.org/security/suites/ed25519-2020/v1"
 EDDSA_JCS_2022 = "eddsa-jcs-2022"
+# W3C vc-di-ecdsa with P-256: used automatically when the credentials key is ES256.
+ECDSA_JCS_2019 = "ecdsa-jcs-2019"
 ED25519_SIGNATURE_2020 = "Ed25519Signature2020"
-VC2_PROOF_TYPES = (EDDSA_JCS_2022, ED25519_SIGNATURE_2020)
+VC2_PROOF_TYPES = (EDDSA_JCS_2022, ED25519_SIGNATURE_2020, ECDSA_JCS_2019)
+DATA_INTEGRITY_SUITES = (EDDSA_JCS_2022, ECDSA_JCS_2019)
 # Status entries whose bit lives in a signed list, so the entry itself is signed.
 LIST_ENTRY_TYPES = {"BitstringStatusListEntry", "StatusList2021Entry"}
 # ponytail: one revocation list of the W3C minimum size per instance; add list
@@ -545,16 +548,25 @@ class CredentialService:
         return issuer or ""
 
     def _eddsa_signer(self) -> Signer:
-        """The signer, refused loudly unless it is Ed25519: every credential proof
-        suite here (Ed25519Signature2020, eddsa-jcs-2022) is EdDSA, and an ES256
-        signature under those names would be mislabelled. ecdsa-jcs-2019 is not
-        implemented yet."""
+        """The signer, refused loudly unless it is Ed25519. VC 1.1 and
+        presentations are labelled Ed25519Signature2020, so an ES256 signature
+        there would be mislabelled; VC 2.0 uses ecdsa-jcs-2019 for ES256."""
         if self._signer.alg != "EdDSA":
             raise ValueError(
-                f"credentials need an EdDSA key: the configured credentials key is {self._signer.alg}, "
-                "and ecdsa-jcs-2019 (P-256 Data Integrity) is not implemented. Configure an Ed25519 "
-                "key for [keys.credentials] (local, vault-transit, pkcs11, awskms or gcpkms).")
+                f"credentials need an EdDSA key here: the configured credentials key is {self._signer.alg}. "
+                "VC 1.1 and presentations are Ed25519Signature2020 only; issue VC 2.0 (ecdsa-jcs-2019 for "
+                "ES256) or configure an Ed25519 key for [keys.credentials].")
         return self._signer
+
+    def _vc2_suite(self, proof_type: str) -> str:
+        """The VC 2.0 suite for this signer: eddsa-jcs-2022 (the default) becomes
+        ecdsa-jcs-2019 with an ES256 key; a suite that does not fit the key is refused."""
+        alg = self._signer.alg
+        if alg == "ES256" and proof_type in (EDDSA_JCS_2022, ECDSA_JCS_2019):
+            return ECDSA_JCS_2019
+        if alg == "EdDSA" and proof_type != ECDSA_JCS_2019:
+            return proof_type
+        raise ValueError(f"proof type {proof_type!r} does not fit the credentials key ({alg})")
 
     def _verify_proof_bound(self, expected_did: str, proof: dict, payload: dict) -> bool:
         """Verify ``proof.proofValue`` over ``payload`` against ``expected_did``.
@@ -776,8 +788,9 @@ class CredentialService:
         if not _exact_integers(document):
             raise ValueError("VC 2.0 refuses integers outside +/-(2^53-1) (I-JSON)")
         vc = _vc()
-        if proof_type == EDDSA_JCS_2022:
-            proof = {"type": "DataIntegrityProof", "cryptosuite": EDDSA_JCS_2022}
+        proof_type = self._vc2_suite(proof_type)
+        if proof_type in DATA_INTEGRITY_SUITES:
+            proof = {"type": "DataIntegrityProof", "cryptosuite": proof_type}
         else:
             proof = {"type": ED25519_SIGNATURE_2020}
         proof.update({
@@ -785,10 +798,10 @@ class CredentialService:
             "verificationMethod": f"{self._server_did}{did_key_fragment(self._server_did)}",
             "proofPurpose": "assertionMethod",
         })
-        if proof_type == EDDSA_JCS_2022:
+        if proof_type in DATA_INTEGRITY_SUITES:
             proof["@context"] = document["@context"]
         data = vc.signing_input(_json(document), _json(proof))
-        proof["proofValue"] = vc.encode_proof_value(proof_type, self._eddsa_signer().sign_bytes(data))
+        proof["proofValue"] = vc.encode_proof_value(proof_type, self._signer.sign_bytes(data))
         return {**document, "proof": proof}
 
     @staticmethod

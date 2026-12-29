@@ -131,7 +131,8 @@ class AzureKeyVaultBackend(_Backend):
         try:
             result = self._client.sign(self._sig_alg, hashlib.sha256(message).digest())
         except Exception as exc:
-            raise KeyProviderError(f"Azure Key Vault sign failed: {type(exc).__name__}") from None
+            status = getattr(exc, "status_code", None) or ""
+            raise KeyProviderError(f"Azure Key Vault sign failed: {type(exc).__name__} {status}".strip()) from None
         return self._finish(message, bytes(result.signature))
 
 

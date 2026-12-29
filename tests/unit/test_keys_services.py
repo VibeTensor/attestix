@@ -65,14 +65,50 @@ def test_es256_jwt_high_s_twin_is_refused(es256):
     assert d.verify_delegation(f"{h}.{p}.{_b64url(twin)}")["valid"] is False
 
 
-def test_credentials_refuse_es256_loudly(es256):
+def test_vc2_credentials_use_ecdsa_jcs_2019_with_es256(es256):
+    import hashlib
+
+    import base58
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    from attestix.auth.jcs import canonicalize as jcs
     from attestix.services.credential_service import CredentialService
 
     cs = CredentialService()
-    r = cs.issue_credential(agent_id="did:key:z6MkX", credential_type="T", issuer_name="i", claims={})
-    assert "error" in r
-    with pytest.raises(ValueError, match="credentials need an EdDSA key"):
+    cred = cs.issue_credential(agent_id="did:key:z6MkX", credential_type="T", issuer_name="i", claims={"a": 1})
+    assert "error" not in cred, cred
+    proof = cred["proof"]
+    assert (proof["type"], proof["cryptosuite"]) == ("DataIntegrityProof", "ecdsa-jcs-2019")
+    assert cs.verify_credential(cred["id"])["valid"] is True
+    assert cs.verify_credential_external(cred)["valid"] is True
+
+    # Independent check (vc-di-ecdsa 3.3): SHA-256(JCS(proof config)) || SHA-256(JCS(document)),
+    # ECDSA P-256 with SHA-256 over that, with Python's own JCS and OpenSSL.
+    doc = {k: v for k, v in cred.items() if k != "proof"}
+    config = {k: v for k, v in proof.items() if k != "proofValue"}
+    data = hashlib.sha256(jcs(config)).digest() + hashlib.sha256(jcs(doc)).digest()
+    sig = base58.b58decode(proof["proofValue"][1:])
+    cs._signer.public_key().verify(
+        encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")),
+        data, ec.ECDSA(hashes.SHA256()))
+
+    # VC 1.1 and presentations stay Ed25519Signature2020 only, refused loudly.
+    assert "error" in cs.issue_credential(agent_id="did:key:z6MkX", credential_type="T",
+                                          issuer_name="i", claims={}, vc_version="1.1")
+    assert "error" in cs.issue_credential(agent_id="did:key:z6MkX", credential_type="T", issuer_name="i",
+                                          claims={}, proof_type="Ed25519Signature2020")
+    with pytest.raises(ValueError, match="Ed25519Signature2020 only"):
         cs._eddsa_signer()
+
+
+def test_eddsa_credentials_cannot_claim_ecdsa(tmp_attestix):
+    from attestix.services.credential_service import CredentialService
+
+    r = CredentialService().issue_credential(agent_id="did:key:z6MkX", credential_type="T", issuer_name="i",
+                                             claims={}, proof_type="ecdsa-jcs-2019")
+    assert "error" in r
 
 
 def test_anchoring_log_note_refuses_es256(es256):
