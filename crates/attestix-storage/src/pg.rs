@@ -3,10 +3,14 @@
 //! setting `attestix.tenant`, and the runtime role may not be a superuser or
 //! have BYPASSRLS. Writers of one partition are serialized by
 //! `pg_advisory_xact_lock`; the unique `(tenant, collection, key, seq)` key
-//! backs the compare-and-set.
+//! backs the compare-and-set. TLS is rustls with full verification.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
 
 use postgres::config::{Host, SslMode};
 use postgres::error::SqlState;
@@ -77,6 +81,46 @@ impl Tx for PTx<'_, '_> {
     }
 }
 
+/// Take `sslmode` and `sslrootcert` out of a URL's query (tokio-postgres knows
+/// neither verify-full nor root files).
+fn split_tls_params(url: &str) -> Result<(String, Option<String>, Option<String>)> {
+    let Some((base, query)) = url.split_once('?') else { return Ok((url.to_string(), None, None)) };
+    let (mut mode, mut root, mut keep) = (None, None, Vec::new());
+    for pair in query.split('&') {
+        if let Some(v) = pair.strip_prefix("sslmode=") {
+            mode = Some(v.to_string());
+        } else if let Some(v) = pair.strip_prefix("sslrootcert=") {
+            root = Some(v.replace("%2F", "/").replace("%2f", "/"));
+        } else if !pair.is_empty() {
+            keep.push(pair);
+        }
+    }
+    let url = if keep.is_empty() { base.to_string() } else { format!("{base}?{}", keep.join("&")) };
+    Ok((url, mode, root))
+}
+
+fn tls_config(ca_file: Option<&str>) -> Result<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    match ca_file {
+        Some(path) => {
+            let bad = |e: String| Error::Invalid(format!("CA file {path}: {e}"));
+            for cert in CertificateDer::pem_file_iter(path).map_err(|e| bad(e.to_string()))? {
+                roots.add(cert.map_err(|e| bad(e.to_string()))?).map_err(|e| bad(e.to_string()))?;
+            }
+            if roots.is_empty() {
+                return Err(bad("no certificates".into()));
+            }
+        }
+        None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+    }
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Backend(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 fn plain_ident(s: &str) -> bool {
     let mut c = s.chars();
     matches!(c.next(), Some('a'..='z' | '_')) && s.len() <= 63 && c.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
@@ -94,24 +138,47 @@ END $$";
 impl Pg {
     /// Connect with a libpq-style URL. `password` (resolved from an env:
     /// reference) overrides any in the URL. Errors never echo the URL.
-    pub fn open(url: &str, password: Option<&str>, schema: Option<&str>) -> Result<Self> {
+    /// `sslmode`: `verify-full` and `require` both use TLS and verify the
+    /// server's chain and host name (no unverified mode); `disable` is plain;
+    /// absent or `prefer` is plain and allowed only to a unix socket or
+    /// localhost. Trust: `ca_file` (or `sslrootcert` in the URL), else the
+    /// webpki roots.
+    pub fn open(url: &str, password: Option<&str>, schema: Option<&str>, ca_file: Option<&str>) -> Result<Self> {
+        let (url, mode, root) = split_tls_params(url)?;
         let mut cfg: Config = url.parse().map_err(|_| Error::Invalid("the postgres URL is not valid".into()))?;
         if let Some(p) = password {
             cfg.password(p);
         }
-        // ponytail: no TLS connector in this build; add tokio-postgres-rustls for remote hosts.
         let local = cfg.get_hosts().iter().all(|h| match h {
             Host::Unix(_) => true,
             Host::Tcp(n) => matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1"),
         });
-        if matches!(cfg.get_ssl_mode(), SslMode::Require) || (!local && !matches!(cfg.get_ssl_mode(), SslMode::Disable)) {
-            return Err(Error::Invalid(
-                "this build has no TLS for Postgres: connect over a unix socket or localhost (for example a TLS \
-                 sidecar), or set sslmode=disable on a trusted private network"
-                    .into(),
-            ));
-        }
-        let client = cfg.connect(NoTls).map_err(be)?;
+        let client = match mode.as_deref() {
+            Some("verify-full" | "require") => {
+                cfg.ssl_mode(SslMode::Require);
+                let tls = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config(ca_file.or(root.as_deref()))?);
+                cfg.connect(tls).map_err(be)?
+            }
+            Some("disable") => {
+                cfg.ssl_mode(SslMode::Disable);
+                cfg.connect(NoTls).map_err(be)?
+            }
+            None | Some("prefer") if local => {
+                cfg.ssl_mode(SslMode::Disable);
+                cfg.connect(NoTls).map_err(be)?
+            }
+            None | Some("prefer") => {
+                return Err(Error::Invalid(
+                    "plain connections to a remote Postgres are refused: set sslmode=verify-full (TLS), or \
+                     sslmode=disable on a trusted private network"
+                        .into(),
+                ))
+            }
+            Some("verify-ca") => {
+                return Err(Error::Invalid("sslmode=verify-ca is not supported; use verify-full (chain and host name)".into()))
+            }
+            Some(_) => return Err(Error::Invalid("unknown sslmode; use verify-full, require or disable".into())),
+        };
         let mut s = Pg { client, locks: HashSet::new() };
         let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
         if row.get::<_, bool>(0) {

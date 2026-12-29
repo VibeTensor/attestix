@@ -92,9 +92,9 @@ fn open_sqlite(py: Python<'_>, path: &str) -> PyResult<SqlStore> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (url, password=None, schema=None))]
-fn open_postgres(py: Python<'_>, url: &str, password: Option<&str>, schema: Option<&str>) -> PyResult<SqlStore> {
-    let s = py.detach(|| Pg::open(url, password, schema)).map_err(err)?;
+#[pyo3(signature = (url, password=None, schema=None, ca_file=None))]
+fn open_postgres(py: Python<'_>, url: &str, password: Option<&str>, schema: Option<&str>, ca_file: Option<&str>) -> PyResult<SqlStore> {
+    let s = py.detach(|| Pg::open(url, password, schema, ca_file)).map_err(err)?;
     Ok(SqlStore { inner: Mutex::new(Box::new(s)) })
 }
 

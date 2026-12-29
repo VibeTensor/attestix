@@ -167,21 +167,21 @@ fn sqlite_refuses_newer_schema() {
 #[test]
 fn pg_conformance() {
     let Some((url, schema)) = app("conf") else { return eprintln!("skipped: ATTESTIX_TEST_PG_URL not set") };
-    let mut a = Pg::open(&url, None, Some(&schema)).unwrap();
-    let mut b = Pg::open(&url, None, Some(&schema)).unwrap();
+    let mut a = Pg::open(&url, None, Some(&schema), None).unwrap();
+    let mut b = Pg::open(&url, None, Some(&schema), None).unwrap();
     suite(&mut a, &mut b);
 }
 
 #[test]
 fn pg_concurrent_append() {
     let Some((url, schema)) = app("race") else { return eprintln!("skipped: ATTESTIX_TEST_PG_URL not set") };
-    race(|| Box::new(Pg::open(&url, None, Some(&schema)).unwrap()));
+    race(|| Box::new(Pg::open(&url, None, Some(&schema), None).unwrap()));
 }
 
 #[test]
 fn pg_row_level_security_holds_for_raw_sql() {
     let Some((url, schema)) = app("rls") else { return eprintln!("skipped: ATTESTIX_TEST_PG_URL not set") };
-    let mut r = Pg::open(&url, None, Some(&schema)).unwrap();
+    let mut r = Pg::open(&url, None, Some(&schema), None).unwrap();
     r.append("tenant-a", "identities", "agents", r#"{"agent_id":"a"}"#, 0).unwrap();
     r.append("tenant-b", "identities", "agents", r#"{"agent_id":"b"}"#, 0).unwrap();
 
@@ -216,10 +216,10 @@ fn pg_row_level_security_holds_for_raw_sql() {
 #[test]
 fn pg_refuses_superuser_and_plaintext_remote() {
     let Ok(admin) = std::env::var("ATTESTIX_TEST_PG_ADMIN_URL") else { return eprintln!("skipped: ATTESTIX_TEST_PG_ADMIN_URL not set") };
-    assert!(matches!(Pg::open(&admin, None, None), Err(Error::Invalid(m)) if m.contains("BYPASSRLS")));
-    assert!(matches!(Pg::open("postgres://u@db.example.com/x", None, None), Err(Error::Invalid(m)) if m.contains("TLS")));
-    assert!(matches!(Pg::open("postgres://u@localhost/x?sslmode=require", None, None), Err(Error::Invalid(m)) if m.contains("TLS")));
-    match Pg::open("not a url %%", Some("s3cret"), None) {
+    assert!(matches!(Pg::open(&admin, None, None, None), Err(Error::Invalid(m)) if m.contains("BYPASSRLS")));
+    assert!(matches!(Pg::open("postgres://u@db.example.com/x", None, None, None), Err(Error::Invalid(m)) if m.contains("TLS")));
+    assert!(matches!(Pg::open("postgres://u@db.example.com/x?sslmode=prefer", None, None, None), Err(Error::Invalid(m)) if m.contains("TLS")));
+    match Pg::open("not a url %%", Some("s3cret"), None, None) {
         Err(Error::Invalid(m)) => assert!(!m.contains("s3cret") && !m.contains("%%")),
         _ => panic!("bad URL accepted"),
     }
@@ -278,4 +278,23 @@ fn s3_and_azure_conditional_writes() {
     assert!(matches!(attestix_storage::blob::Blob::open("s3", &bad), Err(Error::Invalid(m)) if m.contains("nope")));
     assert!(matches!(attestix_storage::blob::Blob::open("ftp", &HashMap::new()), Err(Error::Invalid(_))));
     assert!(matches!(attestix_storage::blob::Blob::open("gcs", &HashMap::new()), Err(Error::Invalid(m)) if m.contains("bucket")));
+}
+
+#[test]
+fn pg_tls_verify_full() {
+    let (Ok(url), Ok(ca)) = (std::env::var("ATTESTIX_TEST_PG_TLS_URL"), std::env::var("ATTESTIX_TEST_PG_CA")) else {
+        return eprintln!("skipped: ATTESTIX_TEST_PG_TLS_URL / ATTESTIX_TEST_PG_CA not set");
+    };
+    let schema = format!("tls_{}", rand_tag() % 1_000_000_007);
+    // The server's self-signed CA: verify-full passes with it, fails with the public roots.
+    let mut r = Pg::open(&url, None, Some(&schema), Some(&ca)).expect("verify-full with the CA");
+    r.append("t", "c", "k", "1", 0).unwrap();
+    let in_url = format!("{url}&sslrootcert={ca}");
+    assert!(Pg::open(&in_url, None, Some(&schema), None).is_ok(), "sslrootcert in the URL");
+    assert!(Pg::open(&url, None, Some(&schema), None).is_err(), "verify-full must fail without the CA");
+    let require = url.replace("sslmode=verify-full", "sslmode=require");
+    assert!(Pg::open(&require, None, Some(&schema), None).is_err(), "require verifies the chain too");
+    assert!(Pg::open(&require, None, Some(&schema), Some(&ca)).is_ok());
+    let ca_only = url.replace("sslmode=verify-full", "sslmode=verify-ca");
+    assert!(matches!(Pg::open(&ca_only, None, None, Some(&ca)), Err(Error::Invalid(m)) if m.contains("verify-full")));
 }

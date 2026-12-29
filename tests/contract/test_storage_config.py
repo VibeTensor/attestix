@@ -84,3 +84,20 @@ def test_storage_transaction_delegates_to_the_configured_repository():
             pass
         config.peek_document("identities", lambda d: d["agents"])
     assert calls == ["global", "global"]
+
+
+def test_postgres_tls_verify_full_needs_the_ca(monkeypatch):
+    """verify-full against a server with a private CA: passes with ca_file,
+    fails with the public webpki roots. Needs ATTESTIX_TEST_PG_TLS_URL
+    (sslmode=verify-full, no password) and ATTESTIX_TEST_PG_CA."""
+    import os
+
+    url, ca = os.environ.get("ATTESTIX_TEST_PG_TLS_URL"), os.environ.get("ATTESTIX_TEST_PG_CA")
+    if not url or not ca:
+        pytest.skip("ATTESTIX_TEST_PG_TLS_URL / ATTESTIX_TEST_PG_CA not set")
+    table = {"backend": "postgres", "url": url, "password": "env:ATTESTIX_TEST_PG_TLS_PASSWORD", "schema": "tls_py"}
+    repo = select_repository({**table, "ca_file": ca})
+    repo.create("identities", {"agent_id": "a"}, id_field="agent_id")
+    assert repo.get("identities", "a", id_field="agent_id")["agent_id"] == "a"
+    with pytest.raises(RuntimeError, match="(?i)certificate|tls|unknown issuer"):
+        select_repository(table)
