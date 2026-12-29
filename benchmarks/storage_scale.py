@@ -154,7 +154,9 @@ print(json.dumps(CredentialService().issue_credential(agent_id=agent, credential
 
 
 def verify(args):
-    issuer_env = {**os.environ, "ATTESTIX_DATA_DIR": tempfile.mkdtemp(prefix="atx_issuer_")}
+    # The issuer is another deployment: its own data directory and default store.
+    issuer_env = {k: v for k, v in os.environ.items() if not k.startswith("ATTESTIX_STORAGE")}
+    issuer_env["ATTESTIX_DATA_DIR"] = tempfile.mkdtemp(prefix="atx_issuer_")
     cred = json.loads(subprocess.run([sys.executable, "-c", ISSUE], env=issuer_env, capture_output=True, text=True,
                                      check=True).stdout.strip().splitlines()[-1])
     setup(args.backend)
