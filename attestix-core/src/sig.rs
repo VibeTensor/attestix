@@ -6,16 +6,28 @@
 //! so the key itself names the algorithm and a verifier cannot be talked into a
 //! different one.
 //!
-//! `ML-DSA-65` is FIPS 204 ML-DSA-65, pure, empty context: 1952-byte public key,
-//! 3309-byte signature. Hybrids `EdDSA+ML-DSA-65` and `ES256+ML-DSA-65` use the
-//! classical key followed by the ML-DSA key, and the classical signature (64
-//! bytes) followed by the ML-DSA signature; both must verify.
+//! `ML-DSA-65` is FIPS 204 ML-DSA-65, pure, empty context (the RFC 9964 JOSE
+//! name): 1952-byte public key, 3309-byte signature. The hybrids
+//! `attestix-hybrid-EdDSA+ML-DSA-65-v1` and `attestix-hybrid-ES256+ML-DSA-65-v1`
+//! use the classical key followed by the ML-DSA key, and the classical signature
+//! (64 bytes) followed by the ML-DSA signature over the same message; both must
+//! verify. They are not the IETF composite construction (RFC 10073), hence the
+//! Attestix-only names. `EdDSA+ML-DSA-65` and `ES256+ML-DSA-65` are read as aliases.
 
 pub const EDDSA: &str = "EdDSA";
 pub const ES256: &str = "ES256";
 pub const MLDSA65: &str = "ML-DSA-65";
-pub const EDDSA_MLDSA65: &str = "EdDSA+ML-DSA-65";
-pub const ES256_MLDSA65: &str = "ES256+ML-DSA-65";
+pub const EDDSA_MLDSA65: &str = "attestix-hybrid-EdDSA+ML-DSA-65-v1";
+pub const ES256_MLDSA65: &str = "attestix-hybrid-ES256+ML-DSA-65-v1";
+
+/// The current name for an algorithm identifier (old hybrid names included).
+pub fn canonical_alg(alg: &str) -> &str {
+    match alg {
+        "EdDSA+ML-DSA-65" => EDDSA_MLDSA65,
+        "ES256+ML-DSA-65" => ES256_MLDSA65,
+        other => other,
+    }
+}
 pub const MLDSA65_PK_LEN: usize = 1952;
 pub const MLDSA65_SIG_LEN: usize = 3309;
 
@@ -62,6 +74,7 @@ pub fn es256_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool
 
 /// Verify under `alg`; the key must belong to `alg` (no algorithm switching).
 pub fn verify(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let alg = canonical_alg(alg);
     if alg_of_key(public_key) != Some(alg) {
         return false;
     }
@@ -73,7 +86,7 @@ pub fn verify(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) ->
             // Both halves, same message; never one alone (no stripping).
             let k = public_key.len() - MLDSA65_PK_LEN;
             signature.len() == 64 + MLDSA65_SIG_LEN
-                && verify(&alg[..alg.find('+').unwrap()], &public_key[..k], message, &signature[..64])
+                && verify(if alg == EDDSA_MLDSA65 { EDDSA } else { ES256 }, &public_key[..k], message, &signature[..64])
                 && mldsa65_verify(&public_key[k..], message, &signature[64..])
         }
         _ => false,

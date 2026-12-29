@@ -21,6 +21,7 @@ import jwt
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import (
+    canonical_alg,
     key_alg,
     public_key_to_bytes,
     strict_json_loads,
@@ -122,7 +123,7 @@ def _decode_once(token, public_key, claims=None) -> Optional[dict]:
             claims = strict_json_loads(_segment(parts[1]))
         if not (
             isinstance(header, dict) and isinstance(claims, dict)
-            and header.get("alg") == key_alg(public_key) and header.keys() <= _HEADER_FIELDS
+            and canonical_alg(header.get("alg")) == key_alg(public_key) and header.keys() <= _HEADER_FIELDS
         ) or _claims_problem(header, claims):
             return None
         # jwt.decode refuses exp <= now (no leeway).

@@ -560,7 +560,7 @@ class ProvenanceService:
                 problems.append(f"Chain break at {where}")
             if self._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
                 problems.append(f"Hash mismatch at {where}")
-            alg = entry.get("alg", "EdDSA")
+            alg = crypto_algs.canonical_alg(entry.get("alg", "EdDSA"))
             if alg not in crypto_algs.SUPPORTED_ALGS:
                 # Never "valid" for a signature this verifier cannot check.
                 problems.append(f"Unsupported signature algorithm {alg} at {where}")
@@ -573,7 +573,7 @@ class ProvenanceService:
                     current_key=mine,
                     # private entries carry a floored time bucket
                     slack_seconds=86400 if "commitment" in entry else 0)
-                signed = public_key is not None and entry.get("alg", "EdDSA") == key_alg(public_key) \
+                signed = public_key is not None and alg == key_alg(public_key) \
                     and verify_json_signature(
                         public_key, {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"]
                     )

@@ -17,6 +17,7 @@ from attestix.auth.crypto import (
     verify_json_signature,
     did_key_to_public_key,
     key_alg,
+    canonical_alg as crypto_canonical,
 )
 from attestix.auth.token_parser import extract_identity_from_token
 from attestix.config import (
@@ -323,7 +324,7 @@ class IdentityService:
                     issuer.get("did"), agent.get("created_at"), "credentials", self._server_did,
                     current_key=self._signer.public_key())
                 checks["signature_valid"] = server_pub is not None and (
-                    issuer.get("alg", "EdDSA") == key_alg(server_pub)
+                    crypto_canonical(issuer.get("alg", "EdDSA")) == key_alg(server_pub)
                 ) and verify_json_signature(server_pub, signable, signature)
             except ValueError:
                 checks["signature_valid"] = False

@@ -45,7 +45,7 @@ def test_classical_only_signature_of_a_hybrid_key_is_refused(tmp_attestix, monke
     history.rotate(k0, hybrid, ["delegation"])
     _hybrid_ref(tmp_attestix, monkeypatch, "k1.json", "pq.json")
     d = DelegationService()
-    assert d._signer.alg == "EdDSA+ML-DSA-65"
+    assert d._signer.alg == "attestix-hybrid-EdDSA+ML-DSA-65-v1"
     # iat before the hybrid's window, signed by its classical half only.
     claims = _claims(d.create_delegation("A", "B", ["read"])["token"])
     claims.update(iat=int(time.time()) - 3600, nbf=int(time.time()) - 3600, jti="classical-only")
@@ -99,7 +99,7 @@ def test_old_checkpoints_keep_their_classical_key_after_a_hybrid_rotation(tmp_at
     history.rotate(k0, hybrid, ["log"])
     monkeypatch.setenv("ATTESTIX_SIGNER_LOG_PQ", f"local:{(tmp_attestix / 'pq.json').as_posix()}")
     p2 = ProvenanceService()
-    assert p2._signer.alg == "EdDSA+ML-DSA-65" and p2._signer.did == k0.did
+    assert p2._signer.alg == "attestix-hybrid-EdDSA+ML-DSA-65-v1" and p2._signer.did == k0.did
     assert p2.verify_audit_trail("agent-r")["valid"] is True
     assert "error" not in p2.log_action("agent-r", "inference", input_summary="after")
     assert p2.verify_audit_trail("agent-r")["valid"] is True

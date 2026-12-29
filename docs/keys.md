@@ -4,16 +4,23 @@ Attestix signs identities, credentials, delegations, audit logs and checkpoints 
 
 ## Algorithm identifiers
 
-These names are stable. Other Attestix modules (delegation v2, the pre-action engine) read the same values.
+These names are stable. The policy-delegation branch (`attestix/services/chain_delegation.py`, release 0.7.0) uses the same field `alg`, the same names `EdDSA` and `ES256`, the same raw low-S `r || s` ES256 encoding and the same did:key multicodecs, so a signer from this page can sign its tokens.
 
 | `alg` | Algorithm | Public key bytes | Signature bytes | Use |
 |---|---|---|---|---|
 | `EdDSA` | Ed25519, strict RFC 8032 | 32 | 64 | default, every purpose |
 | `ES256` | ECDSA P-256 with SHA-256 | 33 (SEC1 compressed) | 64, raw `r` then `s`, low S | every purpose; VC 2.0 as `ecdsa-jcs-2019` |
 | `ES256K` | ECDSA secp256k1 with SHA-256 | 33 | 64, raw, low S | anchoring only |
-| `ML-DSA-65` | FIPS 204 ML-DSA-65, pure, empty context | 1952 | 3309 | opt-in |
-| `EdDSA+ML-DSA-65` | Ed25519 and ML-DSA-65 | 32 + 1952 | 64 + 3309 | opt-in, log, checkpoints, delegation |
-| `ES256+ML-DSA-65` | P-256 and ML-DSA-65 | 33 + 1952 | 64 + 3309 | opt-in, log, checkpoints, delegation |
+| `ML-DSA-65` | FIPS 204 ML-DSA-65, pure, empty context (RFC 9964) | 1952 | 3309 | opt-in |
+| `attestix-hybrid-EdDSA+ML-DSA-65-v1` | Ed25519 and ML-DSA-65, Attestix construction | 32 + 1952 | 64 + 3309 | opt-in, log, checkpoints, delegation |
+| `attestix-hybrid-ES256+ML-DSA-65-v1` | P-256 and ML-DSA-65, Attestix construction | 33 + 1952 | 64 + 3309 | opt-in, log, checkpoints, delegation |
+
+Sources and naming:
+
+1. `EdDSA` and `ES256` are the JOSE names (RFC 8037, RFC 7518). `ML-DSA-65` is the JOSE `alg` of [RFC 9964](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) (formerly draft-ietf-cose-dilithium-11), Section 8.1.4.2; Section 5 requires the empty context, which is what Attestix uses. ML-DSA key ids follow its JWK thumbprint (kty `AKP`, members `alg`, `kty`, `pub`, Section 6).
+2. The hybrids are not the IETF composite signatures, so they do not use IETF names. [draft-ietf-jose-pq-composite-sigs-07](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) (23 November 2026, Table 4, Section 5.1) names `ML-DSA-65-ES256` and defines no ML-DSA-65 with Ed25519 (only `ML-DSA-44-Ed25519`). Its construction is that of [RFC 10073](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/) (formerly draft-ietf-lamps-pq-composite-sigs-19), Sections 2.1, 2.2 and 3.2: `M' := Prefix || Label || len(ctx) || ctx || PH(M)` with the prefix `CompositeAlgorithmSignatures2025`, ML-DSA signs `M'` with the label as its context, the classical algorithm signs `M'`, and the ML-DSA signature comes first, with ECDSA in DER. Attestix signs the message itself with both algorithms (no prefix, label or prehash, ML-DSA context empty), puts the classical signature first and writes ECDSA as raw `r || s`. The two are not byte-compatible, hence `attestix-hybrid-...-v1`.
+3. `EdDSA+ML-DSA-65` and `ES256+ML-DSA-65`, written by 0.7.0 development builds, are read as aliases of the two hybrid labels.
+4. The VC suites of the v1.1 conformance vectors (PR #279), `mldsa65-jcs-2026` and `hybrid-ed25519-mldsa65-jcs-2026`, keep their names; they are VC proof suites, not `alg` values.
 
 Rules:
 
