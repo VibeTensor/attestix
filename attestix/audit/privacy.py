@@ -202,10 +202,14 @@ def open_payload(keys: KeyStore, subject: str, log_id: str, commitment: str, sea
     return inner
 
 
-def _pk(did: str) -> bytes:
+def _pk(did: str, checkpoint: Optional[dict] = None) -> bytes:
     from attestix.signing.history import resolve_did
 
-    return public_key_to_bytes(resolve_did(did))
+    at = checkpoint.get("timestamp") if isinstance(checkpoint, dict) else None
+    key = resolve_did(did, at=at, purpose="log")
+    if key is None:
+        raise ValueError("no key of the signer is valid for logs at the checkpoint's time")
+    return public_key_to_bytes(key)
 
 
 # --- selective disclosure ---------------------------------------------------
@@ -253,7 +257,7 @@ def verify_disclosure(disclosure: dict, signer_did: str) -> dict:
         if not ok:
             problems.append("payload does not open the commitment")
     try:
-        size, root, _ = attestix_core.checkpoint_head(json.dumps(disclosure["checkpoint"]), _pk(signer_did))
+        size, root, _ = attestix_core.checkpoint_head(json.dumps(disclosure["checkpoint"]), _pk(signer_did, disclosure["checkpoint"]))
         included = attestix_core.verify_inclusion(
             bytes.fromhex(entry["chain_hash"]), disclosure["index"], size,
             [bytes.fromhex(p) for p in disclosure["proof"]], bytes.fromhex(root))
@@ -303,7 +307,7 @@ def verify_redacted_export(export: dict, signer_did: str) -> str:
     if [e.get("chain_hash") for e in export["entries"]] != export["leaves"]:
         return "mismatch"
     status, _, _ = attestix_core.check_checkpoint(
-        json.dumps(c), _pk(signer_did), c.get("log_id", ""), [bytes.fromhex(h) for h in export["leaves"]])
+        json.dumps(c), _pk(signer_did, c), c.get("log_id", ""), [bytes.fromhex(h) for h in export["leaves"]])
     # ponytail: binding rows needs a per-row commitment to the omitted fields
     # in the chained body (a log format change); until then, count and order only.
     return COUNT_AND_ORDER if status == VERIFIED else status

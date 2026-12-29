@@ -320,7 +320,8 @@ class IdentityService:
             try:
                 issuer = agent.get("issuer") or {}
                 server_pub = key_history.trusted_key(
-                    issuer.get("did"), agent.get("created_at"), "credentials", self._server_did)
+                    issuer.get("did"), agent.get("created_at"), "credentials", self._server_did,
+                    current_key=self._signer.public_key())
                 checks["signature_valid"] = server_pub is not None and (
                     issuer.get("alg", "EdDSA") == key_alg(server_pub)
                 ) and verify_json_signature(server_pub, signable, signature)

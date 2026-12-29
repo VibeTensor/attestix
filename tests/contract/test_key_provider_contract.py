@@ -82,7 +82,7 @@ def _vault(alg):
     post("sys/mounts/transit", {"type": "transit"})
     post(f"transit/keys/{name}", {"type": "ed25519" if alg == "EdDSA" else "ecdsa-p256"})
     post("transit/keys/py-wrap", {"type": "aes256-gcm96"})
-    return ProviderSigner(KEYS.vault_transit(addr, token, name, None, "py-wrap"), purpose="delegation"), None
+    return ProviderSigner(KEYS.vault_transit(addr, token, name, None, "py-wrap", allow_http=True)  # dev server on a test network, purpose="delegation"), None
 
 
 def _pkcs11(alg):

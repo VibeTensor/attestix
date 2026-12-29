@@ -97,3 +97,20 @@ fn refusals() {
     // A swapped-in leaf from another chain under the same DID.
     assert!(!ok(&format!("{base}::eku:1.3.6.1.5.5.7.3.3"), &[other.leaf.clone(), c.ca.clone(), c.root.clone()], &roots, T2027));
 }
+
+#[test]
+fn pinned_ca_must_be_in_the_verified_path() {
+    // Review finding 1: a leaf from another trusted CA, with the same subject and
+    // SAN, plus the victim's pinned CA appended but unused by the path.
+    let victim = chain(&rcgen::PKCS_ECDSA_P256_SHA256, false);
+    let other = chain(&rcgen::PKCS_ECDSA_P256_SHA256, false);
+    let roots = vec![victim.root.clone(), other.root.clone()];
+    let did = format!("did:x509:0:sha256:{}::subject:O:Example%20Operator%20Pvt%20Ltd::eku:1.3.6.1.5.5.7.3.3", fp(&victim.ca));
+    let attack = vec![other.leaf.clone(), other.ca.clone(), victim.ca.clone()];
+    assert!(resolve(&did, &attack, &roots, T2027).is_err(), "unused pinned CA must not count");
+    assert!(resolve(&did, &[victim.leaf.clone(), victim.ca.clone()], &roots, T2027).is_ok());
+    // Pinning the trust anchor itself still works.
+    let did_root = format!("did:x509:0:sha256:{}::eku:1.3.6.1.5.5.7.3.3", fp(&victim.root));
+    assert!(resolve(&did_root, &[victim.leaf.clone(), victim.ca.clone()], &roots, T2027).is_ok());
+    assert!(resolve(&did_root, &[other.leaf.clone(), other.ca.clone(), victim.root.clone()], &roots, T2027).is_err());
+}

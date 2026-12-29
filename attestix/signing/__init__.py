@@ -35,7 +35,7 @@ from attestix.signing import inprocess_signer
 
 PURPOSES = ("log", "delegation", "credentials", "anchoring")
 _OPTIONS = ("provider", "password", "alg", "addr", "token", "version", "wrap_key", "module", "pin",
-            "vault_url", "region", "endpoint_url", "pq")
+            "vault_url", "region", "endpoint_url", "pq", "allow_http")
 KEYS_TABLE_KEYS = frozenset(_OPTIONS + PURPOSES + ("history_root",))
 _LEGACY = ("inprocess", "in_process", "in-process", "ed25519")
 
@@ -131,8 +131,10 @@ def _open(ref: str, opts: dict, purpose: Optional[str], scope: str):
         if not addr or not token:
             raise KeyProviderError("vault-transit needs addr (or VAULT_ADDR) and token (or VAULT_TOKEN)", "invalid")
         version = opts.get("version")
+        # Plain http only to loopback, unless allow_http = true or ATTESTIX_VAULT_ALLOW_HTTP=1.
+        allow_http = opts.get("allow_http") is True or os.environ.get("ATTESTIX_VAULT_ALLOW_HTTP") == "1"
         return keys.vault_transit(addr, token, ref[len("vault-transit://"):],
-                                  int(version) if version is not None else None, opts.get("wrap_key"))
+                                  int(version) if version is not None else None, opts.get("wrap_key"), allow_http)
     if low.startswith("pkcs11:"):
         token_label, _, label = ref[len("pkcs11:"):].partition("/")
         module = opts.get("module") or os.environ.get("ATTESTIX_PKCS11_MODULE")
@@ -198,7 +200,7 @@ def select_signer(config: Optional[dict] = None, purpose: Optional[str] = None,
         from attestix.signing import history
 
         entry = history.current(purpose)
-        if entry is not None and (entry["did"], entry["alg"]) != (s.did, s.alg):
+        if entry is not None and entry["kid"] != history.signer_kid(s):
             raise KeyProviderError(
                 f"key {s.did} is not the current {purpose} key in the key history "
                 f"(current: {entry['did']}); run `attestix keys rotate --purpose {purpose}`", "invalid")

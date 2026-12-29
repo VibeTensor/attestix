@@ -34,7 +34,6 @@ from attestix.config import (
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import Signer, select_signer
-from attestix.signing import history as key_history
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -618,12 +617,10 @@ class CredentialService:
                     # Presentations are signed by the server on behalf of the
                     # holder; the server DID is the trust anchor, not the
                     # attacker-controlled verificationMethod.
-                    signer_did = str(proof.get("verificationMethod", "")).split("#")[0]
-                    if key_history.trusted_key(signer_did, proof.get("created"), "credentials",
-                                               self._server_did) is None:
-                        signer_did = self._server_did  # an older key only per the key history
+                    # Current key only: proof.created is not signed, so it cannot
+                    # select an older key from the history (presentations are short-lived).
                     checks["vp_signature_valid"] = self._verify_proof_bound(
-                        signer_did, proof, proof_payload
+                        self._server_did, proof, proof_payload
                     )
                 except Exception:
                     checks["vp_signature_valid"] = False

@@ -237,8 +237,10 @@ class ProvenanceService:
                 # if another writer extended the log first, so it never forks.
                 _, head = repo.last("provenance_audit_log")
                 agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
-                stored = cp.verify_checkpoint(cp.find(data.get("checkpoints", []), agent_id),
-                                              self._server_did, cp.log_id_for(agent_log), agent_log)
+                prior_cp = cp.find(data.get("checkpoints", []), agent_id)
+                mine = self._signer.public_key()
+                stored = cp.verify_checkpoint(prior_cp, cp.trusted_signer(prior_cp, self._server_did, current_key=mine),
+                                              cp.log_id_for(agent_log), agent_log, current_key=mine)
                 if stored["status"] in cp.FAILED:
                     return {
                         "error": f"The action log of {agent_id} fails its checkpoint "
@@ -550,6 +552,7 @@ class ProvenanceService:
         getattr(config_module._repo(), "invalidate", lambda _c: None)("provenance")
         data = load_provenance()
         entries = self._entries(data, agent_id)
+        mine = self._signer.public_key()
         for i, entry in enumerate(entries):
             where = f"entry {i} ({entry.get('log_id', 'N/A')})"
             body = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
@@ -567,6 +570,7 @@ class ProvenanceService:
                 # The key this server used for logs at the entry's time (key history).
                 public_key = key_history.trusted_key(
                     entry.get("logged_by"), entry.get("timestamp"), "log", self._server_did,
+                    current_key=mine,
                     # private entries carry a floored time bucket
                     slack_seconds=86400 if "commitment" in entry else 0)
                 signed = public_key is not None and entry.get("alg", "EdDSA") == key_alg(public_key) \
@@ -581,12 +585,14 @@ class ProvenanceService:
         log_id = cp.log_id_for(entries)
         stored_cp = cp.find(data.get("checkpoints", []), agent_id)
         stored = cp.verify_checkpoint(
-            stored_cp, cp.trusted_signer(stored_cp, self._server_did), log_id, entries
+            stored_cp, cp.trusted_signer(stored_cp, self._server_did, current_key=mine), log_id, entries,
+            current_key=mine,
         )
         result = {"checkpoint": stored}
         if external_checkpoint is not None:
             result["external_checkpoint"] = cp.verify_checkpoint(
-                external_checkpoint, cp.trusted_signer(external_checkpoint, self._server_did), log_id, entries
+                external_checkpoint, cp.trusted_signer(external_checkpoint, self._server_did, current_key=mine),
+                log_id, entries, current_key=mine
             )
         for name, report in result.items():
             if report["status"] in cp.FAILED:

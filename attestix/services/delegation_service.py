@@ -21,7 +21,6 @@ import jwt
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import (
-    did_key_to_public_key,
     key_alg,
     public_key_to_bytes,
     strict_json_loads,
@@ -155,7 +154,7 @@ def _jws(payload: dict, signer) -> str:
     return signing_input + "." + _b64url(signer.sign_bytes(signing_input.encode("ascii")))
 
 
-def _issuer_key(token: str, current_did: str):
+def _issuer_key(token: str, current_did: str, current_key=None):
     """(public key, parsed claims): the key of the token's ``iss`` if it was this
     server's delegation key at ``iat`` (key history), else None. Read before the
     signature check; the signature then covers both claims."""
@@ -168,7 +167,7 @@ def _issuer_key(token: str, current_did: str):
     try:
         # iat is whole seconds; a rotation inside that second leaves both keys possible.
         return key_history.trusted_key(claims.get("iss"), claims.get("iat"), "delegation", current_did,
-                                       slack_seconds=1), claims
+                                       slack_seconds=1, current_key=current_key), claims
     except key_history.KeyHistoryError:
         raise
     except Exception:
@@ -423,11 +422,13 @@ class DelegationService:
 
         try:
             # The key this server used for delegation when the token was issued.
-            public_key, peeked = _issuer_key(token, self._server_did)
+            public_key, peeked = _issuer_key(token, self._server_did, self._signer.public_key())
             if public_key is None:
-                # Not a key of ours at that time: check against the current key,
-                # which fails with the same reasons as before.
-                public_key = did_key_to_public_key(self._server_did)
+                # No fallback: iss must name a delegation key of this server that
+                # was valid at iat (a hybrid key needs both of its signatures).
+                if peeked is None:
+                    return {"valid": False, "reason": "Invalid token"}
+                return {"valid": False, "reason": "Token was not signed by this server's delegation key"}
 
             claims = _decode_once(token, public_key, peeked)
             if claims is None:

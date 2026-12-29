@@ -191,8 +191,9 @@ class AuditEventEmitter:
             events = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
             prior = events[:-1]
             old = row.get("checkpoint") if row else None
-            report = cp.verify_checkpoint(old, cp.trusted_signer(old, self._get_signer().did),
-                                          cp.event_log_id_for(prior), prior)
+            me = self._get_signer()
+            report = cp.verify_checkpoint(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
+                                          cp.event_log_id_for(prior), prior, current_key=me.public_key())
             if report["status"] in cp.FAILED:
                 logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
                              "the checkpoint is not re-signed", tenant_id, report["status"], report["detail"])
@@ -244,11 +245,12 @@ class AuditEventEmitter:
         log_id = cp.event_log_id_for(records)
         latest = self.latest_checkpoint(tenant_id)
         # Without an explicit signer_did, an older key is accepted per the key history.
-        pick = (lambda c: did) if signer_did else (lambda c: cp.trusted_signer(c, did))
-        result = {"checkpoint": cp.verify_checkpoint(latest, pick(latest), log_id, records)}
+        mine = None if signer_did else self._get_signer().public_key()
+        pick = (lambda c: did) if signer_did else (lambda c: cp.trusted_signer(c, did, current_key=mine))
+        result = {"checkpoint": cp.verify_checkpoint(latest, pick(latest), log_id, records, current_key=mine)}
         if external_checkpoint is not None:
             result["external_checkpoint"] = cp.verify_checkpoint(
-                external_checkpoint, pick(external_checkpoint), log_id, records)
+                external_checkpoint, pick(external_checkpoint), log_id, records, current_key=mine)
         for name, report in result.items():
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"
