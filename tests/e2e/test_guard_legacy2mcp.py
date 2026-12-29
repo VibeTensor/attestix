@@ -56,6 +56,10 @@ def test_guard_proxy_in_front_of_a_legacy2mcp_server(tmp_path):
         t = "".join(x.text for x in result.content if getattr(x, "type", "") == "text")
         return t
 
+    def authzen(result):  # a refusal is a readable sentence, then the AuthZEN response
+        t = body(result)
+        return json.loads(t[t.index("{"):])
+
     errlog = open(tmp_path / "proxy.err", "w")
 
     async def steps():
@@ -65,7 +69,7 @@ def test_guard_proxy_in_front_of_a_legacy2mcp_server(tmp_path):
             assert {"legacy_select_invoices", "legacy_select_payroll", "attestix_submit_approval"} <= names
             blocked = await s.call_tool("legacy_select_payroll", {"limit": 5})
             ask = await s.call_tool("legacy_select_invoices", {"limit": 5})
-            resp = json.loads(body(ask))
+            resp = authzen(ask)
             approval = approve(PRINCIPAL[0], resp["context"]["access_request"])
             await s.call_tool("attestix_submit_approval", {"approval": json.dumps(approval)})
             ok = await s.call_tool("legacy_select_invoices", {"limit": 5})
@@ -80,9 +84,10 @@ def test_guard_proxy_in_front_of_a_legacy2mcp_server(tmp_path):
     finally:
         asyncio.set_event_loop(asyncio.new_event_loop())
     assert blocked.isError and "999999" not in body(blocked)
-    assert json.loads(body(blocked))["context"]["reason"] == "rule:no-payroll"
+    assert authzen(blocked)["context"]["reason"] == "rule:no-payroll"
+    assert body(blocked).startswith("REFUSED")
     assert resp["context"]["outcome"] == "ask"
     assert not ok.isError and "acme" in body(ok), body(ok)
-    assert replay.isError and json.loads(body(replay))["context"]["reason"] == "approval_used"
+    assert replay.isError and authzen(replay)["context"]["reason"] == "approval_used"
     print("\nENFORCEMENT_COVERAGE " + json.dumps({"mcp_proxy_legacy2mcp": {
         "blocked": True, "ask_then_approve": True, "replay_refused": True}}))
