@@ -136,7 +136,9 @@ pub fn generate(module: &Path, token: &str, pin: &str, label: &str, alg: Algorit
     let (mech, params) = match alg {
         Algorithm::EdDSA => (Mechanism::EccEdwardsKeyPairGen, OID_ED25519),
         Algorithm::ES256 => (Mechanism::EccKeyPairGen, OID_P256),
-        Algorithm::ES256K => return Err(KeyError::Unsupported("PKCS#11 adapter: ES256K is for anchoring only".into())),
+        Algorithm::ES256K | Algorithm::MlDsa65 => {
+            return Err(KeyError::Unsupported("PKCS#11 adapter: EdDSA and ES256 only".into()))
+        }
     };
     let label = label.as_bytes().to_vec();
     let public = [

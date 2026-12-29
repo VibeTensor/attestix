@@ -19,7 +19,7 @@ from attestix.auth.crypto import (
 )
 from attestix.signing.signer import Signer
 
-SERVICE_ALGS = ("EdDSA", "ES256")
+SERVICE_ALGS = ("EdDSA", "ES256", "ML-DSA-65")
 
 
 class KeyProviderError(RuntimeError):
@@ -49,7 +49,7 @@ class ProviderSigner(Signer):
         if backend.alg not in SERVICE_ALGS:
             raise KeyProviderError(
                 f"key provider {self._provider} holds a {backend.alg} key; the services sign "
-                "with EdDSA or ES256 only (ES256K is for anchoring)", "unsupported")
+                "with EdDSA, ES256 or ML-DSA-65 only (ES256K is for anchoring)", "unsupported")
         self._public = public_key_from_alg_bytes(backend.alg, bytes(backend.public_key()))
         self._did = public_key_to_did_key(self._public)
         self._info = info
@@ -103,6 +103,66 @@ class ProviderSigner(Signer):
 
     def __repr__(self) -> str:
         return f"<ProviderSigner provider={self._provider} alg={self.alg} purpose={self.purpose} did={self._did}>"
+
+
+class HybridSigner(Signer):
+    """A classical key (EdDSA or ES256) and an ML-DSA-65 key used together.
+
+    ``alg`` is ``EdDSA+ML-DSA-65`` or ``ES256+ML-DSA-65``; a signature is the
+    classical signature (64 bytes) followed by the ML-DSA-65 one, and verifies
+    only if both do. The DID is the classical key's did:key; the key history
+    records the whole key. Either provider failing makes signing fail.
+    """
+
+    def __init__(self, classical: Signer, pq: Signer, purpose: Optional[str] = None):
+        if classical.alg not in ("EdDSA", "ES256") or pq.alg != "ML-DSA-65":
+            raise KeyProviderError(
+                f"a hybrid needs an EdDSA or ES256 key and an ML-DSA-65 key, not {classical.alg} and {pq.alg}",
+                "unsupported")
+        from attestix.auth.crypto import RawPublicKey, public_key_to_bytes
+
+        self._classical, self._pq = classical, pq
+        self._alg = f"{classical.alg}+ML-DSA-65"
+        self._public = RawPublicKey(self._alg, public_key_to_bytes(classical.public_key())
+                                    + public_key_to_bytes(pq.public_key()))
+        self.purpose = purpose
+
+    def sign_bytes(self, message: bytes) -> bytes:
+        return self._classical.sign_bytes(message) + self._pq.sign_bytes(message)
+
+    def sign(self, payload: dict) -> str:
+        return base64.urlsafe_b64encode(self.sign_bytes(canonicalize_json(payload))).decode("ascii")
+
+    def public_key(self):
+        return self._public
+
+    @property
+    def alg(self) -> str:
+        return self._alg
+
+    @property
+    def did(self) -> str:
+        return self._classical.did
+
+    @property
+    def kid(self) -> str:
+        import hashlib
+
+        return base64.urlsafe_b64encode(hashlib.sha256(self._public.raw).digest()).decode().rstrip("=")
+
+    @property
+    def provider(self) -> str:
+        return f"{getattr(self._classical, 'provider', 'unknown')}+{getattr(self._pq, 'provider', 'unknown')}"
+
+    def describe(self) -> dict:
+        c = self._classical.describe() if hasattr(self._classical, "describe") else {}
+        q = self._pq.describe() if hasattr(self._pq, "describe") else {}
+        return {"id": self.kid, "alg": self._alg, "provider": self.provider, "did": self.did,
+                "purpose": self.purpose, "exportable": bool(c.get("exportable") or q.get("exportable")),
+                "hardware": bool(c.get("hardware") and q.get("hardware")), "parts": [c, q]}
+
+    def __repr__(self) -> str:
+        return f"<HybridSigner alg={self._alg} purpose={self.purpose} did={self.did}>"
 
 
 def self_check(signer: Signer) -> None:

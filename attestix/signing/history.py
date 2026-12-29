@@ -87,7 +87,7 @@ def _key_of(entry: dict):
     try:
         pk = public_key_from_alg_bytes(entry["alg"], base64.urlsafe_b64decode(entry["public_key"]))
     except Exception as exc:
-        raise KeyHistoryError(f"entry {entry.get('seq')}: bad public key") from exc
+        raise KeyHistoryError(f"entry {entry.get('seq')}: bad public key or unsupported algorithm") from exc
     if public_key_to_did_key(pk) != entry.get("did"):
         raise KeyHistoryError(f"entry {entry.get('seq')}: DID does not match the public key")
     return pk
@@ -157,6 +157,29 @@ def verify_entries(entries: List[dict], root: Optional[str] = None) -> List[dict
 
 
 _cache: dict = {}
+_current: dict = {}
+
+
+def register_current(purpose: str, signer) -> None:
+    """Remember the key a selected signer uses for ``purpose`` (in process), so a
+    hybrid key, which a did:key cannot carry, is known without a history."""
+    _current[(purpose, signer.did)] = signer.public_key()
+
+
+def resolve_did(did: str):
+    """The public key for one of this server's DIDs: the key history entry or
+    the key of a selected signer (hybrids), else the did:key itself."""
+    try:
+        entries = load(root=_root()) or []
+    except KeyHistoryError:
+        entries = []
+    for e in reversed(entries):
+        if e["did"] == did:
+            return _key_of(e)
+    for (_p, d), key in _current.items():
+        if d == did:
+            return key
+    return did_key_to_public_key(did)
 
 
 def load(path: Optional[Path] = None, root: Optional[str] = None) -> Optional[List[dict]]:
@@ -203,7 +226,9 @@ def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, s
         raise ValueError(f"unknown key purpose {purpose!r}")
     entries = load(root=_root())
     if entries is None:
-        return did_key_to_public_key(did) if did and did == current_did else None
+        if not did or did != current_did:
+            return None
+        return _current.get((purpose, did)) or did_key_to_public_key(did)
     when = _when(at)
     if when is None:
         return None

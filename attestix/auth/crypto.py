@@ -47,8 +47,39 @@ ED25519_MULTICODEC_PREFIX = bytes([0xED, 0x01])
 # Multicodec p256-pub (0x1200) as an unsigned varint; the key is SEC1 compressed.
 P256_MULTICODEC_PREFIX = bytes([0x80, 0x24])
 
+# Multicodec mldsa-65-pub (0x1211, draft) as an unsigned varint.
+MLDSA65_MULTICODEC_PREFIX = bytes([0x91, 0x24])
+
 EDDSA = "EdDSA"
 ES256 = "ES256"
+MLDSA65 = "ML-DSA-65"
+HYBRIDS = ("EdDSA+ML-DSA-65", "ES256+ML-DSA-65")
+#: Algorithms this verifier checks. Anything else is reported "unsupported",
+#: never valid (a verifier built without post-quantum support drops the last three).
+SUPPORTED_ALGS = (EDDSA, ES256, MLDSA65) + HYBRIDS
+
+
+class RawPublicKey:
+    """A public key with no ``cryptography`` type: ML-DSA-65 or a hybrid
+    (classical key bytes followed by the 1952-byte ML-DSA-65 key)."""
+
+    __slots__ = ("alg", "raw")
+
+    def __init__(self, alg: str, raw: bytes):
+        if attestix_core.key_alg(raw) != alg:
+            raise ValueError(f"not a valid {alg} public key")
+        self.alg, self.raw = alg, bytes(raw)
+
+    def __eq__(self, other):
+        return isinstance(other, RawPublicKey) and (self.alg, self.raw) == (other.alg, other.raw)
+
+    def __hash__(self):
+        return hash((self.alg, self.raw))
+
+    def classical(self):
+        """The classical half of a hybrid key (its DID is the hybrid's DID)."""
+        cls = self.alg.split("+")[0]
+        return public_key_from_alg_bytes(cls, self.raw[: len(self.raw) - 1952])
 
 
 def generate_ed25519_keypair() -> Tuple[Ed25519PrivateKey, Ed25519PublicKey]:
@@ -67,6 +98,8 @@ def private_key_to_bytes(private_key: Ed25519PrivateKey) -> bytes:
 
 def public_key_to_bytes(public_key) -> bytes:
     """Raw 32 bytes for Ed25519, SEC1 compressed (33 bytes) for P-256."""
+    if isinstance(public_key, RawPublicKey):
+        return public_key.raw
     if isinstance(public_key, ec.EllipticCurvePublicKey):
         return public_key.public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
     return public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -74,6 +107,8 @@ def public_key_to_bytes(public_key) -> bytes:
 
 def key_alg(public_key) -> str:
     """JOSE algorithm of a public key: EdDSA or ES256; anything else is refused."""
+    if isinstance(public_key, RawPublicKey):
+        return public_key.alg
     if isinstance(public_key, Ed25519PublicKey):
         return EDDSA
     if isinstance(public_key, ec.EllipticCurvePublicKey) and isinstance(public_key.curve, ec.SECP256R1):
@@ -87,7 +122,9 @@ def public_key_from_alg_bytes(alg: str, key_bytes: bytes):
         return public_key_from_bytes(key_bytes)
     if alg == ES256:
         return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key_bytes)
-    raise ValueError(f"unsupported algorithm {alg!r}; expected EdDSA or ES256")
+    if alg == MLDSA65 or alg in HYBRIDS:
+        return RawPublicKey(alg, key_bytes)
+    raise ValueError(f"unsupported algorithm {alg!r}; expected EdDSA, ES256, ML-DSA-65 or a hybrid")
 
 
 def private_key_from_bytes(key_bytes: bytes) -> Ed25519PrivateKey:
@@ -121,8 +158,13 @@ def public_key_to_did_key(public_key) -> str:
 
     Format: did:key:z<base58btc(multicodec_prefix + raw_public_key)>
     """
+    if isinstance(public_key, RawPublicKey) and public_key.alg in HYBRIDS:
+        # A hybrid has no did:key of its own: it is named by its classical key,
+        # and the key history carries the whole key.
+        return public_key_to_did_key(public_key.classical())
     raw_bytes = public_key_to_bytes(public_key)
-    prefix = P256_MULTICODEC_PREFIX if key_alg(public_key) == ES256 else ED25519_MULTICODEC_PREFIX
+    prefix = {ES256: P256_MULTICODEC_PREFIX, MLDSA65: MLDSA65_MULTICODEC_PREFIX}.get(
+        key_alg(public_key), ED25519_MULTICODEC_PREFIX)
     multicodec_bytes = prefix + raw_bytes
     encoded = base58.b58encode(multicodec_bytes).decode("ascii")
     return f"did:key:z{encoded}"
@@ -152,6 +194,8 @@ def did_key_to_public_key(did: str):
 
     if decoded[:2] == P256_MULTICODEC_PREFIX:
         return public_key_from_alg_bytes(ES256, decoded[2:])
+    if decoded[:2] == MLDSA65_MULTICODEC_PREFIX:
+        return public_key_from_alg_bytes(MLDSA65, decoded[2:])
     if not decoded[:2] == ED25519_MULTICODEC_PREFIX:
         raise ValueError("Not an Ed25519 or P-256 did:key (wrong multicodec prefix)")
 
@@ -480,12 +524,25 @@ def verify_ed25519(public_key, signature: bytes, message: bytes) -> bool:
     of verify_signature; a forged signature costs both checks. A P-256 key is
     checked as ES256 (raw r || s, low-S) by the Rust core alone.
     """
-    if isinstance(public_key, ec.EllipticCurvePublicKey):
-        return key_alg(public_key) == ES256 and attestix_core.verify_signature(
-            ES256, public_key_to_bytes(public_key), message, signature)
+    if isinstance(public_key, (ec.EllipticCurvePublicKey, RawPublicKey)):
+        alg = key_alg(public_key)
+        return alg in SUPPORTED_ALGS and attestix_core.verify_signature(
+            alg, public_key_to_bytes(public_key), message, signature)
     if attestix_core.ed25519_verify(public_key_to_bytes(public_key), message, signature):
         return True
     return verify_signature(public_key, signature, message)
 
 
 verify_raw = verify_ed25519  # algorithm-neutral name for new code
+
+
+def signature_status(public_key, signature: bytes, message: bytes) -> str:
+    """``valid``, ``invalid`` or ``unsupported`` (an algorithm this verifier does
+    not check is never reported valid)."""
+    try:
+        alg = key_alg(public_key)
+    except ValueError:
+        return "unsupported"
+    if alg not in SUPPORTED_ALGS:
+        return "unsupported"
+    return "valid" if verify_raw(public_key, signature, message) else "invalid"

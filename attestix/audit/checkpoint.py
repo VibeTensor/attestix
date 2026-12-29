@@ -158,7 +158,9 @@ def verify_checkpoint(
             log_id = str(json.loads(text).get("log_id", ""))
         except (ValueError, AttributeError):
             log_id = ""
-    public_key = public_key_to_bytes(did_key_to_public_key(signer_did))
+    from attestix.signing.history import resolve_did
+
+    public_key = public_key_to_bytes(resolve_did(signer_did))  # hybrids: the whole key
     status, size, detail = attestix_core.check_checkpoint(text, public_key, log_id, leaves(entries))
     uncovered = n - size if status == VERIFIED else 0
     return {"status": status, "tree_size": size, "entries": n, "uncovered_entries": uncovered, "detail": detail}

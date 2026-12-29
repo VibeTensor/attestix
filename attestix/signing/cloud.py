@@ -10,7 +10,12 @@ Algorithms (docs/keys.md has the sources):
 - AWS KMS: EdDSA (ECC_NIST_EDWARDS25519, ED25519_SHA_512, MessageType RAW) and
   ES256 (ECC_NIST_P256, ECDSA_SHA_256).
 - GCP Cloud KMS: EdDSA (EC_SIGN_ED25519, signs raw data) and ES256
-  (EC_SIGN_P256_SHA256, signs a SHA-256 digest).
+  (EC_SIGN_P256_SHA256, signs a SHA-256 digest); ML-DSA-65 (PQ_SIGN_ML_DSA_65,
+  software protection level only) is coded to the docs and tested with a stub.
+- AWS KMS also ML-DSA-65 (ML_DSA_65, ML_DSA_SHAKE_256, MessageType RAW), coded
+  to the docs and tested with a stub (moto has no ML-DSA). Azure has no ML-DSA:
+  use a hybrid with a local ML-DSA-65 key (``pq = "local:..."``); that key is
+  in process memory.
 
 Every signature is checked against the key's public key before it is returned,
 and ECDSA signatures are converted to raw r || s with low S.
@@ -53,6 +58,16 @@ def _raw_public(pub) -> tuple:
 def _rs_from_der(der: bytes) -> bytes:
     r, s = decode_dss_signature(der)
     return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+# SubjectPublicKeyInfo prefix of an ML-DSA-65 key (OID 2.16.840.1.101.3.4.3.18).
+_MLDSA65_SPKI = bytes.fromhex("308207b2300b0609608648016503040312038207a100")
+
+
+def _mldsa65_spki(der: bytes) -> bytes:
+    if not (der.startswith(_MLDSA65_SPKI) and len(der) == len(_MLDSA65_SPKI) + 1952):
+        raise KeyProviderError("KMS returned a public key that is not ML-DSA-65 SPKI", "invalid")
+    return der[len(_MLDSA65_SPKI):]
 
 
 class _Backend:
@@ -123,7 +138,8 @@ class AzureKeyVaultBackend(_Backend):
 class AwsKmsBackend(_Backend):
     """``awskms://KEY-ID-OR-ARN-OR-ALIAS``; EdDSA or ES256."""
 
-    _SPECS = {"ECC_NIST_EDWARDS25519": ("EdDSA", "ED25519_SHA_512"), "ECC_NIST_P256": ("ES256", "ECDSA_SHA_256")}
+    _SPECS = {"ECC_NIST_EDWARDS25519": ("EdDSA", "ED25519_SHA_512"), "ECC_NIST_P256": ("ES256", "ECDSA_SHA_256"),
+              "ML_DSA_65": ("ML-DSA-65", "ML_DSA_SHAKE_256")}
 
     def __init__(self, key_id: str, region: Optional[str] = None, endpoint_url: Optional[str] = None, client=None):
         if client is None:
@@ -140,8 +156,11 @@ class AwsKmsBackend(_Backend):
         if spec not in self._SPECS:
             raise KeyProviderError(f"AWS KMS key spec {spec!r}; use ECC_NIST_EDWARDS25519 or ECC_NIST_P256", "unsupported")
         self.alg, self._sig_alg = self._SPECS[spec]
-        alg, self._pub = _raw_public(load_der_public_key(meta["PublicKey"]))
-        assert alg == self.alg
+        if self.alg == "ML-DSA-65":
+            self._pub = _mldsa65_spki(bytes(meta["PublicKey"]))
+        else:
+            alg, self._pub = _raw_public(load_der_public_key(meta["PublicKey"]))
+            assert alg == self.alg
         self._info = {"id": _keys.thumbprint(self.alg, self._pub), "alg": self.alg,
                       "exportable": False, "hardware": True, "provider": "awskms"}
 
@@ -160,7 +179,7 @@ class AwsKmsBackend(_Backend):
 class GcpKmsBackend(_Backend):
     """``gcpkms://projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/V``."""
 
-    _ALGS = {"EC_SIGN_ED25519": "EdDSA", "EC_SIGN_P256_SHA256": "ES256"}
+    _ALGS = {"EC_SIGN_ED25519": "EdDSA", "EC_SIGN_P256_SHA256": "ES256", "PQ_SIGN_ML_DSA_65": "ML-DSA-65"}
 
     def __init__(self, name: str, client=None):
         if client is None:
@@ -175,14 +194,19 @@ class GcpKmsBackend(_Backend):
         if algorithm not in self._ALGS:
             raise KeyProviderError(f"GCP KMS algorithm {algorithm}; use EC_SIGN_ED25519 or EC_SIGN_P256_SHA256", "unsupported")
         self.alg = self._ALGS[algorithm]
-        _, self._pub = _raw_public(load_pem_public_key(pk.pem.encode("ascii")))
+        if self.alg == "ML-DSA-65":
+            # PQ keys are fetched in the NIST PQC raw format (Cloud KMS docs).
+            pk = client.get_public_key(request={"name": name, "public_key_format": "NIST_PQC"})
+            self._pub = bytes(pk.public_key.data)
+        else:
+            _, self._pub = _raw_public(load_pem_public_key(pk.pem.encode("ascii")))
         level = getattr(getattr(pk, "protection_level", None), "name", "")
         self._info = {"id": _keys.thumbprint(self.alg, self._pub), "alg": self.alg,
                       "exportable": False, "hardware": level == "HSM", "provider": "gcpkms"}
 
     def sign(self, message: bytes) -> bytes:
         req = {"name": self._name}
-        if self.alg == "EdDSA":
+        if self.alg in ("EdDSA", "ML-DSA-65"):
             req["data"] = message
         else:
             req["digest"] = {"sha256": hashlib.sha256(message).digest()}

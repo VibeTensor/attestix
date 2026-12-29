@@ -201,6 +201,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         m.add_function(f)?;
     }
-    m.add("ALGORITHMS", vec![crate::EDDSA, crate::ES256, crate::ES256K])?;
+    m.add("ALGORITHMS", vec![crate::EDDSA, crate::ES256, crate::ES256K, crate::MLDSA65])?;
     Ok(())
 }

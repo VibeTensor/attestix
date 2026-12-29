@@ -7,7 +7,8 @@
 //!
 //! Algorithms use JOSE names (docs/keys.md, "Algorithm identifiers"): `EdDSA`
 //! (Ed25519, default), `ES256` (ECDSA P-256, SHA-256), `ES256K` (secp256k1,
-//! anchoring only). ECDSA signatures are raw r || s, 64 bytes, low-S.
+//! anchoring only), `ML-DSA-65` (FIPS 204; local software keys only). ECDSA
+//! signatures are raw r || s, 64 bytes, low-S.
 //! There is no fallback: a provider that cannot sign returns an error.
 
 pub mod local;
@@ -22,12 +23,14 @@ use sha2::{Digest, Sha256};
 pub const EDDSA: &str = "EdDSA";
 pub const ES256: &str = "ES256";
 pub const ES256K: &str = "ES256K";
+pub const MLDSA65: &str = "ML-DSA-65";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
     EdDSA,
     ES256,
     ES256K,
+    MlDsa65,
 }
 
 impl Algorithm {
@@ -36,6 +39,7 @@ impl Algorithm {
             Algorithm::EdDSA => EDDSA,
             Algorithm::ES256 => ES256,
             Algorithm::ES256K => ES256K,
+            Algorithm::MlDsa65 => MLDSA65,
         }
     }
     pub fn parse(name: &str) -> Result<Algorithm, KeyError> {
@@ -43,8 +47,9 @@ impl Algorithm {
             EDDSA => Ok(Algorithm::EdDSA),
             ES256 => Ok(Algorithm::ES256),
             ES256K => Ok(Algorithm::ES256K),
+            MLDSA65 => Ok(Algorithm::MlDsa65),
             other => Err(KeyError::Unsupported(format!(
-                "unknown algorithm {other:?}; expected EdDSA, ES256 or ES256K"
+                "unknown algorithm {other:?}; expected EdDSA, ES256, ES256K or ML-DSA-65"
             ))),
         }
     }
@@ -56,7 +61,8 @@ impl std::fmt::Debug for Algorithm {
     }
 }
 
-/// A public key: raw 32 bytes for EdDSA, SEC1 compressed (33 bytes) for ECDSA.
+/// A public key: raw 32 bytes for EdDSA, SEC1 compressed (33 bytes) for ECDSA,
+/// the 1952-byte FIPS 204 encoding for ML-DSA-65.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PublicKey {
     pub algorithm: Algorithm,
@@ -83,16 +89,22 @@ impl PublicKey {
                 .to_encoded_point(true)
                 .as_bytes()
                 .to_vec(),
+            Algorithm::MlDsa65 => {
+                ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(bytes).map_err(|_| bad("ML-DSA-65"))?;
+                bytes.to_vec()
+            }
         };
         Ok(PublicKey { algorithm, bytes })
     }
 
-    /// `did:key` (multicodec ed25519-pub 0xed, p256-pub 0x1200, secp256k1-pub 0xe7).
+    /// `did:key` (multicodec ed25519-pub 0xed, p256-pub 0x1200, secp256k1-pub 0xe7,
+    /// mldsa-65-pub 0x1211, the last one draft in the multicodec table).
     pub fn did_key(&self) -> String {
         let mut b = match self.algorithm {
             Algorithm::EdDSA => vec![0xed, 0x01],
             Algorithm::ES256 => vec![0x80, 0x24],
             Algorithm::ES256K => vec![0xe7, 0x01],
+            Algorithm::MlDsa65 => vec![0x91, 0x24],
         };
         b.extend_from_slice(&self.bytes);
         format!("did:key:z{}", bs58::encode(b).into_string())
@@ -109,6 +121,7 @@ impl PublicKey {
             [0xed, 0x01, rest @ ..] => (Algorithm::EdDSA, rest),
             [0x80, 0x24, rest @ ..] => (Algorithm::ES256, rest),
             [0xe7, 0x01, rest @ ..] => (Algorithm::ES256K, rest),
+            [0x91, 0x24, rest @ ..] => (Algorithm::MlDsa65, rest),
             _ => return Err(KeyError::Unsupported("did:key with an unknown multicodec".into())),
         };
         PublicKey::new(alg, rest)
@@ -117,6 +130,11 @@ impl PublicKey {
     /// RFC 7638 JWK thumbprint (SHA-256, base64url): the key id on every provider.
     pub fn thumbprint(&self) -> String {
         let jwk = match self.algorithm {
+            // draft-ietf-cose-dilithium: AKP key, thumbprint members alg, kty, pub.
+            Algorithm::MlDsa65 => format!(
+                r#"{{"alg":"ML-DSA-65","kty":"AKP","pub":"{}"}}"#,
+                URL_SAFE_NO_PAD.encode(&self.bytes)
+            ),
             Algorithm::EdDSA => format!(
                 r#"{{"crv":"Ed25519","kty":"OKP","x":"{}"}}"#,
                 URL_SAFE_NO_PAD.encode(&self.bytes)
@@ -137,7 +155,7 @@ impl PublicKey {
     /// Affine x and y of an ECDSA key (empty for EdDSA).
     pub fn xy(&self) -> (Vec<u8>, Vec<u8>) {
         let point = match self.algorithm {
-            Algorithm::EdDSA => return (vec![], vec![]),
+            Algorithm::EdDSA | Algorithm::MlDsa65 => return (vec![], vec![]),
             Algorithm::ES256 => p256::ecdsa::VerifyingKey::from_sec1_bytes(&self.bytes)
                 .unwrap()
                 .to_encoded_point(false)
@@ -217,14 +235,14 @@ pub fn low_s(alg: Algorithm, rs: &[u8]) -> Result<Vec<u8>, KeyError> {
             let s = k256::ecdsa::Signature::from_slice(rs).map_err(|_| bad())?;
             Ok(s.normalize_s().unwrap_or(s).to_bytes().to_vec())
         }
-        Algorithm::EdDSA => Ok(rs.to_vec()),
+        Algorithm::EdDSA | Algorithm::MlDsa65 => Ok(rs.to_vec()),
     }
 }
 
 /// Independent of any provider: does `sig` verify for `pk` over `msg`?
 pub fn verify(pk: &PublicKey, msg: &[u8], sig: &[u8]) -> bool {
     match pk.algorithm {
-        Algorithm::EdDSA | Algorithm::ES256 => {
+        Algorithm::EdDSA | Algorithm::ES256 | Algorithm::MlDsa65 => {
             attestix_core::sig::verify(pk.algorithm.name(), &pk.bytes, msg, sig)
         }
         Algorithm::ES256K => {
@@ -286,6 +304,16 @@ mod tests {
         assert!(verify(&pk, b"m", &sig));
         assert!(!verify(&pk, b"n", &sig));
         assert_eq!(pk.bytes.len(), 33);
+    }
+
+    #[test]
+    fn mldsa65_did_key_matches_the_v1_1_vector() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../spec/verify/v1.1/vectors.json")).unwrap();
+        let raw: Vec<u8> = (0..1952).map(|i| u8::from_str_radix(&doc["mldsa65_pubkey_raw_hex"].as_str().unwrap()[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let pk = PublicKey::new(Algorithm::MlDsa65, &raw).unwrap();
+        assert_eq!(pk.did_key(), doc["mldsa65_did"].as_str().unwrap());
+        assert_eq!(PublicKey::from_did_key(&pk.did_key()).unwrap(), pk);
+        assert!(PublicKey::new(Algorithm::MlDsa65, &raw[..100]).is_err());
     }
 
     #[test]

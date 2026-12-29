@@ -33,6 +33,16 @@ enum Secret {
     Ed(ed25519_dalek::SigningKey),
     P256(p256::ecdsa::SigningKey),
     K256(k256::ecdsa::SigningKey),
+    /// The 32-byte FIPS 204 seed (xi); the key is re-derived from it.
+    MlDsa([u8; 32], Box<ml_dsa::SigningKey<ml_dsa::MlDsa65>>),
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        if let Secret::MlDsa(seed, _) = self {
+            zeroize::Zeroize::zeroize(seed);
+        }
+    }
 }
 
 impl Secret {
@@ -48,6 +58,10 @@ impl Secret {
             )),
             Algorithm::ES256 => Secret::P256(p256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?),
             Algorithm::ES256K => Secret::K256(k256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?),
+            Algorithm::MlDsa65 => {
+                let seed: [u8; 32] = b.try_into().map_err(|_| bad())?;
+                Secret::MlDsa(seed, Box::new(ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&seed.into())))
+            }
         })
     }
     fn bytes(&self) -> Zeroizing<Vec<u8>> {
@@ -55,6 +69,7 @@ impl Secret {
             Secret::Ed(k) => k.to_bytes().to_vec(),
             Secret::P256(k) => k.to_bytes().to_vec(),
             Secret::K256(k) => k.to_bytes().to_vec(),
+            Secret::MlDsa(seed, _) => seed.to_vec(),
         })
     }
     fn alg(&self) -> Algorithm {
@@ -62,6 +77,7 @@ impl Secret {
             Secret::Ed(_) => Algorithm::EdDSA,
             Secret::P256(_) => Algorithm::ES256,
             Secret::K256(_) => Algorithm::ES256K,
+            Secret::MlDsa(..) => Algorithm::MlDsa65,
         }
     }
     fn public(&self) -> PublicKey {
@@ -69,6 +85,7 @@ impl Secret {
             Secret::Ed(k) => k.verifying_key().to_bytes().to_vec(),
             Secret::P256(k) => k.verifying_key().to_encoded_point(true).as_bytes().to_vec(),
             Secret::K256(k) => k.verifying_key().to_encoded_point(true).as_bytes().to_vec(),
+            Secret::MlDsa(_, k) => ml_dsa::Keypair::verifying_key(&**k).encode().to_vec(),
         };
         PublicKey { algorithm: self.alg(), bytes }
     }
@@ -84,6 +101,8 @@ impl Secret {
                 let s: k256::ecdsa::Signature = k256::ecdsa::signature::Signer::sign(k, msg);
                 low_s(Algorithm::ES256K, &s.to_bytes()).unwrap()
             }
+            // FIPS 204 deterministic variant, pure, empty context.
+            Secret::MlDsa(_, k) => k.expanded_key().sign_deterministic(msg, &[]).expect("empty context").encode().to_vec(),
         }
     }
 }
@@ -336,7 +355,7 @@ impl LocalKey {
             ),
             None => {
                 return Err(KeyError::Unsupported(
-                    "a local ES256 or ES256K key needs a key password (ATTESTIX_KEY_PASSWORD)".into(),
+                    "a local ES256, ES256K or ML-DSA-65 key needs a key password (ATTESTIX_KEY_PASSWORD)".into(),
                 ))
             }
         };
@@ -403,7 +422,7 @@ mod tests {
 
     #[test]
     fn v2_round_trip_every_algorithm_and_no_seed_on_disk() {
-        for alg in [Algorithm::EdDSA, Algorithm::ES256, Algorithm::ES256K] {
+        for alg in [Algorithm::EdDSA, Algorithm::ES256, Algorithm::ES256K, Algorithm::MlDsa65] {
             let p = tmp("v2");
             let k = LocalKey::create(&p, alg, Some("pw")).unwrap();
             let text = fs::read_to_string(&p).unwrap();

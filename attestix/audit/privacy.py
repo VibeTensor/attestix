@@ -203,7 +203,9 @@ def open_payload(keys: KeyStore, subject: str, log_id: str, commitment: str, sea
 
 
 def _pk(did: str) -> bytes:
-    return public_key_to_bytes(did_key_to_public_key(did))
+    from attestix.signing.history import resolve_did
+
+    return public_key_to_bytes(resolve_did(did))
 
 
 # --- selective disclosure ---------------------------------------------------

@@ -17,6 +17,7 @@ from attestix.audit import checkpoint as cp
 from attestix.audit import privacy
 from attestix import config as config_module
 from attestix.config import load_provenance, save_provenance
+from attestix.auth import crypto as crypto_algs
 from attestix.auth.crypto import key_alg, verify_json_signature
 from attestix.signing import history as key_history
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -539,6 +540,12 @@ class ProvenanceService:
                 problems.append(f"Chain break at {where}")
             if self._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
                 problems.append(f"Hash mismatch at {where}")
+            alg = entry.get("alg", "EdDSA")
+            if alg not in crypto_algs.SUPPORTED_ALGS:
+                # Never "valid" for a signature this verifier cannot check.
+                problems.append(f"Unsupported signature algorithm {alg} at {where}")
+                prev = entry.get("chain_hash")
+                continue
             try:
                 # The key this server used for logs at the entry's time (key history).
                 public_key = key_history.trusted_key(

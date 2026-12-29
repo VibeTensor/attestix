@@ -35,7 +35,7 @@ from attestix.signing import inprocess_signer
 
 PURPOSES = ("log", "delegation", "credentials", "anchoring")
 _OPTIONS = ("provider", "password", "alg", "addr", "token", "version", "wrap_key", "module", "pin",
-            "vault_url", "region", "endpoint_url")
+            "vault_url", "region", "endpoint_url", "pq")
 KEYS_TABLE_KEYS = frozenset(_OPTIONS + PURPOSES + ("history_root",))
 _LEGACY = ("inprocess", "in_process", "in-process", "ed25519")
 
@@ -109,7 +109,7 @@ def _open(ref: str, opts: dict, purpose: Optional[str], scope: str):
     if low.startswith("local"):
         path = ref.split(":", 1)[1] if ":" in ref else ""
         if not path:
-            path = str(_config.SIGNING_KEY_FILE if scope != "purpose" or not purpose
+            path = str(_config.SIGNING_KEY_FILE if scope not in ("purpose", "pq") or not purpose
                        else _config.DATA_DIR / f".signing_key.{purpose}.json")
         alg = opts.get("alg", "EdDSA")
         password = _password(opts)
@@ -180,11 +180,25 @@ def select_signer(config: Optional[dict] = None, purpose: Optional[str] = None,
             "awskms://KEY or azurekv://VAULT/keys/NAME (docs/keys.md).")
     else:
         s = ProviderSigner(_open(ref, opts, purpose, scope), purpose=purpose, reference=ref)
+    pq_ref = (os.environ.get(f"ATTESTIX_SIGNER_{purpose.upper()}_PQ") if purpose else None) or opts.get("pq")
+    if pq_ref:
+        # Hybrid, opt-in per purpose: the classical key plus an ML-DSA-65 key.
+        from attestix.signing.providers import HybridSigner
+
+        pq_opts = {k: v for k, v in opts.items() if k != "pq"}
+        pq_opts["alg"] = "ML-DSA-65"
+        pq = ProviderSigner(_open(pq_ref, pq_opts, f"{purpose}.pq" if purpose else None, "pq"),
+                            purpose=purpose, reference=pq_ref)
+        s = HybridSigner(s, pq, purpose=purpose)
+    if purpose:
+        from attestix.signing import history
+
+        history.register_current(purpose, s)
     if purpose and _check_history:
         from attestix.signing import history
 
         entry = history.current(purpose)
-        if entry is not None and entry["did"] != s.did:
+        if entry is not None and (entry["did"], entry["alg"]) != (s.did, s.alg):
             raise KeyProviderError(
                 f"key {s.did} is not the current {purpose} key in the key history "
                 f"(current: {entry['did']}); run `attestix keys rotate --purpose {purpose}`", "invalid")
