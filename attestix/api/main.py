@@ -442,20 +442,38 @@ async def _policy_guard(request: Request):
     request.state.attestix_decision = decision
 
 
-class PolicyEffectMiddleware(BaseHTTPMiddleware):
-    """Records the effect of a gated REST call once the route has answered."""
+class PolicyEffectMiddleware:
+    """Records the effect of a gated REST call once the route has answered.
 
-    async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
-        decision = getattr(request.state, "attestix_decision", None)
-        if decision is not None:
+    Pure ASGI like the other layers: the status comes from the response start,
+    and the decision from the request state the route's ``_policy_guard`` wrote
+    (``request.state`` is ``scope["state"]``). As before, a route that raises
+    records no effect here.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        state = scope.setdefault("state", {})
+        status = []
+
+        async def send_and_note(message):
+            if message["type"] == "http.response.start":
+                status.append(message["status"])
+            await send(message)
+
+        await self.app(scope, receive, send_and_note)
+        decision = state.get("attestix_decision")
+        if decision is not None and status:
             from attestix.services.policy_service import guard_from_env
             guard = guard_from_env()
             if guard is not None:
-                outcome = "committed" if response.status_code < 400 else (
-                    "not_run" if response.status_code < 500 else "unknown")
+                code = status[0]
+                outcome = "committed" if code < 400 else ("not_run" if code < 500 else "unknown")
                 guard.after_action(decision, outcome)
-        return response
 
 
 app = FastAPI(

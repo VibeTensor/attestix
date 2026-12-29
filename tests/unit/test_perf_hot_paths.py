@@ -89,6 +89,16 @@ def test_middlewares_are_pure_asgi():
         assert not issubclass(cls, BaseHTTPMiddleware)
 
 
+def test_policy_effect_layer_is_pure_asgi():
+    # Added on release/0.7.0: the policy branch's effect recorder joined the
+    # perf branch's pure ASGI stack (its REST effect tests cover the behaviour).
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    from attestix.api.main import PolicyEffectMiddleware
+
+    assert not issubclass(PolicyEffectMiddleware, BaseHTTPMiddleware)
+
+
 def test_auth_and_rate_limit_answers_are_unchanged(client, monkeypatch):
     from attestix.api.main import _rate_limiter
 
