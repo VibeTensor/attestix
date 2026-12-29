@@ -323,18 +323,22 @@ fn pg_tls_verify_full() {
     let (Ok(url), Ok(ca)) = (std::env::var("ATTESTIX_TEST_PG_TLS_URL"), std::env::var("ATTESTIX_TEST_PG_CA")) else {
         return eprintln!("skipped: ATTESTIX_TEST_PG_TLS_URL / ATTESTIX_TEST_PG_CA not set");
     };
+    // The Python suite reads the same URL without a password (its literal-password
+    // refusal) and the password from ATTESTIX_TEST_PG_TLS_PASSWORD; accept both forms.
+    let pw = std::env::var("ATTESTIX_TEST_PG_TLS_PASSWORD").ok();
+    let pw = pw.as_deref();
     let schema = format!("tls_{}", rand_tag() % 1_000_000_007);
     // The server's self-signed CA: verify-full passes with it, fails with the public roots.
-    let mut r = Pg::open(&url, None, Some(&schema), Some(&ca)).expect("verify-full with the CA");
+    let mut r = Pg::open(&url, pw, Some(&schema), Some(&ca)).expect("verify-full with the CA");
     r.append("t", "c", "k", "1", 0).unwrap();
     let in_url = format!("{url}&sslrootcert={ca}");
-    assert!(Pg::open(&in_url, None, Some(&schema), None).is_ok(), "sslrootcert in the URL");
-    assert!(Pg::open(&url, None, Some(&schema), None).is_err(), "verify-full must fail without the CA");
+    assert!(Pg::open(&in_url, pw, Some(&schema), None).is_ok(), "sslrootcert in the URL");
+    assert!(Pg::open(&url, pw, Some(&schema), None).is_err(), "verify-full must fail without the CA");
     let require = url.replace("sslmode=verify-full", "sslmode=require");
-    assert!(Pg::open(&require, None, Some(&schema), None).is_err(), "require verifies the chain too");
-    assert!(Pg::open(&require, None, Some(&schema), Some(&ca)).is_ok());
+    assert!(Pg::open(&require, pw, Some(&schema), None).is_err(), "require verifies the chain too");
+    assert!(Pg::open(&require, pw, Some(&schema), Some(&ca)).is_ok());
     let ca_only = url.replace("sslmode=verify-full", "sslmode=verify-ca");
-    assert!(matches!(Pg::open(&ca_only, None, None, Some(&ca)), Err(Error::Invalid(m)) if m.contains("verify-full")));
+    assert!(matches!(Pg::open(&ca_only, pw, None, Some(&ca)), Err(Error::Invalid(m)) if m.contains("verify-full")));
 }
 
 #[test]
