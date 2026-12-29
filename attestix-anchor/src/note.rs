@@ -92,7 +92,8 @@ pub fn cosignature_verifier(v: &str) -> Result<CosignatureVerifier, String> {
     Ok(CosignatureVerifier {
         name,
         id,
-        vk: VerifyingKey::from_bytes(&pk).map_err(|_| "bad witness key")?,
+        vk: attestix_core::verify::ed25519_public_key(&pk)
+            .map_err(|e| format!("witness key: {e}"))?,
     })
 }
 

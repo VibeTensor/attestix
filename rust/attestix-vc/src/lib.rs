@@ -175,11 +175,26 @@ fn multibase_ed25519(value: &str) -> Result<[u8; 32]> {
         .into_vec()
         .map_err(|_| "key is not base58btc".to_string())?;
     match raw.strip_prefix(&ED25519_MULTICODEC) {
-        Some(key) => key
-            .try_into()
-            .map_err(|_| "Ed25519 key is not 32 bytes".to_string()),
+        Some(key) => ed25519_public_key(
+            key.try_into()
+                .map_err(|_| "Ed25519 key is not 32 bytes".to_string())?,
+        ),
         None => Err("key is not an Ed25519 multikey".into()),
     }
+}
+
+/// `raw` if it is a canonically encoded Ed25519 point that is not small-order
+/// (spec/verify/ed25519-policy rule 1), so no weak key gets past decoding.
+fn ed25519_public_key(raw: [u8; 32]) -> Result<[u8; 32]> {
+    let key =
+        VerifyingKey::from_bytes(&raw).map_err(|_| "not an Ed25519 public key".to_string())?;
+    if key.is_weak() {
+        return Err("Ed25519 public key is small-order".into());
+    }
+    if key.to_edwards().compress().to_bytes() != raw {
+        return Err("Ed25519 public key is not canonically encoded".into());
+    }
+    Ok(raw)
 }
 
 pub fn did_key_public_key(did: &str) -> Result<[u8; 32]> {
@@ -249,8 +264,10 @@ pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> R
         let raw = URL_SAFE_NO_PAD
             .decode(x)
             .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
-        raw.try_into()
-            .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?
+        ed25519_public_key(
+            raw.try_into()
+                .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?,
+        )?
     } else {
         multibase_ed25519(
             vm.get("publicKeyMultibase")

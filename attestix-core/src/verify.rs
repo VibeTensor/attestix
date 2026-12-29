@@ -56,15 +56,24 @@ impl Status {
     }
 }
 
-fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
+/// An Ed25519 public key from untrusted bytes: 32 bytes, a canonical point
+/// encoding and not small-order (spec/verify/ed25519-policy rule 1).
+pub fn ed25519_public_key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     let bytes: [u8; 32] = public_key
         .try_into()
         .map_err(|_| "public key must be 32 bytes".to_string())?;
-    VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))
+    let key = VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))?;
+    if key.is_weak() {
+        return Err("bad public key: small-order".into());
+    }
+    if key.to_edwards().compress().to_bytes() != bytes {
+        return Err("bad public key: not canonically encoded".into());
+    }
+    Ok(key)
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
-    let vk = key(public_key)?;
+    let vk = ed25519_public_key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
         return Ok(false);
     };
