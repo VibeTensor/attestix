@@ -51,6 +51,7 @@ Anchoring is optional. With no `anchoring.toml` the provider is `none` and nothi
 
 - `ATTESTIX_STORAGE` other than `file` and `ATTESTIX_SIGNER` other than `inprocess` stop startup, as since 0.5.2.
 - New: `ATTESTIX_LOG_PRIVATE=1` (encrypted private action log), `ATTESTIX_LOG_REDACT=0` and `ATTESTIX_LOG_REDACT_PATTERNS` (redaction of secrets and personal data in log summaries, on by default).
+- `ATTESTIX_STATUS_LIST_URL` (0.6.1): set it to an absolute https URL that outside verifiers can fetch, such as `https://attestix.example.com/v1/status-lists/revocation`. Set but empty is now treated as unset, so the localhost default and its warning apply. A relative value or one with whitespace still works in 0.6.1, including for credentials 0.6.0 issued with it, but logs a warning at startup, and 0.7.0 will refuse it.
 
 ## 5. Data files and backups
 
