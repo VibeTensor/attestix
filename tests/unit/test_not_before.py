@@ -64,7 +64,10 @@ def test_null_valid_from_fails_closed(credential_service):
 def _token(svc, nbf_offset):
     from attestix.auth.crypto import load_or_create_signing_key
 
-    key, did = load_or_create_signing_key()
+    from attestix import config
+
+    # The services' key file (0.7.0 reads the patched path, not the import-time default).
+    key, did = load_or_create_signing_key(config.SIGNING_KEY_FILE)
     now = int(datetime.now(timezone.utc).timestamp())
     claims = {"iss": did, "aud": "x:b", "sub": "x:b", "iat": now, "exp": now + 3600,
               "nbf": now + nbf_offset, "jti": f"j{nbf_offset}", "att": ["read"],

@@ -211,9 +211,18 @@ class RepositoryIdempotencyStore(IdempotencyStore):
         return record
 
     def put(self, record: dict, *, tenant_id: str = DEFAULT_TENANT) -> dict:
-        return self._repo.create(
-            IDEMPOTENCY_COLLECTION, record, tenant_id=tenant_id, id_field=self.ID_FIELD
-        )
+        """Reserve a key: insert-if-absent, so two concurrent first uses of one
+        key cannot both run (the loser gets IdempotencyConflictError)."""
+        from attestix.storage.repository import ConflictError
+
+        stored = {**record, "tenant_id": tenant_id}
+        match = {self.ID_FIELD: record[self.ID_FIELD], "tenant_id": tenant_id}
+        try:
+            self._repo.apply_ops(IDEMPOTENCY_COLLECTION, [["add_unique", "keys", match, stored]], tenant_id=tenant_id)
+        except ConflictError:
+            raise IdempotencyConflictError(
+                f"Idempotency key {record[self.ID_FIELD]!r} is already in progress; not re-executing.") from None
+        return stored
 
     def update(self, key: str, record: dict, *, tenant_id: str = DEFAULT_TENANT) -> dict:
         return self._repo.update(

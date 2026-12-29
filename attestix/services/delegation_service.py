@@ -21,13 +21,16 @@ import jwt
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import (
-    did_key_to_public_key,
-    load_or_create_signing_key,
+    canonical_alg,
+    key_alg,
     public_key_to_bytes,
     strict_json_loads,
 )
+from attestix.signing import Signer, select_signer
+from attestix.signing import history as key_history
+from attestix import config
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, load_delegations, load_identities, peek_document, save_delegations,
+    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, update_record,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
@@ -103,7 +106,7 @@ def _segment(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def _decode_once(token, public_key) -> Optional[dict]:
+def _decode_once(token, public_key, claims=None) -> Optional[dict]:
     """Claims of a token that jwt.decode and _malformed would both accept, else None.
 
     Each segment is decoded and parsed once and the signature checked once.
@@ -117,31 +120,78 @@ def _decode_once(token, public_key) -> Optional[dict]:
         if len(parts) != 3:
             return None
         header = strict_json_loads(_segment(parts[0]))
-        claims = strict_json_loads(_segment(parts[1]))
+        if claims is None:
+            claims = strict_json_loads(_segment(parts[1]))
         if not (
             isinstance(header, dict) and isinstance(claims, dict)
-            and header.get("alg") == "EdDSA" and header.keys() <= _HEADER_FIELDS
+            and canonical_alg(header.get("alg")) == key_alg(public_key) and header.keys() <= _HEADER_FIELDS
         ) or _claims_problem(header, claims):
             return None
         # jwt.decode refuses exp <= now (no leeway).
         if "exp" in claims and int(claims["exp"]) <= time.time():
             return None
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
-        if not attestix_core.ed25519_verify(public_key_to_bytes(public_key), signing_input, _segment(parts[2])):
+        alg, raw = key_alg(public_key), public_key_to_bytes(public_key)
+        if not (attestix_core.ed25519_verify(raw, signing_input, _segment(parts[2])) if alg == "EdDSA"
+                else attestix_core.verify_signature(alg, raw, signing_input, _segment(parts[2]))):
             return None
         return claims
     except Exception:
         return None
 
 
-def _jti_index(document: dict) -> dict:
-    """Every jti the store knows, and every revoked one, from one read."""
-    rows = document["delegations"]
-    return {
-        "known": {d.get("jti") for d in rows if isinstance(d.get("jti"), str)},
-        "revoked": {d.get("jti") for d in rows if isinstance(d.get("jti"), str) and d.get("revoked")}
-        | {i for i in document.get("revoked_ids", []) if isinstance(i, str)},
-    }
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _jws(payload: dict, signer) -> str:
+    """Compact JWS over ``payload``, laid out as jwt.encode does (sorted header)."""
+    import json
+
+    header = {"alg": signer.alg, "typ": "JWT", "ucv": "0.9.0"}  # ucv: UCAN version
+    signing_input = (
+        _b64url(json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        + "." + _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    )
+    return signing_input + "." + _b64url(signer.sign_bytes(signing_input.encode("ascii")))
+
+
+def _issuer_key(token: str, current_did: str, current_key=None, memo: Optional[dict] = None):
+    """(public key, parsed claims): the key of the token's ``iss`` if it was this
+    server's delegation key at ``iat`` (key history), else None. Read before the
+    signature check; the signature then covers both claims."""
+    try:
+        claims = strict_json_loads(_segment(token.split(".")[1]))
+    except Exception:
+        return None, None
+    if not isinstance(claims, dict):
+        return None, None
+    try:
+        # iat is whole seconds; a rotation inside that second leaves both keys possible.
+        if memo is None:
+            memo = {}
+        if ("history",) not in memo:  # one history read per verify, not per hop
+            memo[("history",)] = key_history.snapshot()
+        return key_history.trusted_key(claims.get("iss"), claims.get("iat"), "delegation", current_did,
+                                       slack_seconds=1, current_key=current_key,
+                                       entries=memo[("history",)]), claims
+    except key_history.KeyHistoryError:
+        raise
+    except Exception:
+        return None, None
+
+
+def _jti_status(jti) -> tuple:
+    """(known, revoked) for one jti: indexed lookups of only this jti (its rows
+    and the kept revoked ids), without a storage lock; see _store_status in
+    credential_service for the freshness rule."""
+    if not isinstance(jti, str):
+        return False, False
+    repo = config._repo()
+    rows = repo.peek_lookup("delegations", jti, id_field="jti")
+    revoked = any(d.get("revoked") for d in rows) or bool(
+        repo.peek_lookup("delegation_revoked_ids", jti, id_field=None))
+    return bool(rows), revoked
 
 
 def _issuer_problem(agent_id: str, capabilities: List[str], root: bool) -> Optional[str]:
@@ -185,8 +235,11 @@ class DelegationService:
         self,
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
+        signer: Optional[Signer] = None,
     ):
-        self._private_key, self._server_did = load_or_create_signing_key()
+        # Signs through the KeyProvider seam; no private key is held here.
+        self._signer = signer or select_signer(purpose="delegation")
+        self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
         self._emitter = resolve_emitter(emitter)
@@ -293,17 +346,8 @@ class DelegationService:
                 "typ": "ucan/delegation",
             }
 
-            # Sign with server key using Ed25519/EdDSA
-            token = jwt.encode(
-                payload,
-                self._private_key,
-                algorithm="EdDSA",
-                headers={
-                    "typ": "JWT",
-                    "ucv": "0.9.0",  # UCAN version
-                    "alg": "EdDSA",
-                },
-            )
+            # JWS signed by the signer (EdDSA or ES256), in PyJWT's byte layout.
+            token = _jws(payload, self._signer)
 
             # Record delegation (token omitted from persistent storage for security)
             delegation_record = {
@@ -316,9 +360,7 @@ class DelegationService:
                 "revoked": False,
             }
 
-            data = load_delegations()
-            data["delegations"].append(delegation_record)
-            save_delegations(data)
+            apply_ops("delegations", [["append", "delegations", delegation_record]])
 
             safe_emit(
                 self._emitter,
@@ -386,18 +428,28 @@ class DelegationService:
         if _seen is None:
             _seen = set()
         if _store is None:
-            _store = {}
+            # One point in time for the whole chain: each store document is
+            # checked fresh once per verify, as the single read before did.
+            with config._repo().consistent_reads():
+                return self.verify_delegation(token, _seen, expected_audience, {}, expected_root,
+                                              on_unknown_revocation)
 
         try:
-            # Get server public key for verification
-            public_key = did_key_to_public_key(self._server_did)
+            # The key this server used for delegation when the token was issued.
+            public_key, peeked = _issuer_key(token, self._server_did, self._signer.public_key(), _store)
+            if public_key is None:
+                # No fallback: iss must name a delegation key of this server that
+                # was valid at iat (a hybrid key needs both of its signatures).
+                if peeked is None:
+                    return {"valid": False, "reason": "Invalid token"}
+                return {"valid": False, "reason": "Token was not signed by this server's delegation key"}
 
-            claims = _decode_once(token, public_key)
+            claims = _decode_once(token, public_key, peeked)
             if claims is None:
                 claims = jwt.decode(
                     token,
                     public_key,
-                    algorithms=["EdDSA"],
+                    algorithms=[key_alg(public_key)],
                     # nbf and iat are checked below with the shared tolerance.
                     options={"verify_aud": False, "verify_nbf": False, "verify_iat": False},
                 )
@@ -405,6 +457,11 @@ class DelegationService:
                 problem = _malformed(token)
                 if problem:
                     return {"valid": False, "reason": f"Malformed token: {problem}"}
+                parts = token.split(".")
+                if key_alg(public_key) != "EdDSA" and not attestix_core.verify_signature(
+                        key_alg(public_key), public_key_to_bytes(public_key),
+                        f"{parts[0]}.{parts[1]}".encode("ascii"), _segment(parts[2])):
+                    return {"valid": False, "reason": "Invalid token"}  # e.g. a high-S ES256 twin
 
             latest = time.time() + CLOCK_TOLERANCE_SECONDS
             if any(claims.get(name, 0) > latest for name in ("nbf", "iat")):
@@ -417,10 +474,10 @@ class DelegationService:
             jti = claims.get("jti")
             record = None
             if jti:
-                if not _store:
-                    _store.update(peek_document("delegations", _jti_index))
-                record = jti in _store["known"]
-                if jti in _store["revoked"]:
+                if jti not in _store:
+                    _store[jti] = _jti_status(jti)
+                record, revoked = _store[jti]
+                if revoked:
                     return {"valid": False, "reason": "Token has been revoked"}
 
             # Detect cycles in the proof chain. A well-formed chain is
@@ -543,29 +600,33 @@ class DelegationService:
             reason: Why this delegation is being revoked.
         """
         try:
-            data = load_delegations()
-            for d in data["delegations"]:
-                if d.get("jti") == jti:
-                    if d.get("revoked"):
-                        return {"error": f"Delegation {jti} is already revoked"}
-                    d["revoked"] = True
-                    d["revocation_reason"] = reason
-                    d["revoked_at"] = datetime.now(timezone.utc).isoformat()
-                    save_delegations(data)
-                    safe_emit(
-                        self._emitter,
-                        action="delegation.revoke",
-                        target_id=jti,
-                        target_collection="delegations",
-                        actor=self._server_did,
-                        tenant_id=self._tenant_id,
-                        after={"jti": jti, "revoked": True},
-                    )
-                    return {
-                        "revoked": True,
-                        "jti": jti,
-                        "reason": reason,
-                    }
+            def revoke(d):
+                if d.get("revoked"):
+                    return None
+                d["revoked"] = True
+                d["revocation_reason"] = reason
+                d["revoked_at"] = datetime.now(timezone.utc).isoformat()
+                return d
+
+            # Compare-and-swap of the one record (no lost revocation under concurrency).
+            changed = update_record("delegations", jti, revoke, id_field="jti")
+            if changed is not None and changed[1] is None:
+                return {"error": f"Delegation {jti} is already revoked"}
+            if changed is not None:
+                safe_emit(
+                    self._emitter,
+                    action="delegation.revoke",
+                    target_id=jti,
+                    target_collection="delegations",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"jti": jti, "revoked": True},
+                )
+                return {
+                    "revoked": True,
+                    "jti": jti,
+                    "reason": reason,
+                }
             return {"error": f"Delegation {jti} not found"}
         except Exception as e:
             return {

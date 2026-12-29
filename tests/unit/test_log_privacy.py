@@ -43,8 +43,9 @@ def svc():
 
 
 def _raw_store():
-    # Appends live in *.json.journal until compaction: an attacker reads both.
-    files = [*config.DATA_DIR.glob("*.json"), *config.DATA_DIR.glob("*.json.journal")]
+    # Appends live in the journals until compaction: an attacker reads them all.
+    files = [*config.DATA_DIR.glob("*.json"), *config.DATA_DIR.glob("*.json.journal"),
+             *config.DATA_DIR.glob("attestix.journal")]
     return b"".join(p.read_bytes() for p in files if p.name != ".log_keys.json")
 
 

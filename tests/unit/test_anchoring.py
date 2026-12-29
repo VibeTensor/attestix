@@ -313,9 +313,51 @@ def test_multi_anchor_tsa_and_evm_end_to_end(tmp_path, witness):
     assert r.exit_code == 3 and "Anchoring: PENDING" in r.output, r.output
     _rpc(os.environ["ANVIL_URL"], "anvil_mine", [1000])
     assert _run(["anchor", "-o", str(tmp_path / "b.json")]).exit_code == 0, "refreshes the pending receipt"
-    # The second tick is pending again; the first tick's receipt is now final, so policy "all" holds there.
+    # The second tick is pending again; the first tick's receipt is now final, so policy "all" holds
+    # there, but --require-anchor needs the newest tick itself (since 0.5.x), so it still exits 3.
     r = _run(["audit", AGENT, "--require-anchor"])
-    assert r.exit_code == 0, r.output
+    assert r.exit_code == 3 and "Anchoring: VERIFIED" in r.output and "newest tick" in r.output, r.output
     assert "rfc3161  VERIFIED" in r.output and "evm      VERIFIED" in r.output
     secret = acct.key.hex()
     assert secret not in json.dumps(load_provenance()) and secret not in r.output
+
+
+# --- ERC-4337 (opt-in: attestix-core built with the erc4337 feature) ---------------
+
+_HAS_ERC4337 = "erc4337" in getattr(attestix_anchor, "BUILTIN", ())
+
+
+@pytest.mark.skipif(_HAS_ERC4337, reason="this attestix-core build includes erc4337")
+def test_erc4337_absent_from_the_build_is_reported(tmp_path):
+    cfg = anchoring.load_config(_config(tmp_path, {"aa": {"type": "erc4337", "chain_id": 31337}}))
+    bundle = {"checkpoint": "x", "index": 0, "leaves": ["00" * 32]}
+    res = anchoring.publish(bundle, cfg)
+    assert res[0]["ok"] is False and "erc4337 feature" in res[0]["detail"], res
+
+
+@pytest.mark.skipif(not (_HAS_ERC4337 and os.environ.get("BUNDLER_URL")), reason="needs the erc4337 build and tests/infra/aa_setup.sh")
+def test_erc4337_anchor_and_audit_end_to_end(tmp_path):
+    """`attestix anchor` through a SimpleAccount, a local bundler and the test paymaster;
+    the audit verifies it as a plain evm contract-mode receipt (attester = the account)."""
+    from eth_account import Account
+    from eth_utils import keccak
+
+    owner = Account.create()
+    keyfile = tmp_path / "owner.key"
+    keyfile.write_text(owner.key.hex())
+    salt = int.from_bytes(os.urandom(6), "big")
+    data = keccak(text="getAddress(address,uint256)")[:4] + bytes(12) + bytes.fromhex(owner.address[2:]) + salt.to_bytes(32, "big")
+    account = "0x" + _rpc(os.environ["AA_RPC"], "eth_call", [{"to": os.environ["AA_FACTORY"], "data": "0x" + data.hex()}, "latest"])[26:]
+    os.environ["ATX_TEST_BUNDLER"] = os.environ["BUNDLER_URL"]
+    _config(tmp_path, {"aa": {"type": "erc4337", "chain_id": 31337, "rpc_url": os.environ["AA_RPC"], "bundler_url": "env:ATX_TEST_BUNDLER",
+                              "paymaster_url": os.environ["PAYMASTER_URL"], "signer": f"keyfile:{keyfile}", "anchor_log": os.environ["AA_ANCHOR_LOG"],
+                              "factory_v07": os.environ["AA_FACTORY"], "salt": salt, "allow_private": True, "confirmations": 0}},
+            '\n[verify]\ntrust_file = "anchor-trust.toml"\n')
+    _trust(tmp_path, f'[[evm]]\nchain_id = 31337\nrpc_url = "{os.environ["AA_RPC"]}"\nallow_private = true\nconfirmations = 0\n'
+                     f'anchor_log = ["{os.environ["AA_ANCHOR_LOG"]}"]\nattesters = [{{address = "{account}"}}]\n')
+    _log(2)
+    r = _run(["anchor", "-o", str(tmp_path / "a.json")])
+    assert r.exit_code == 0 and "aa (erc4337): FINAL" in r.output, r.output
+    r = _run(["audit", AGENT, "--require-anchor"])
+    assert r.exit_code == 0 and "evm      VERIFIED" in r.output, r.output
+    assert os.environ["BUNDLER_URL"] not in json.dumps(load_provenance()) and owner.key.hex() not in r.output

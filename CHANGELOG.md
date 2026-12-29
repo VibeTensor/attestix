@@ -21,6 +21,26 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - Surfaces: six MCP tools, `POST /access/v1/evaluation` and four other routes, the `attestix authz` and `attestix chain` CLI groups, and `guard=` on the LangChain, OpenAI Agents and CrewAI integrations.
 - attestix-core 0.2.0: `chain_verify`, `chain_check_call`, `cst_problem`, `jcs_digest`, `decision_signing_bytes`, `decision_record_hash`, `decision_log_verify`, `approval_verify`; ES256 (P-256, low S) beside Ed25519 for the new formats; cargo-fuzz targets in `fuzz/`.
 
+### Storage (0.7.0, see docs/storage.md)
+- `ATTESTIX_STORAGE` is real: `file` (default, 0.6 on-disk format unchanged), `sqlite`, `postgres`, `s3`, `azure`, `gcs`, `memory`, with `ATTESTIX_STORAGE_URL` or `[storage]` in attestix.toml. Credentials only as `env:` references; literal passwords in any URL form are refused and redacted.
+- Every service goes through one repository contract: record-level writes (no whole-document rewrites on the write path), compare-and-set appends so two hosts cannot fork a hash chain, cursor scans, erasure. SQLite and Postgres store one row per record; Postgres enforces tenant scope with forced row-level security for a NOBYPASSRLS role and supports TLS (`verify-full`). Object stores use conditional writes and refuse endpoints without them unless `single_writer = true`.
+- `attestix migrate --from A --to B` copies every record unchanged, refuses a non-empty destination, verifies digests, chain heads, checkpoints and signatures, and never changes the source.
+- Performance: verify reads only what it needs without the global lock; a log append is one durable record with one fsync, taken outside the lock; appends keep an incremental Merkle state instead of rescanning the log, so append cost stays flat to 1e6 entries on SQLite and Postgres.
+
+### Keys (0.7.0, see docs/keys.md)
+- One KeyProvider contract (Rust crate `attestix-keys`, Python `attestix.signing`) behind every signature, delegation included; no service holds a private key. Providers: local encrypted files, HashiCorp Vault Transit, PKCS#11, Azure Key Vault, AWS KMS, GCP Cloud KMS, chosen per purpose (`log`, `delegation`, `credentials`, `anchoring`) with `ATTESTIX_SIGNER[_PURPOSE]` or `[keys]` in attestix.toml. Unknown or unreachable providers fail; nothing falls back. With no configuration every purpose keeps the one 0.6 key.
+- ES256 (P-256) next to EdDSA in did:key, JSON signatures, delegation JWS, checkpoints and DSSE; VC 2.0 credentials use `ecdsa-jcs-2019` with an ES256 key. Records signed with anything but EdDSA carry `alg`; EdDSA output is unchanged.
+- Opt-in ML-DSA-65 (`alg` `ML-DSA-65`) and hybrid signing per purpose (`attestix-hybrid-EdDSA+ML-DSA-65-v1`, `attestix-hybrid-ES256+ML-DSA-65-v1`, Attestix-only labels: not the IETF composite format); both halves must verify. A verifier without post-quantum support reports such records as unsupported, never valid. The ML-DSA implementation (RustCrypto `ml-dsa`) has not been independently audited.
+- Signed key history with `attestix keys show|upgrade|rotate|history`: rotation and provider changes keep old records valid; out-of-window, wrong-purpose or tampered-history keys are refused.
+- Key files: v2 format (Argon2id with a random salt, XChaCha20-Poly1305); the 0.6 formats still load. Agent keys in `.keypairs.json` use the same envelope when a key password is set.
+- did:x509 resolution against the verifier's own roots.
+- `ATTESTIX_SIGNER` is no longer refused at startup; an unknown value fails when a signer is selected.
+- `spec/verify/v1.1`: conformance vectors for the experimental post-quantum suites, now also checked by the Rust core.
+
+### Anchoring (0.7.0, see docs/anchoring-erc4337.md)
+- Optional ERC-4337 provider (cargo feature `erc4337`, off in the published wheel): EntryPoint v0.7, SimpleAccount, ERC-7677 paymaster, bundler and paymaster URLs as configuration. It writes ordinary EVM contract-mode receipts, so the generic EVM verifier checks them and removing the provider breaks no receipt. Tested on local infrastructure only; no mainnet.
+- EVM contract mode: the attester is the `Anchored` event's sender, not the transaction sender (needed for smart accounts; 0.6 receipts still verify).
+
 ### Changed
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
 

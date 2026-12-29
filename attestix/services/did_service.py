@@ -7,12 +7,11 @@ Supports:
 """
 
 import json
+import os
 from typing import Optional
 
 from attestix.auth.crypto import (
     ED25519_MULTICODEC_PREFIX,
-    _encrypted_key_fields,
-    _get_key_encryption_key,
     did_key_fragment,
     generate_ed25519_keypair,
     private_key_to_bytes,
@@ -72,10 +71,13 @@ class DIDService:
                     raise StorageCorruptionError(
                         f"{keypair_file} is not valid JSON; refusing to overwrite it"
                     ) from e
-            fernet_key = _get_key_encryption_key()
-            if fernet_key:
-                secret = _encrypted_key_fields(
-                    base64.urlsafe_b64decode(priv_b64 + "=" * (-len(priv_b64) % 4)), fernet_key)
+            password = os.environ.get("ATTESTIX_KEY_PASSWORD") or os.environ.get("ATTESTIX_KEY_PASSPHRASE")
+            if password:
+                # The v2 envelope: Argon2id with a random salt (not the 0.6 fixed-salt Fernet).
+                import attestix_core
+                raw = base64.urlsafe_b64decode(priv_b64 + "=" * (-len(priv_b64) % 4))
+                secret = {"private_key_sealed": json.loads(
+                    attestix_core.keys.seal_secret("EdDSA", raw, password))}
             else:
                 secret = {"private_key_b64": priv_b64}
             data[keypair_id] = {
@@ -243,6 +245,15 @@ class DIDService:
             ).decode("ascii")
         except ValueError as e:
             return {"error": str(e), "did": did}
+        if len(pub_bytes) != 32:  # P-256: a Multikey (W3C Controlled Identifiers)
+            key_id = f"{did}{did_key_fragment(did)}"
+            return {
+                "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+                "id": did, "controller": did,
+                "verificationMethod": [{"id": key_id, "type": "Multikey", "controller": did,
+                                        "publicKeyMultibase": did[len("did:key:"):]}],
+                "authentication": [key_id], "assertionMethod": [key_id],
+            }
 
         return self._build_did_key_document(did, pub_multibase)
 

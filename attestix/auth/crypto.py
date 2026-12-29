@@ -1,6 +1,8 @@
-"""Ed25519 cryptographic operations for Attestix.
+"""Ed25519 and P-256 cryptographic operations for Attestix.
 
-Handles key generation, signing, verification, and did:key creation.
+Handles key generation, signing, verification, and did:key creation. Two
+signature algorithms, by JOSE name: EdDSA (Ed25519, default) and ES256 (ECDSA
+P-256, raw r || s, low-S). A public key object names its algorithm.
 """
 
 import base64
@@ -13,6 +15,7 @@ from typing import Optional, Tuple
 
 import attestix_core
 import base58
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -24,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-from attestix.config import SIGNING_KEY_FILE, _atomic_write_json, storage_transaction
+from attestix.config import SIGNING_KEY_FILE, _atomic_write_json, data_dir_lock
 from attestix.errors import ErrorCategory, log_and_format_error
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,52 @@ class SigningKeyLoadError(RuntimeError):
 
 # Multicodec prefix for Ed25519 public key (0xed 0x01)
 ED25519_MULTICODEC_PREFIX = bytes([0xED, 0x01])
+# Multicodec p256-pub (0x1200) as an unsigned varint; the key is SEC1 compressed.
+P256_MULTICODEC_PREFIX = bytes([0x80, 0x24])
+
+# Multicodec mldsa-65-pub (0x1211, draft) as an unsigned varint.
+MLDSA65_MULTICODEC_PREFIX = bytes([0x91, 0x24])
+
+EDDSA = "EdDSA"
+ES256 = "ES256"
+MLDSA65 = "ML-DSA-65"
+# Attestix-only hybrid labels: classical || ML-DSA-65 over the same message, not
+# the IETF composite construction (RFC 10073), so not its identifiers.
+HYBRIDS = ("attestix-hybrid-EdDSA+ML-DSA-65-v1", "attestix-hybrid-ES256+ML-DSA-65-v1")
+#: Names written by 0.7.0 development builds; read as the current labels.
+ALG_ALIASES = {"EdDSA+ML-DSA-65": HYBRIDS[0], "ES256+ML-DSA-65": HYBRIDS[1]}
+
+
+def canonical_alg(alg):
+    """The current name of an algorithm identifier (aliases resolved)."""
+    return ALG_ALIASES.get(alg, alg)
+#: Algorithms this verifier checks. Anything else is reported "unsupported",
+#: never valid (a verifier built without post-quantum support drops the last three).
+SUPPORTED_ALGS = (EDDSA, ES256, MLDSA65) + HYBRIDS
+
+
+class RawPublicKey:
+    """A public key with no ``cryptography`` type: ML-DSA-65 or a hybrid
+    (classical key bytes followed by the 1952-byte ML-DSA-65 key)."""
+
+    __slots__ = ("alg", "raw")
+
+    def __init__(self, alg: str, raw: bytes):
+        alg = canonical_alg(alg)
+        if attestix_core.key_alg(raw) != alg:
+            raise ValueError(f"not a valid {alg} public key")
+        self.alg, self.raw = alg, bytes(raw)
+
+    def __eq__(self, other):
+        return isinstance(other, RawPublicKey) and (self.alg, self.raw) == (other.alg, other.raw)
+
+    def __hash__(self):
+        return hash((self.alg, self.raw))
+
+    def classical(self):
+        """The classical half of a hybrid key (its DID is the hybrid's DID)."""
+        cls = EDDSA if self.alg == HYBRIDS[0] else ES256
+        return public_key_from_alg_bytes(cls, self.raw[: len(self.raw) - 1952])
 
 
 def generate_ed25519_keypair() -> Tuple[Ed25519PrivateKey, Ed25519PublicKey]:
@@ -57,9 +106,36 @@ def private_key_to_bytes(private_key: Ed25519PrivateKey) -> bytes:
     )
 
 
-def public_key_to_bytes(public_key: Ed25519PublicKey) -> bytes:
-    """Serialize public key to raw 32 bytes."""
+def public_key_to_bytes(public_key) -> bytes:
+    """Raw 32 bytes for Ed25519, SEC1 compressed (33 bytes) for P-256."""
+    if isinstance(public_key, RawPublicKey):
+        return public_key.raw
+    if isinstance(public_key, ec.EllipticCurvePublicKey):
+        return public_key.public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
     return public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def key_alg(public_key) -> str:
+    """JOSE algorithm of a public key: EdDSA or ES256; anything else is refused."""
+    if isinstance(public_key, RawPublicKey):
+        return public_key.alg
+    if isinstance(public_key, Ed25519PublicKey):
+        return EDDSA
+    if isinstance(public_key, ec.EllipticCurvePublicKey) and isinstance(public_key.curve, ec.SECP256R1):
+        return ES256
+    raise ValueError(f"unsupported public key type {type(public_key).__name__}")
+
+
+def public_key_from_alg_bytes(alg: str, key_bytes: bytes):
+    """A public key object from a JOSE algorithm name and raw key bytes."""
+    if alg == EDDSA:
+        return public_key_from_bytes(key_bytes)
+    if alg == ES256:
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key_bytes)
+    alg = canonical_alg(alg)
+    if alg == MLDSA65 or alg in HYBRIDS:
+        return RawPublicKey(alg, key_bytes)
+    raise ValueError(f"unsupported algorithm {alg!r}; expected EdDSA, ES256, ML-DSA-65 or a hybrid")
 
 
 def private_key_from_bytes(key_bytes: bytes) -> Ed25519PrivateKey:
@@ -107,13 +183,19 @@ def ed25519_public_key_problem(raw: bytes) -> Optional[str]:
     return None
 
 
-def public_key_to_did_key(public_key: Ed25519PublicKey) -> str:
-    """Convert Ed25519 public key to did:key identifier.
+def public_key_to_did_key(public_key) -> str:
+    """Convert an Ed25519 or P-256 public key to a did:key identifier.
 
     Format: did:key:z<base58btc(multicodec_prefix + raw_public_key)>
     """
+    if isinstance(public_key, RawPublicKey) and public_key.alg in HYBRIDS:
+        # A hybrid has no did:key of its own: it is named by its classical key,
+        # and the key history carries the whole key.
+        return public_key_to_did_key(public_key.classical())
     raw_bytes = public_key_to_bytes(public_key)
-    multicodec_bytes = ED25519_MULTICODEC_PREFIX + raw_bytes
+    prefix = {ES256: P256_MULTICODEC_PREFIX, MLDSA65: MLDSA65_MULTICODEC_PREFIX}.get(
+        key_alg(public_key), ED25519_MULTICODEC_PREFIX)
+    multicodec_bytes = prefix + raw_bytes
     encoded = base58.b58encode(multicodec_bytes).decode("ascii")
     return f"did:key:z{encoded}"
 
@@ -132,16 +214,27 @@ def did_key_fragment(did: str) -> str:
 
 
 @lru_cache(maxsize=256)  # a pure decode of the string, not a trust decision
-def did_key_to_public_key(did: str) -> Ed25519PublicKey:
-    """Extract Ed25519 public key from did:key identifier."""
+def did_key_to_public_key(did: str):
+    """Extract the Ed25519 or P-256 public key from a did:key identifier.
+
+    Cached: a did:key names its key, so the decoded key never changes."""
+    return _did_key_to_public_key(did)
+
+
+@lru_cache(maxsize=4096)
+def _did_key_to_public_key(did: str):
     if not did.startswith("did:key:z"):
         raise ValueError(f"Invalid did:key format: {did}")
 
     encoded = did[len("did:key:z"):]
     decoded = base58.b58decode(encoded)
 
+    if decoded[:2] == P256_MULTICODEC_PREFIX:
+        return public_key_from_alg_bytes(ES256, decoded[2:])
+    if decoded[:2] == MLDSA65_MULTICODEC_PREFIX:
+        return public_key_from_alg_bytes(MLDSA65, decoded[2:])
     if not decoded[:2] == ED25519_MULTICODEC_PREFIX:
-        raise ValueError(f"Not an Ed25519 did:key (wrong multicodec prefix)")
+        raise ValueError("Not an Ed25519 or P-256 did:key (wrong multicodec prefix)")
 
     raw_public = decoded[2:]
     problem = ed25519_public_key_problem(raw_public)
@@ -210,7 +303,7 @@ def load_or_create_signing_key(
 
     if create and not key_path.exists():
         # Two processes starting together must agree on one identity.
-        with storage_transaction():
+        with data_dir_lock():
             if not key_path.exists():
                 return _create_signing_key(key_path, fernet_key)
 
@@ -319,7 +412,7 @@ def encrypt_signing_key_file(key_file: Optional[Path] = None) -> bool:
     fernet_key = _get_key_encryption_key()
     if not fernet_key:
         raise SigningKeyLoadError("Set ATTESTIX_KEY_PASSWORD first")
-    with storage_transaction():
+    with data_dir_lock():
         private_key, _ = load_or_create_signing_key(key_path, create=False)
         data = json.loads(key_path.read_text(encoding="utf-8"))
         if "private_key_encrypted" in data:
@@ -457,22 +550,40 @@ def sign_json_payload(private_key: Ed25519PrivateKey, payload: dict) -> str:
     return base64.urlsafe_b64encode(sig_bytes).decode("ascii")
 
 
-def verify_json_signature(
-    public_key: Ed25519PublicKey, payload: dict, signature_b64: str
-) -> bool:
-    """Verify a JSON payload signature."""
+def verify_json_signature(public_key, payload: dict, signature_b64: str) -> bool:
+    """Verify a JSON payload signature (EdDSA or ES256, named by the key)."""
     canonical_bytes = canonicalize_json(payload)
     sig_bytes = base64.urlsafe_b64decode(signature_b64)
     return verify_ed25519(public_key, sig_bytes, canonical_bytes)
 
 
-def verify_ed25519(public_key: Ed25519PublicKey, signature: bytes, message: bytes) -> bool:
+def verify_ed25519(public_key, signature: bytes, message: bytes) -> bool:
     """Strict RFC 8032 Ed25519: the attestix_core (ed25519-dalek verify_strict) verdict.
 
     It refuses small-order A and R, non-canonical R and S >= L; the key check
     adds non-canonical A. There is no OpenSSL fallback: OpenSSL accepts
     small-order keys, so a fallback made the identity-point did:key verify any
     message under a fixed signature.
+    A P-256 key is checked as ES256 (raw r || s, low-S) by the Rust core alone.
     """
+    if isinstance(public_key, (ec.EllipticCurvePublicKey, RawPublicKey)):
+        alg = key_alg(public_key)
+        return alg in SUPPORTED_ALGS and attestix_core.verify_signature(
+            alg, public_key_to_bytes(public_key), message, signature)
     raw = public_key_to_bytes(public_key)
     return ed25519_public_key_problem(raw) is None and attestix_core.ed25519_verify(raw, message, signature)
+
+
+verify_raw = verify_ed25519  # algorithm-neutral name for new code
+
+
+def signature_status(public_key, signature: bytes, message: bytes) -> str:
+    """``valid``, ``invalid`` or ``unsupported`` (an algorithm this verifier does
+    not check is never reported valid)."""
+    try:
+        alg = key_alg(public_key)
+    except ValueError:
+        return "unsupported"
+    if alg not in SUPPORTED_ALGS:
+        return "unsupported"
+    return "valid" if verify_raw(public_key, signature, message) else "invalid"

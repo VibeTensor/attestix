@@ -35,27 +35,23 @@ pytestmark = pytest.mark.perf
 
 @pytest.fixture
 def repo_factory(monkeypatch):
-    """Rebuild the process-default repositories under a chosen durability mode.
+    """Rebuild the configured repository under a chosen durability mode.
 
-    Saves and restores ``config._file_repository`` and ``storage._DEFAULT`` so a
-    fast-mode repo built for one test never leaks into the rest of the suite.
+    Saves and restores ``config._repository`` so a fast-mode repo built for one
+    test never leaks into the rest of the suite.
     """
     from attestix import config
-    import attestix.storage as storage
 
-    saved_cfg = config._file_repository
-    saved_default = storage._DEFAULT
+    saved = config._repository
 
     def _build(mode: str):
         monkeypatch.setenv("ATTESTIX_DURABILITY", mode)
-        config._file_repository = None  # rebuilt lazily by config._repo()
-        storage._DEFAULT = FileRepository()
-        return storage._DEFAULT
+        config._repository = FileRepository()
+        return config._repository
 
     yield _build
 
-    config._file_repository = saved_cfg
-    storage._DEFAULT = saved_default
+    config._repository = saved
 
 
 def _issue_n(svc: CredentialService, n: int) -> None:

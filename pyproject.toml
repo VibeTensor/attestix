@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "attestix"
-version = "0.6.1"
+version = "0.7.0"
 description = "Attestix - AI agent identity and signed evidence tooling. DID-based identity, W3C Verifiable Credentials, governance evidence, delegation chains, and reputation scoring."
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -100,6 +100,10 @@ pqc = ["dilithium-py>=1.0.0,<2.0.0"]
 # Repository or KMS Signer ships yet.
 pg = ["psycopg[binary]>=3.1,<4.0"]
 kms = ["boto3>=1.34,<2.0"]
+# 0.7.0 key providers (docs/keys.md), loaded only when named in [keys].
+aws = ["boto3>=1.34,<2.0"]
+azure = ["azure-keyvault-keys>=4.9,<5.0", "azure-identity>=1.17,<2.0"]
+gcp = ["google-cloud-kms>=3.0,<4.0"]
 # v0.4.0-rc.3: the REST API depends on FastAPI + uvicorn. Kept as an opt-in
 # extra (not a base runtime dep) so callers who only need the MCP server or
 # Python services do not get FastAPI dragged in. The published quickstart at

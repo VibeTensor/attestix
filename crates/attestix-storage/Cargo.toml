@@ -1,0 +1,33 @@
+[package]
+name = "attestix-storage"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Attestix storage contract: row-per-record SQLite and Postgres repositories with compare-and-set appends, and an object storage client with conditional writes."
+repository = "https://github.com/VibeTensor/attestix"
+publish = false
+
+[lib]
+name = "attestix_storage"
+crate-type = ["rlib"]
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+postgres = "0.19"
+tokio-postgres-rustls = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
+object_store = { version = "0.14", default-features = false, features = ["aws", "azure", "gcp"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pyo3 = { version = "0.29.3", optional = true }
+
+[features]
+# crates/attestix-py turns the bindings on. `cargo test` runs without it.
+python = ["dep:pyo3"]
+
+[dev-dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+postgres = "0.19"

@@ -7,13 +7,15 @@ and declarations of conformity (Annex V).
 from attestix.config import storage_transactional
 
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.config import load_compliance, save_compliance
+from attestix.config import apply_ops, load_compliance
+from attestix.storage.repository import ConflictError
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -178,13 +180,13 @@ class ComplianceService:
     ):
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0).
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="credentials")
         self._server_did = self._signer.did
         self._identity_svc = None
         self._credential_svc = None
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
 
     @property
@@ -315,8 +317,11 @@ class ComplianceService:
             signable = {k: v for k, v in profile.items() if k != "signature"}
             profile["signature"] = self._signer.sign(signable)
 
-            data["profiles"].append(profile)
-            save_compliance(data)
+            try:
+                # add_unique: two concurrent creations cannot both make a profile.
+                apply_ops("compliance", [["add_unique", "profiles", {"agent_id": agent_id}, profile]])
+            except ConflictError:
+                return {"error": f"Compliance profile already exists for {agent_id}. Use get_compliance_profile to view it."}
 
             # Link compliance profile to UAIT
             self.identity_svc.update_compliance_ref(agent_id, profile_id)
@@ -354,6 +359,7 @@ class ComplianceService:
             data = load_compliance()
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     if intended_purpose is not None:
                         p["ai_system"]["intended_purpose"] = intended_purpose
                     if transparency_obligations is not None:
@@ -368,7 +374,8 @@ class ComplianceService:
                     signable = {k: v for k, v in p.items() if k != "signature"}
                     p["signature"] = self._signer.sign(signable)
 
-                    save_compliance(data)
+                    # Compare-and-swap: a concurrent change makes this fail, never vanish.
+                    apply_ops("compliance", [["swap", "profiles", old_p, p]])
                     safe_emit(
                         self._emitter,
                         action="compliance.update_profile",
@@ -461,18 +468,20 @@ class ComplianceService:
             assessment["signature"] = self._signer.sign(signable)
 
             data = load_compliance()
-            data["assessments"].append(assessment)
+            ops = [["append", "assessments", assessment]]
 
             # Update profile with assessment reference
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     p["conformity"]["assessment_completed"] = result in ("pass", "conditional")
                     p["conformity"]["assessment_id"] = assessment_id
                     p["conformity"]["ce_marking_eligible"] = assessment["ce_marking_eligible"]
                     p["updated_at"] = now
+                    ops.append(["swap", "profiles", old_p, p])
                     break
 
-            save_compliance(data)
+            apply_ops("compliance", ops)
 
             safe_emit(
                 self._emitter,
@@ -665,16 +674,18 @@ class ComplianceService:
             declaration["signature"] = self._signer.sign(signable)
 
             data = load_compliance()
-            data["declarations"].append(declaration)
+            ops = [["append", "declarations", declaration]]
 
             # Update profile with declaration reference
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     p["conformity"]["declaration_id"] = declaration_id
                     p["updated_at"] = now
+                    ops.append(["swap", "profiles", old_p, p])
                     break
 
-            save_compliance(data)
+            apply_ops("compliance", ops)
 
             # Issue a Verifiable Credential for this declaration.
             # v0.4.0-rc.4: surface the issued VC's id on the declaration return

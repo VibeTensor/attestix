@@ -16,11 +16,12 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.auth.crypto import load_or_create_signing_key, _normalize_for_signing
+from attestix.auth.crypto import _normalize_for_signing
+from attestix.signing import select_signer
 from attestix.config import (
     _get_env,
+    apply_ops,
     load_anchors,
-    save_anchors,
     BLOCKCHAIN_CONFIG_FILE,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -51,7 +52,8 @@ class BlockchainService:
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
     ):
-        self._private_key_ed, self._server_did = load_or_create_signing_key()
+        # Only the DID is used here; EVM transactions sign with ES256K (anchor crate).
+        self._server_did = select_signer(purpose="anchoring").did
         self._w3 = None
         self._account = None
         self._eas_contract = None
@@ -184,9 +186,14 @@ class BlockchainService:
             pass  # Config file missing or corrupt, return None
         return None
 
-    @storage_transactional
     def _save_schema_uid(self, schema_uid: str):
         """Cache schema UID to blockchain config file."""
+        from attestix.config import data_dir_lock
+
+        with data_dir_lock():
+            self._write_schema_uid(schema_uid)
+
+    def _write_schema_uid(self, schema_uid: str):
         config = {}
         try:
             if BLOCKCHAIN_CONFIG_FILE.exists():
@@ -507,9 +514,7 @@ class BlockchainService:
             }
 
             with storage_transaction():
-                data = load_anchors()
-                data["anchors"].append(anchor)
-                save_anchors(data)
+                apply_ops("anchors", [["append", "anchors", anchor]])
 
                 safe_emit(
                     self._emitter,
@@ -683,8 +688,9 @@ class BlockchainService:
                 data = load_anchors()
                 for anchor in data["anchors"]:
                     if anchor.get("anchor_id") == result["anchor_id"]:
-                        anchor["batch_metadata"] = result["batch_metadata"]
-                save_anchors(data)
+                        apply_ops("anchors", [["swap", "anchors", dict(anchor),
+                                               {**anchor, "batch_metadata": result["batch_metadata"]}]])
+                        break
 
             return result
         except Exception as e:

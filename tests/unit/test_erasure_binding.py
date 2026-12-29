@@ -5,6 +5,7 @@ and the chain still verified; stubbing every checkpoint-marked event and deletin
 checkpoint read as status ``none``. Each test failed on the 0.6.0 release head.
 """
 
+from tests.conftest import file_storage_only
 import json
 
 from click.testing import CliRunner
@@ -43,6 +44,7 @@ def test_purge_binds_its_stubs():
     assert report["erased_events"] == 2 and report["erased_unbound"] == 0
 
 
+@file_storage_only
 def test_hand_made_stub_is_unbound():
     _setup()
     _edit(lambda d: d["events"].__setitem__(1, _stub(d["events"][1])))
@@ -51,6 +53,7 @@ def test_hand_made_stub_is_unbound():
     assert AuditEventEmitter().verify(require_bound_erasure=True)["valid"] is False
 
 
+@file_storage_only
 def test_stub_cannot_claim_another_erasure():
     agent, _keep, _ = _setup()
     IdentityService().purge_agent_data(agent)
@@ -64,6 +67,7 @@ def test_stub_cannot_claim_another_erasure():
     assert any("erasure record" in p.lower() for p in report["problems"])
 
 
+@file_storage_only
 def test_stubbed_marked_chain_without_checkpoint_fails():
     # B2 gap: stub every marked event under a renamed id, then delete the checkpoint.
     _setup()
@@ -75,6 +79,7 @@ def test_stubbed_marked_chain_without_checkpoint_fails():
     assert report["valid"] is False, report
 
 
+@file_storage_only
 def test_cli_prints_erased_count_and_strict_fails_on_unbound():
     _setup()
     _edit(lambda d: d["events"].__setitem__(1, _stub(d["events"][1])))

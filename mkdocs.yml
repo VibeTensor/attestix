@@ -78,6 +78,8 @@ nav:
       - API Reference: api-reference.md
       - Concepts: concepts.md
       - Configuration: configuration.md
+      - Storage: storage.md
+      - ERC-4337 anchoring: anchoring-erc4337.md
       - FAQ: faq.md
   - Project:
       - Research Paper: research.md
