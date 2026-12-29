@@ -65,7 +65,10 @@ fn context(module: &Path) -> Result<Pkcs11, KeyError> {
     let ctx = Pkcs11::new(module).map_err(err("load module"))?;
     match ctx.initialize(CInitializeArgs::OsThreads) {
         Ok(()) | Err(cryptoki::error::Error::AlreadyInitialized) => {}
-        Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::CryptokiAlreadyInitialized, _)) => {}
+        Err(cryptoki::error::Error::Pkcs11(
+            cryptoki::error::RvError::CryptokiAlreadyInitialized,
+            _,
+        )) => {}
         Err(e) => return Err(err("initialize")(e)),
     }
     map.insert(module.to_path_buf(), ctx.clone());
@@ -74,11 +77,19 @@ fn context(module: &Path) -> Result<Pkcs11, KeyError> {
 
 fn slot(ctx: &Pkcs11, token: &str) -> Result<Slot, KeyError> {
     for s in ctx.get_slots_with_token().map_err(err("list slots"))? {
-        if ctx.get_token_info(s).map_err(err("token info"))?.label().trim() == token {
+        if ctx
+            .get_token_info(s)
+            .map_err(err("token info"))?
+            .label()
+            .trim()
+            == token
+        {
             return Ok(s);
         }
     }
-    Err(KeyError::Unavailable(format!("no PKCS#11 token labelled {token:?}")))
+    Err(KeyError::Unavailable(format!(
+        "no PKCS#11 token labelled {token:?}"
+    )))
 }
 
 fn login(module: &Path, ctx: &Pkcs11, s: Slot, pin: &str) -> Result<Session, KeyError> {
@@ -114,11 +125,16 @@ fn subtle_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
 /// Which of the mechanisms Attestix needs the token offers.
 pub fn mechanisms(module: &Path, token: &str) -> Result<Vec<&'static str>, KeyError> {
     let ctx = context(module)?;
-    let list = ctx.get_mechanism_list(slot(&ctx, token)?).map_err(err("mechanisms"))?;
+    let list = ctx
+        .get_mechanism_list(slot(&ctx, token)?)
+        .map_err(err("mechanisms"))?;
     let mut out = vec![];
     for (m, name) in [
         (MechanismType::EDDSA, "CKM_EDDSA"),
-        (MechanismType::ECC_EDWARDS_KEY_PAIR_GEN, "CKM_EC_EDWARDS_KEY_PAIR_GEN"),
+        (
+            MechanismType::ECC_EDWARDS_KEY_PAIR_GEN,
+            "CKM_EC_EDWARDS_KEY_PAIR_GEN",
+        ),
         (MechanismType::ECDSA, "CKM_ECDSA"),
         (MechanismType::ECC_KEY_PAIR_GEN, "CKM_EC_KEY_PAIR_GEN"),
     ] {
@@ -130,14 +146,22 @@ pub fn mechanisms(module: &Path, token: &str) -> Result<Vec<&'static str>, KeyEr
 }
 
 /// Generate a non-extractable key pair on the token under `label`.
-pub fn generate(module: &Path, token: &str, pin: &str, label: &str, alg: Algorithm) -> Result<(), KeyError> {
+pub fn generate(
+    module: &Path,
+    token: &str,
+    pin: &str,
+    label: &str,
+    alg: Algorithm,
+) -> Result<(), KeyError> {
     let ctx = context(module)?;
     let session = login(module, &ctx, slot(&ctx, token)?, pin)?;
     let (mech, params) = match alg {
         Algorithm::EdDSA => (Mechanism::EccEdwardsKeyPairGen, OID_ED25519),
         Algorithm::ES256 => (Mechanism::EccKeyPairGen, OID_P256),
         Algorithm::ES256K | Algorithm::MlDsa65 => {
-            return Err(KeyError::Unsupported("PKCS#11 adapter: EdDSA and ES256 only".into()))
+            return Err(KeyError::Unsupported(
+                "PKCS#11 adapter: EdDSA and ES256 only".into(),
+            ))
         }
     };
     let label = label.as_bytes().to_vec();
@@ -155,7 +179,9 @@ pub fn generate(module: &Path, token: &str, pin: &str, label: &str, alg: Algorit
         Attribute::Sign(true),
         Attribute::Label(label),
     ];
-    session.generate_key_pair(&mech, &public, &private).map_err(err("generate key pair"))?;
+    session
+        .generate_key_pair(&mech, &public, &private)
+        .map_err(err("generate key pair"))?;
     Ok(())
 }
 
@@ -172,19 +198,25 @@ impl Pkcs11Key {
     pub fn open(module: &Path, token: &str, pin: &str, label: &str) -> Result<Pkcs11Key, KeyError> {
         let ctx = context(module)?;
         let s = slot(&ctx, token)?;
-        let hardware = ctx.get_slot_info(s).map_err(err("slot info"))?.hardware_slot();
+        let hardware = ctx
+            .get_slot_info(s)
+            .map_err(err("slot info"))?
+            .hardware_slot();
         let session = login(module, &ctx, s, pin)?;
         let find = |class| {
             session
-                .find_objects(&[Attribute::Class(class), Attribute::Label(label.as_bytes().to_vec())])
+                .find_objects(&[
+                    Attribute::Class(class),
+                    Attribute::Label(label.as_bytes().to_vec()),
+                ])
                 .map_err(err("find key"))
         };
-        let key = *find(ObjectClass::PRIVATE_KEY)?
-            .first()
-            .ok_or_else(|| KeyError::Unavailable(format!("no private key labelled {label:?} on the token")))?;
-        let pubh = *find(ObjectClass::PUBLIC_KEY)?
-            .first()
-            .ok_or_else(|| KeyError::Unavailable(format!("no public key labelled {label:?} on the token")))?;
+        let key = *find(ObjectClass::PRIVATE_KEY)?.first().ok_or_else(|| {
+            KeyError::Unavailable(format!("no private key labelled {label:?} on the token"))
+        })?;
+        let pubh = *find(ObjectClass::PUBLIC_KEY)?.first().ok_or_else(|| {
+            KeyError::Unavailable(format!("no public key labelled {label:?} on the token"))
+        })?;
         let mut key_type = None;
         let mut exportable = true;
         for a in session
@@ -209,9 +241,15 @@ impl Pkcs11Key {
             }
         }
         let alg = match key_type {
-            Some(KeyType::EC_EDWARDS) if params == OID_ED25519 || params == NAME_ED25519 => Algorithm::EdDSA,
+            Some(KeyType::EC_EDWARDS) if params == OID_ED25519 || params == NAME_ED25519 => {
+                Algorithm::EdDSA
+            }
             Some(KeyType::EC) if params == OID_P256 => Algorithm::ES256,
-            _ => return Err(KeyError::Unsupported("PKCS#11 key is neither Ed25519 nor P-256".into())),
+            _ => {
+                return Err(KeyError::Unsupported(
+                    "PKCS#11 key is neither Ed25519 nor P-256".into(),
+                ))
+            }
         };
         Ok(Pkcs11Key {
             public: PublicKey::new(alg, &point)?,
@@ -238,10 +276,18 @@ impl KeyProvider for Pkcs11Key {
         self.public.clone()
     }
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, KeyError> {
-        let session = self.session.lock().map_err(|_| KeyError::Unavailable("PKCS#11 session poisoned".into()))?;
+        let session = self
+            .session
+            .lock()
+            .map_err(|_| KeyError::Unavailable("PKCS#11 session poisoned".into()))?;
         let sig = match self.public.algorithm {
             Algorithm::EdDSA => session.sign(&eddsa(), self.key, msg).map_err(err("sign"))?,
-            _ => low_s(Algorithm::ES256, &session.sign(&Mechanism::Ecdsa, self.key, &Sha256::digest(msg)).map_err(err("sign"))?)?,
+            _ => low_s(
+                Algorithm::ES256,
+                &session
+                    .sign(&Mechanism::Ecdsa, self.key, &Sha256::digest(msg))
+                    .map_err(err("sign"))?,
+            )?,
         };
         Ok(sig)
     }

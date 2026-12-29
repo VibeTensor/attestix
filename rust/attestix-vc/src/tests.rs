@@ -746,14 +746,23 @@ fn pinned_root_keeps_its_own_list() {
 }
 
 // W3C vc-di-ecdsa TestVectors/ecdsa-jcs-2019-p256 (testdata/w3c-ecdsa-jcs-2019-p256/SOURCE.txt).
-const W3C_ECDSA_SIGNED: &str = include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/signedJCSECDSAP256.json");
-const W3C_ECDSA_COMBINED: &str = include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/combinedHashJCSECDSAP256.txt");
+const W3C_ECDSA_SIGNED: &str =
+    include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/signedJCSECDSAP256.json");
+const W3C_ECDSA_COMBINED: &str =
+    include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/combinedHashJCSECDSAP256.txt");
 
 fn ecdsa_vector() -> (Value, Vec<u8>, String) {
     let signed: Value = serde_json::from_str(W3C_ECDSA_SIGNED).unwrap();
-    let vm = signed["proof"]["verificationMethod"].as_str().unwrap().to_string();
+    let vm = signed["proof"]["verificationMethod"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let did = vm.split('#').next().unwrap();
-    (signed.clone(), assertion_key_any(did, &vm, None).unwrap(), did.to_string())
+    (
+        signed.clone(),
+        assertion_key_any(did, &vm, None).unwrap(),
+        did.to_string(),
+    )
 }
 
 #[test]
@@ -762,7 +771,10 @@ fn w3c_ecdsa_jcs_2019_p256_vector_verifies() {
     assert_eq!(key.len(), 33);
     assert_eq!(verify_proof(&signed, &key), Ok(()));
     let (doc, proof, _) = unsecure(&signed).unwrap();
-    assert_eq!(hex(&signing_input(&doc, &proof).unwrap()), W3C_ECDSA_COMBINED.trim());
+    assert_eq!(
+        hex(&signing_input(&doc, &proof).unwrap()),
+        W3C_ECDSA_COMBINED.trim()
+    );
     let mut tampered = signed.clone();
     tampered["credentialSubject"]["alumniOf"] = json!("Another School");
     assert!(verify_proof(&tampered, &key).is_err());
@@ -781,7 +793,11 @@ fn ecdsa_jcs_2019_round_trip_and_jwk_did_document() {
     use p256::ecdsa::signature::Signer as _;
     let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
     let point = sk.verifying_key().to_encoded_point(false);
-    let compressed = sk.verifying_key().to_encoded_point(true).as_bytes().to_vec();
+    let compressed = sk
+        .verifying_key()
+        .to_encoded_point(true)
+        .as_bytes()
+        .to_vec();
     let did = "did:web:issuer.example";
     let method = format!("{did}#p256");
     let mut doc = json!({"@context": ["https://www.w3.org/ns/credentials/v2"], "type": ["VerifiableCredential"],

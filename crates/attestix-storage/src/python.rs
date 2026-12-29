@@ -30,9 +30,16 @@ struct SqlStore {
 }
 
 impl SqlStore {
-    fn run<T: Send>(&self, py: Python<'_>, f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send) -> PyResult<T> {
+    fn run<T: Send>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send,
+    ) -> PyResult<T> {
         py.detach(|| {
-            let mut g = self.inner.lock().map_err(|_| Error::Backend("store lock poisoned".into()))?;
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| Error::Backend("store lock poisoned".into()))?;
             f(g.as_mut())
         })
         .map_err(err)
@@ -42,23 +49,63 @@ impl SqlStore {
 #[pymethods]
 impl SqlStore {
     fn load(&self, py: Python<'_>, tenant: &str, collection: &str) -> PyResult<Vec<RowT>> {
-        Ok(self.run(py, |r| r.load(tenant, collection))?.into_iter().map(tup).collect())
+        Ok(self
+            .run(py, |r| r.load(tenant, collection))?
+            .into_iter()
+            .map(tup)
+            .collect())
     }
-    fn last(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str) -> PyResult<Option<RowT>> {
+    fn last(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+    ) -> PyResult<Option<RowT>> {
         Ok(self.run(py, |r| r.last(tenant, collection, key))?.map(tup))
     }
-    fn scan(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> PyResult<Vec<RowT>> {
-        Ok(self.run(py, |r| r.scan(tenant, collection, key, after, limit))?.into_iter().map(tup).collect())
+    fn scan(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        after: i64,
+        limit: i64,
+    ) -> PyResult<Vec<RowT>> {
+        Ok(self
+            .run(py, |r| r.scan(tenant, collection, key, after, limit))?
+            .into_iter()
+            .map(tup)
+            .collect())
     }
-    fn find(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, filter: Vec<(String, String)>) -> PyResult<Option<RowT>> {
-        Ok(self.run(py, |r| r.find(tenant, collection, key, &filter))?.map(tup))
+    fn find(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: Vec<(String, String)>,
+    ) -> PyResult<Option<RowT>> {
+        Ok(self
+            .run(py, |r| r.find(tenant, collection, key, &filter))?
+            .map(tup))
     }
     /// Apply ops (JSON list) after the guards (JSON list). False when a guard
     /// or a compare-and-swap lost, or another writer took the sequence number.
     #[pyo3(signature = (tenant, collection, ops_json, guards_json="[]"))]
-    fn apply(&self, py: Python<'_>, tenant: &str, collection: &str, ops_json: &str, guards_json: &str) -> PyResult<bool> {
-        let ops: Vec<Op> = serde_json::from_str(ops_json).map_err(|e| StorageError::new_err(format!("invalid operations: {e}")))?;
-        let guards: Vec<Guard> = serde_json::from_str(guards_json).map_err(|e| StorageError::new_err(format!("invalid guards: {e}")))?;
+    fn apply(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        ops_json: &str,
+        guards_json: &str,
+    ) -> PyResult<bool> {
+        let ops: Vec<Op> = serde_json::from_str(ops_json)
+            .map_err(|e| StorageError::new_err(format!("invalid operations: {e}")))?;
+        let guards: Vec<Guard> = serde_json::from_str(guards_json)
+            .map_err(|e| StorageError::new_err(format!("invalid guards: {e}")))?;
         match self.run(py, |r| match r.apply(tenant, collection, &ops, &guards) {
             Err(Error::Conflict) => Ok(false),
             other => other.map(|()| true),
@@ -70,29 +117,69 @@ impl SqlStore {
     /// Replace a partition; with `expected` (rows from `load`) only if it still
     /// holds exactly those rows. False when it changed (compare-and-set lost).
     #[pyo3(signature = (tenant, collection, rows, expected=None))]
-    fn replace(&self, py: Python<'_>, tenant: &str, collection: &str, rows: Vec<RowT>, expected: Option<Vec<RowT>>) -> PyResult<bool> {
-        let to_rows = |v: Vec<RowT>| -> Vec<Row> { v.into_iter().map(|(key, kind, seq, record_id, body)| Row { key, kind, seq, record_id, body }).collect() };
+    fn replace(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        rows: Vec<RowT>,
+        expected: Option<Vec<RowT>>,
+    ) -> PyResult<bool> {
+        let to_rows = |v: Vec<RowT>| -> Vec<Row> {
+            v.into_iter()
+                .map(|(key, kind, seq, record_id, body)| Row {
+                    key,
+                    kind,
+                    seq,
+                    record_id,
+                    body,
+                })
+                .collect()
+        };
         let rows = to_rows(rows);
         let expected = expected.map(to_rows);
-        self.run(py, |r| match r.replace(tenant, collection, &rows, expected.as_deref()) {
-            Err(Error::Conflict) => Ok(false),
-            other => other.map(|()| true),
+        self.run(py, |r| {
+            match r.replace(tenant, collection, &rows, expected.as_deref()) {
+                Err(Error::Conflict) => Ok(false),
+                other => other.map(|()| true),
+            }
         })
     }
     /// Several partitions in one transaction (JSON list of {tenant, collection,
     /// ops, guards}). False when any guard or compare-and-set lost.
     fn apply_many(&self, py: Python<'_>, batch_json: &str) -> PyResult<bool> {
-        let batch: Vec<Batch> = serde_json::from_str(batch_json).map_err(|e| StorageError::new_err(format!("invalid batch: {e}")))?;
+        let batch: Vec<Batch> = serde_json::from_str(batch_json)
+            .map_err(|e| StorageError::new_err(format!("invalid batch: {e}")))?;
         self.run(py, |r| match r.apply_many(&batch) {
             Err(Error::Conflict) => Ok(false),
             other => other.map(|()| true),
         })
     }
-    fn find_last(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, filter: Vec<(String, String)>) -> PyResult<Option<RowT>> {
-        Ok(self.run(py, |r| r.find_last(tenant, collection, key, &filter))?.map(tup))
+    fn find_last(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: Vec<(String, String)>,
+    ) -> PyResult<Option<RowT>> {
+        Ok(self
+            .run(py, |r| r.find_last(tenant, collection, key, &filter))?
+            .map(tup))
     }
-    fn lookup(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, record_id: &str) -> PyResult<Vec<RowT>> {
-        Ok(self.run(py, |r| r.lookup(tenant, collection, key, record_id))?.into_iter().map(tup).collect())
+    fn lookup(
+        &self,
+        py: Python<'_>,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        record_id: &str,
+    ) -> PyResult<Vec<RowT>> {
+        Ok(self
+            .run(py, |r| r.lookup(tenant, collection, key, record_id))?
+            .into_iter()
+            .map(tup)
+            .collect())
     }
     fn schema_version(&self, py: Python<'_>) -> PyResult<i64> {
         self.run(py, |r| r.schema_version())
@@ -117,14 +204,26 @@ impl SqlStore {
 #[pyfunction]
 fn open_sqlite(py: Python<'_>, path: &str) -> PyResult<SqlStore> {
     let s = py.detach(|| Sqlite::open(path)).map_err(err)?;
-    Ok(SqlStore { inner: Mutex::new(Box::new(s)) })
+    Ok(SqlStore {
+        inner: Mutex::new(Box::new(s)),
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (url, password=None, schema=None, ca_file=None))]
-fn open_postgres(py: Python<'_>, url: &str, password: Option<&str>, schema: Option<&str>, ca_file: Option<&str>) -> PyResult<SqlStore> {
-    let s = py.detach(|| Pg::open(url, password, schema, ca_file)).map_err(err)?;
-    Ok(SqlStore { inner: Mutex::new(Box::new(s)) })
+fn open_postgres(
+    py: Python<'_>,
+    url: &str,
+    password: Option<&str>,
+    schema: Option<&str>,
+    ca_file: Option<&str>,
+) -> PyResult<SqlStore> {
+    let s = py
+        .detach(|| Pg::open(url, password, schema, ca_file))
+        .map_err(err)?;
+    Ok(SqlStore {
+        inner: Mutex::new(Box::new(s)),
+    })
 }
 
 #[pyclass(name = "BlobStore", module = "attestix_core.storage")]
@@ -137,21 +236,39 @@ type Ver = (Option<String>, Option<String>);
 #[pymethods]
 impl BlobStore {
     /// `(data, e_tag, version)` or None when absent.
-    fn get<'py>(&self, py: Python<'py>, path: &str) -> PyResult<Option<(Bound<'py, PyBytes>, Option<String>, Option<String>)>> {
+    fn get<'py>(
+        &self,
+        py: Python<'py>,
+        path: &str,
+    ) -> PyResult<Option<(Bound<'py, PyBytes>, Option<String>, Option<String>)>> {
         let got = py.detach(|| self.inner.get(path)).map_err(err)?;
         Ok(got.map(|(d, v)| (PyBytes::new(py, &d), v.e_tag, v.version)))
     }
     /// `when` is always, absent or match. Returns `(e_tag, version)`, or None
     /// when the object exists (absent) or changed (match).
     #[pyo3(signature = (path, data, when, e_tag=None, version=None))]
-    fn put(&self, py: Python<'_>, path: &str, data: Vec<u8>, when: &str, e_tag: Option<String>, version: Option<String>) -> PyResult<Option<Ver>> {
+    fn put(
+        &self,
+        py: Python<'_>,
+        path: &str,
+        data: Vec<u8>,
+        when: &str,
+        e_tag: Option<String>,
+        version: Option<String>,
+    ) -> PyResult<Option<Ver>> {
         let when = match when {
             "always" => When::Always,
             "absent" => When::Absent,
             "match" => When::Matches(Version { e_tag, version }),
-            _ => return Err(StorageError::new_err("when must be always, absent or match")),
+            _ => {
+                return Err(StorageError::new_err(
+                    "when must be always, absent or match",
+                ))
+            }
         };
-        let r = py.detach(|| self.inner.put(path, data, when)).map_err(err)?;
+        let r = py
+            .detach(|| self.inner.put(path, data, when))
+            .map_err(err)?;
         Ok(r.map(|v| (v.e_tag, v.version)))
     }
     fn delete(&self, py: Python<'_>, path: &str) -> PyResult<()> {
@@ -163,7 +280,11 @@ impl BlobStore {
 }
 
 #[pyfunction]
-fn open_object(py: Python<'_>, kind: &str, options: HashMap<String, String>) -> PyResult<BlobStore> {
+fn open_object(
+    py: Python<'_>,
+    kind: &str,
+    options: HashMap<String, String>,
+) -> PyResult<BlobStore> {
     let b = py.detach(|| Blob::open(kind, &options)).map_err(err)?;
     Ok(BlobStore { inner: b })
 }

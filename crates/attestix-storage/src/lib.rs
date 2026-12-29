@@ -14,8 +14,8 @@ use serde::Deserialize;
 
 pub mod blob;
 pub mod pg;
-pub mod sqlite;
 mod sql;
+pub mod sqlite;
 
 /// One stored record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,11 @@ pub enum Op {
         id: Option<String>,
     },
     /// Set one map entry.
-    PutKey { key: String, sub: String, body: String },
+    PutKey {
+        key: String,
+        sub: String,
+        body: String,
+    },
     /// Compare-and-swap one record: replace the first list row whose body is
     /// exactly `old` (as read), else `Error::Conflict` (someone changed it).
     Swap {
@@ -124,8 +128,12 @@ impl Guard {
 impl Op {
     pub fn key(&self) -> &str {
         match self {
-            Op::Append { key, .. } | Op::PutBy { key, .. } | Op::DelBy { key, .. } | Op::PutKey { key, .. }
-            | Op::Swap { key, .. } | Op::AddUnique { key, .. } => key,
+            Op::Append { key, .. }
+            | Op::PutBy { key, .. }
+            | Op::DelBy { key, .. }
+            | Op::PutKey { key, .. }
+            | Op::Swap { key, .. }
+            | Op::AddUnique { key, .. } => key,
         }
     }
 }
@@ -160,19 +168,45 @@ pub trait Repository: Send {
     /// The last list row of `key` (the chain head), if any.
     fn last(&mut self, tenant: &str, collection: &str, key: &str) -> Result<Option<Row>>;
     /// List rows of `key` with seq > `after`, at most `limit`, in order.
-    fn scan(&mut self, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> Result<Vec<Row>>;
+    fn scan(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<Row>>;
     /// First list row of `key` matching `filter`.
-    fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>>;
+    fn find(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: &[(String, String)],
+    ) -> Result<Option<Row>>;
     /// Apply `ops` in one transaction after checking every guard, else
     /// `Error::Conflict` and nothing is written.
-    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()>;
+    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard])
+        -> Result<()>;
     /// Several partitions in one transaction (one commit, one fsync): all
     /// guards hold and every operation applies, or nothing is written.
     fn apply_many(&mut self, batch: &[Batch]) -> Result<()>;
     /// The last list row of `key` matching `filter`.
-    fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>>;
+    fn find_last(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: &[(String, String)],
+    ) -> Result<Option<Row>>;
     /// Every list row of `key` with this record id (indexed), in order.
-    fn lookup(&mut self, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>>;
+    fn lookup(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        record_id: &str,
+    ) -> Result<Vec<Row>>;
     /// The stored schema version (2 once record ids are filled in).
     fn schema_version(&mut self) -> Result<i64>;
     /// Fill in missing record ids from the bodies, `(collection, key, field)`
@@ -181,7 +215,13 @@ pub trait Repository: Send {
     /// Replace a whole partition (import, migration, erasure) in one transaction.
     /// With `expected`, only if the partition still holds exactly those rows
     /// (as read by `load`), else `Error::Conflict`.
-    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()>;
+    fn replace(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        rows: &[Row],
+        expected: Option<&[Row]>,
+    ) -> Result<()>;
     /// Every `(tenant, collection)` holding rows.
     fn partitions(&mut self) -> Result<Vec<(String, String)>>;
     /// Exclusive lock on `scope` across processes (and hosts where the backend
@@ -193,9 +233,28 @@ pub trait Repository: Send {
 
     /// Compare-and-set append: insert `body` as the next list row of `key` only
     /// if the head is still `expected_head`. Returns the new head.
-    fn append(&mut self, tenant: &str, collection: &str, key: &str, body: &str, expected_head: i64) -> Result<i64> {
-        let op = Op::Append { key: key.into(), body: body.into(), id: None };
-        self.apply(tenant, collection, std::slice::from_ref(&op), &[Guard::Head { key: key.into(), head: expected_head }])?;
+    fn append(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        body: &str,
+        expected_head: i64,
+    ) -> Result<i64> {
+        let op = Op::Append {
+            key: key.into(),
+            body: body.into(),
+            id: None,
+        };
+        self.apply(
+            tenant,
+            collection,
+            std::slice::from_ref(&op),
+            &[Guard::Head {
+                key: key.into(),
+                head: expected_head,
+            }],
+        )?;
         Ok(expected_head + 1)
     }
 }
@@ -204,8 +263,14 @@ pub trait Repository: Send {
 pub(crate) fn check_field(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 128
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:@".contains(c));
-    if ok { Ok(()) } else { Err(Error::Invalid(format!("invalid field name {name:?}"))) }
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.:@".contains(c));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!("invalid field name {name:?}")))
+    }
 }
 
 pub(crate) fn check_name(what: &str, name: &str) -> Result<()> {

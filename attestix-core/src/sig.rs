@@ -86,7 +86,12 @@ pub fn verify(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) ->
             // Both halves, same message; never one alone (no stripping).
             let k = public_key.len() - MLDSA65_PK_LEN;
             signature.len() == 64 + MLDSA65_SIG_LEN
-                && verify(if alg == EDDSA_MLDSA65 { EDDSA } else { ES256 }, &public_key[..k], message, &signature[..64])
+                && verify(
+                    if alg == EDDSA_MLDSA65 { EDDSA } else { ES256 },
+                    &public_key[..k],
+                    message,
+                    &signature[..64],
+                )
                 && mldsa65_verify(&public_key[k..], message, &signature[64..])
         }
         _ => false,

@@ -65,14 +65,27 @@ impl Tx for PTx<'_, '_> {
         Ok(self
             .query(sql, p)?
             .iter()
-            .map(|r| Row { key: r.get(0), kind: r.get(1), seq: r.get(2), record_id: r.get(3), body: r.get(4) })
+            .map(|r| Row {
+                key: r.get(0),
+                kind: r.get(1),
+                seq: r.get(2),
+                record_id: r.get(3),
+                body: r.get(4),
+            })
             .collect())
     }
     fn int(&mut self, sql: &str, p: &[P]) -> Result<Option<i64>> {
-        Ok(self.query(sql, p)?.first().and_then(|r| r.get::<_, Option<i64>>(0)))
+        Ok(self
+            .query(sql, p)?
+            .first()
+            .and_then(|r| r.get::<_, Option<i64>>(0)))
     }
     fn pairs(&mut self, sql: &str, p: &[P]) -> Result<Vec<(String, String)>> {
-        Ok(self.query(sql, p)?.iter().map(|r| (r.get(0), r.get(1))).collect())
+        Ok(self
+            .query(sql, p)?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
     }
     fn exec(&mut self, sql: &str, p: &[P]) -> Result<u64> {
         let b = boxed(p);
@@ -84,7 +97,9 @@ impl Tx for PTx<'_, '_> {
 /// Take `sslmode` and `sslrootcert` out of a URL's query (tokio-postgres knows
 /// neither verify-full nor root files).
 fn split_tls_params(url: &str) -> Result<(String, Option<String>, Option<String>)> {
-    let Some((base, query)) = url.split_once('?') else { return Ok((url.to_string(), None, None)) };
+    let Some((base, query)) = url.split_once('?') else {
+        return Ok((url.to_string(), None, None));
+    };
     let (mut mode, mut root, mut keep) = (None, None, Vec::new());
     for pair in query.split('&') {
         if let Some(v) = pair.strip_prefix("sslmode=") {
@@ -95,7 +110,11 @@ fn split_tls_params(url: &str) -> Result<(String, Option<String>, Option<String>
             keep.push(pair);
         }
     }
-    let url = if keep.is_empty() { base.to_string() } else { format!("{base}?{}", keep.join("&")) };
+    let url = if keep.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", keep.join("&"))
+    };
     Ok((url, mode, root))
 }
 
@@ -105,7 +124,9 @@ fn tls_config(ca_file: Option<&str>) -> Result<rustls::ClientConfig> {
         Some(path) => {
             let bad = |e: String| Error::Invalid(format!("CA file {path}: {e}"));
             for cert in CertificateDer::pem_file_iter(path).map_err(|e| bad(e.to_string()))? {
-                roots.add(cert.map_err(|e| bad(e.to_string()))?).map_err(|e| bad(e.to_string()))?;
+                roots
+                    .add(cert.map_err(|e| bad(e.to_string()))?)
+                    .map_err(|e| bad(e.to_string()))?;
             }
             if roots.is_empty() {
                 return Err(bad("no certificates".into()));
@@ -123,7 +144,9 @@ fn tls_config(ca_file: Option<&str>) -> Result<rustls::ClientConfig> {
 
 fn plain_ident(s: &str) -> bool {
     let mut c = s.chars();
-    matches!(c.next(), Some('a'..='z' | '_')) && s.len() <= 63 && c.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+    matches!(c.next(), Some('a'..='z' | '_'))
+        && s.len() <= 63
+        && c.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
 }
 
 const POLICY: &str = "DO $$ BEGIN
@@ -143,9 +166,16 @@ impl Pg {
     /// absent or `prefer` is plain and allowed only to a unix socket or
     /// localhost. Trust: `ca_file` (or `sslrootcert` in the URL), else the
     /// webpki roots.
-    pub fn open(url: &str, password: Option<&str>, schema: Option<&str>, ca_file: Option<&str>) -> Result<Self> {
+    pub fn open(
+        url: &str,
+        password: Option<&str>,
+        schema: Option<&str>,
+        ca_file: Option<&str>,
+    ) -> Result<Self> {
         let (url, mode, root) = split_tls_params(url)?;
-        let mut cfg: Config = url.parse().map_err(|_| Error::Invalid("the postgres URL is not valid".into()))?;
+        let mut cfg: Config = url
+            .parse()
+            .map_err(|_| Error::Invalid("the postgres URL is not valid".into()))?;
         if let Some(p) = password {
             cfg.password(p);
         }
@@ -179,7 +209,10 @@ impl Pg {
             }
             Some(_) => return Err(Error::Invalid("unknown sslmode; use verify-full, require or disable".into())),
         };
-        let mut s = Pg { client, locks: HashSet::new() };
+        let mut s = Pg {
+            client,
+            locks: HashSet::new(),
+        };
         let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
         if row.get::<_, bool>(0) {
             return Err(Error::Invalid(format!(
@@ -189,18 +222,27 @@ impl Pg {
         }
         if let Some(name) = schema {
             if !plain_ident(name) {
-                return Err(Error::Invalid("schema must be a lower-case SQL identifier".into()));
+                return Err(Error::Invalid(
+                    "schema must be a lower-case SQL identifier".into(),
+                ));
             }
-            s.client.batch_execute(&format!("SET search_path TO {name}")).map_err(be)?;
+            s.client
+                .batch_execute(&format!("SET search_path TO {name}"))
+                .map_err(be)?;
         }
         // Two processes opening a fresh database at once would race the DDL.
         let mut tx = s.client.transaction().map_err(be)?;
-        tx.execute("SELECT pg_advisory_xact_lock(7476254331)", &[]).map_err(be)?;
+        tx.execute("SELECT pg_advisory_xact_lock(7476254331)", &[])
+            .map_err(be)?;
         if let Some(name) = schema {
-            tx.batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS {name}")).map_err(be)?;
+            tx.batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS {name}"))
+                .map_err(be)?;
         }
         sql::init(&mut PTx(&mut tx))?;
-        tx.batch_execute("CREATE TABLE IF NOT EXISTS attestix_tenants (tenant_id TEXT PRIMARY KEY)").map_err(be)?;
+        tx.batch_execute(
+            "CREATE TABLE IF NOT EXISTS attestix_tenants (tenant_id TEXT PRIMARY KEY)",
+        )
+        .map_err(be)?;
         let q = "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'attestix_records'::regclass";
         if !tx.query_one(q, &[]).map_err(be)?.get::<_, bool>(0) {
             tx.batch_execute("ALTER TABLE attestix_records ENABLE ROW LEVEL SECURITY; ALTER TABLE attestix_records FORCE ROW LEVEL SECURITY").map_err(be)?;
@@ -215,27 +257,55 @@ impl Pg {
     /// serialized by a per-key advisory lock (held for this short transaction
     /// only); writers of other keys run in parallel; a whole-partition rewrite
     /// excludes them all.
-    fn scoped<T>(&mut self, tenant: &str, collection: &str, write: Option<Vec<String>>, f: impl FnOnce(&mut dyn Tx) -> Result<T>) -> Result<T> {
+    fn scoped<T>(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        write: Option<Vec<String>>,
+        f: impl FnOnce(&mut dyn Tx) -> Result<T>,
+    ) -> Result<T> {
         crate::check_name("tenant", tenant)?;
         let mut tx = if write.is_some() {
             self.client.transaction().map_err(be)?
         } else {
             // One snapshot for every statement of the read.
-            self.client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start().map_err(be)?
+            self.client
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .map_err(be)?
         };
-        tx.execute("SELECT set_config('attestix.tenant', $1, true)", &[&tenant]).map_err(be)?;
+        tx.execute("SELECT set_config('attestix.tenant', $1, true)", &[&tenant])
+            .map_err(be)?;
         if let Some(mut keys) = write {
-            tx.execute("INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", &[&tenant]).map_err(be)?;
+            tx.execute(
+                "INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+                &[&tenant],
+            )
+            .map_err(be)?;
             let partition = format!("{tenant}\u{1f}{collection}");
             if keys.is_empty() {
-                tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&partition]).map_err(be)?;
+                tx.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    &[&partition],
+                )
+                .map_err(be)?;
             } else {
-                tx.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", &[&partition]).map_err(be)?;
+                tx.execute(
+                    "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+                    &[&partition],
+                )
+                .map_err(be)?;
                 keys.sort();
                 keys.dedup();
                 for key in keys {
                     let k = format!("{partition}\u{1f}{key}");
-                    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&k]).map_err(be)?;
+                    tx.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        &[&k],
+                    )
+                    .map_err(be)?;
                 }
             }
         }
@@ -247,21 +317,58 @@ impl Pg {
 
 impl Repository for Pg {
     fn load(&mut self, tenant: &str, collection: &str) -> Result<Vec<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::load(tx, tenant, collection))
+        self.scoped(tenant, collection, None, |tx| {
+            sql::load(tx, tenant, collection)
+        })
     }
     fn last(&mut self, tenant: &str, collection: &str, key: &str) -> Result<Option<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::last(tx, tenant, collection, key))
+        self.scoped(tenant, collection, None, |tx| {
+            sql::last(tx, tenant, collection, key)
+        })
     }
-    fn scan(&mut self, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> Result<Vec<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::scan(tx, tenant, collection, key, after, limit))
+    fn scan(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<Row>> {
+        self.scoped(tenant, collection, None, |tx| {
+            sql::scan(tx, tenant, collection, key, after, limit)
+        })
     }
-    fn find(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::find(tx, tenant, collection, key, filter))
+    fn find(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: &[(String, String)],
+    ) -> Result<Option<Row>> {
+        self.scoped(tenant, collection, None, |tx| {
+            sql::find(tx, tenant, collection, key, filter)
+        })
     }
-    fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()> {
-        let keys: Vec<String> = ops.iter().map(|o| o.key().to_string()).chain(guards.iter().map(|g| g.key().to_string())).collect();
-        let keys = if keys.is_empty() { vec!["-".into()] } else { keys };
-        self.scoped(tenant, collection, Some(keys), |tx| sql::apply(tx, tenant, collection, ops, guards))
+    fn apply(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        ops: &[Op],
+        guards: &[Guard],
+    ) -> Result<()> {
+        let keys: Vec<String> = ops
+            .iter()
+            .map(|o| o.key().to_string())
+            .chain(guards.iter().map(|g| g.key().to_string()))
+            .collect();
+        let keys = if keys.is_empty() {
+            vec!["-".into()]
+        } else {
+            keys
+        };
+        self.scoped(tenant, collection, Some(keys), |tx| {
+            sql::apply(tx, tenant, collection, ops, guards)
+        })
     }
     fn apply_many(&mut self, batch: &[Batch]) -> Result<()> {
         for b in batch {
@@ -269,60 +376,129 @@ impl Repository for Pg {
         }
         let mut tx = self.client.transaction().map_err(be)?;
         // Every lock up front, in one global order (no deadlock between batches).
-        let mut parts: Vec<String> = batch.iter().map(|b| format!("{}\u{1f}{}", b.tenant, b.collection)).collect();
-        let mut keys: Vec<String> = batch.iter().flat_map(|b| {
-            let base = format!("{}\u{1f}{}", b.tenant, b.collection);
-            b.ops.iter().map(|o| o.key().to_string()).chain(b.guards.iter().map(|g| g.key().to_string()))
-                .map(move |k| format!("{base}\u{1f}{k}")).collect::<Vec<_>>()
-        }).collect();
+        let mut parts: Vec<String> = batch
+            .iter()
+            .map(|b| format!("{}\u{1f}{}", b.tenant, b.collection))
+            .collect();
+        let mut keys: Vec<String> = batch
+            .iter()
+            .flat_map(|b| {
+                let base = format!("{}\u{1f}{}", b.tenant, b.collection);
+                b.ops
+                    .iter()
+                    .map(|o| o.key().to_string())
+                    .chain(b.guards.iter().map(|g| g.key().to_string()))
+                    .map(move |k| format!("{base}\u{1f}{k}"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         parts.sort();
         parts.dedup();
         keys.sort();
         keys.dedup();
         for b in batch {
-            tx.execute("INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", &[&b.tenant]).map_err(be)?;
+            tx.execute(
+                "INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+                &[&b.tenant],
+            )
+            .map_err(be)?;
         }
         for p in &parts {
-            tx.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", &[p]).map_err(be)?;
+            tx.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+                &[p],
+            )
+            .map_err(be)?;
         }
         for k in &keys {
-            tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[k]).map_err(be)?;
+            tx.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                &[k],
+            )
+            .map_err(be)?;
         }
         sql::apply_many(&mut PTx(&mut tx), batch, &mut |tx, tenant| {
-            tx.exec("SELECT set_config('attestix.tenant', ?, true)", &[sql::t(tenant)]).map(|_| ())
+            tx.exec(
+                "SELECT set_config('attestix.tenant', ?, true)",
+                &[sql::t(tenant)],
+            )
+            .map(|_| ())
         })?;
         tx.commit().map_err(be)
     }
-    fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::find_last(tx, tenant, collection, key, filter))
+    fn find_last(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        filter: &[(String, String)],
+    ) -> Result<Option<Row>> {
+        self.scoped(tenant, collection, None, |tx| {
+            sql::find_last(tx, tenant, collection, key, filter)
+        })
     }
-    fn lookup(&mut self, tenant: &str, collection: &str, key: &str, record_id: &str) -> Result<Vec<Row>> {
-        self.scoped(tenant, collection, None, |tx| sql::lookup(tx, tenant, collection, key, record_id))
+    fn lookup(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        key: &str,
+        record_id: &str,
+    ) -> Result<Vec<Row>> {
+        self.scoped(tenant, collection, None, |tx| {
+            sql::lookup(tx, tenant, collection, key, record_id)
+        })
     }
     fn schema_version(&mut self) -> Result<i64> {
-        Ok(self.client.query_one("SELECT COALESCE(MAX(version), 0) FROM attestix_schema", &[]).map_err(be)?.get(0))
+        Ok(self
+            .client
+            .query_one("SELECT COALESCE(MAX(version), 0) FROM attestix_schema", &[])
+            .map_err(be)?
+            .get(0))
     }
     fn backfill_ids(&mut self, spec: &[(String, String, String)]) -> Result<()> {
         // Row-level security scopes each update to one tenant: one pass per tenant.
-        let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants", &[]).map_err(be)?
-            .iter().map(|r| r.get(0)).collect();
+        let tenants: Vec<String> = self
+            .client
+            .query("SELECT tenant_id FROM attestix_tenants", &[])
+            .map_err(be)?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
         for tenant in tenants {
-            self.scoped(&tenant, "", Some(vec![]), |tx| sql::backfill(tx, &tenant, spec))?;
+            self.scoped(&tenant, "", Some(vec![]), |tx| {
+                sql::backfill(tx, &tenant, spec)
+            })?;
         }
         let mut tx = self.client.transaction().map_err(be)?;
         sql::mark_version(&mut PTx(&mut tx))?;
         tx.commit().map_err(be)
     }
-    fn replace(&mut self, tenant: &str, collection: &str, rows: &[Row], expected: Option<&[Row]>) -> Result<()> {
-        self.scoped(tenant, collection, Some(vec![]), |tx| sql::replace(tx, tenant, collection, rows, expected))
+    fn replace(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        rows: &[Row],
+        expected: Option<&[Row]>,
+    ) -> Result<()> {
+        self.scoped(tenant, collection, Some(vec![]), |tx| {
+            sql::replace(tx, tenant, collection, rows, expected)
+        })
     }
     fn partitions(&mut self) -> Result<Vec<(String, String)>> {
-        let tenants: Vec<String> = self.client.query("SELECT tenant_id FROM attestix_tenants ORDER BY 1", &[]).map_err(be)?
-            .iter().map(|r| r.get(0)).collect();
+        let tenants: Vec<String> = self
+            .client
+            .query("SELECT tenant_id FROM attestix_tenants ORDER BY 1", &[])
+            .map_err(be)?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
         let mut out = Vec::new();
         for t in tenants {
             out.extend(self.scoped(&t, "", None, |tx| {
-                tx.pairs("SELECT DISTINCT tenant_id, collection FROM attestix_records ORDER BY 1, 2", &[])
+                tx.pairs(
+                    "SELECT DISTINCT tenant_id, collection FROM attestix_records ORDER BY 1, 2",
+                    &[],
+                )
             })?);
         }
         Ok(out)
@@ -333,7 +509,14 @@ impl Repository for Pg {
         }
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         loop {
-            let got: bool = self.client.query_one("SELECT pg_try_advisory_lock(hashtextextended($1, 1))", &[&scope]).map_err(be)?.get(0);
+            let got: bool = self
+                .client
+                .query_one(
+                    "SELECT pg_try_advisory_lock(hashtextextended($1, 1))",
+                    &[&scope],
+                )
+                .map_err(be)?
+                .get(0);
             if got {
                 self.locks.insert(scope.into());
                 return Ok(true);
@@ -346,7 +529,12 @@ impl Repository for Pg {
     }
     fn unlock(&mut self, scope: &str) -> Result<()> {
         if self.locks.remove(scope) {
-            self.client.execute("SELECT pg_advisory_unlock(hashtextextended($1, 1))", &[&scope]).map_err(be)?;
+            self.client
+                .execute(
+                    "SELECT pg_advisory_unlock(hashtextextended($1, 1))",
+                    &[&scope],
+                )
+                .map_err(be)?;
         }
         Ok(())
     }

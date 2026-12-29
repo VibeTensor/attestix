@@ -291,7 +291,11 @@ mod tests {
     fn p256_checkpoint_and_dsse_verify() {
         use p256::ecdsa::signature::Signer as _;
         let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pk = sk.verifying_key().to_encoded_point(true).as_bytes().to_vec();
+        let pk = sk
+            .verifying_key()
+            .to_encoded_point(true)
+            .as_bytes()
+            .to_vec();
         let sign = |m: &[u8]| {
             let s: p256::ecdsa::Signature = sk.sign(m);
             s.normalize_s().unwrap_or(s).to_bytes().to_vec()
@@ -308,7 +312,8 @@ mod tests {
         assert!(checkpoint_head(&text, &pk).is_ok());
         let payload = b"{}";
         let env = serde_json::json!({"payloadType": "t", "payload": STANDARD.encode(payload),
-            "signatures": [{"sig": STANDARD.encode(sign(&pae("t", payload)))}]}).to_string();
+            "signatures": [{"sig": STANDARD.encode(sign(&pae("t", payload)))}]})
+        .to_string();
         assert!(dsse_verify(&env, &pk).is_ok());
         assert!(dsse_verify(&env, &signing_key().verifying_key().to_bytes()).is_err());
     }

@@ -33,7 +33,9 @@ fn attestix_v1_1_pq_vectors() {
             "verify_credential_mldsa65" => {
                 let pk = hx(&v["pubkey_raw_hex"]);
                 assert_eq!(alg_of_key(&pk), Some(MLDSA65));
-                let sig = URL_SAFE_NO_PAD.decode(v["signature_b64url"].as_str().unwrap()).unwrap();
+                let sig = URL_SAFE_NO_PAD
+                    .decode(v["signature_b64url"].as_str().unwrap())
+                    .unwrap();
                 mldsa65_verify(&pk, &msg, &sig)
             }
             "verify_credential_hybrid" => {
@@ -68,10 +70,19 @@ fn keygen_from_seed_and_deterministic_sign_reproduce_the_vectors() {
     let seed: [u8; 32] = hx(&doc["mldsa65_seed_hex"]).try_into().unwrap();
     let sk = ml_dsa::SigningKey::<MlDsa65>::from_seed(&seed.into());
     let vk = signature_keypair(&sk);
-    assert_eq!(hex::encode(&vk), doc["mldsa65_pubkey_raw_hex"].as_str().unwrap());
+    assert_eq!(
+        hex::encode(&vk),
+        doc["mldsa65_pubkey_raw_hex"].as_str().unwrap()
+    );
     let v = &doc["vectors"][1];
-    let sig = sk.expanded_key().sign_deterministic(&hx(&v["canonical_bytes_hex"]), &[]).unwrap();
-    assert_eq!(URL_SAFE_NO_PAD.encode(sig.encode()), v["signature_b64url"].as_str().unwrap());
+    let sig = sk
+        .expanded_key()
+        .sign_deterministic(&hx(&v["canonical_bytes_hex"]), &[])
+        .unwrap();
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(sig.encode()),
+        v["signature_b64url"].as_str().unwrap()
+    );
 }
 
 fn signature_keypair(sk: &ml_dsa::SigningKey<ml_dsa::MlDsa65>) -> Vec<u8> {
@@ -106,7 +117,10 @@ fn wycheproof_mldsa65_verify_subset() {
 
 fn ctx_verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
-    let (Ok(pk), Ok(sig)) = (EncodedVerifyingKey::<MlDsa65>::try_from(pk), Signature::<MlDsa65>::try_from(sig)) else {
+    let (Ok(pk), Ok(sig)) = (
+        EncodedVerifyingKey::<MlDsa65>::try_from(pk),
+        Signature::<MlDsa65>::try_from(sig),
+    ) else {
         return false;
     };
     VerifyingKey::<MlDsa65>::decode(&pk).verify_with_context(msg, ctx, &sig)
@@ -122,7 +136,10 @@ fn wycheproof_mldsa65_sign_from_seed_subset() {
             Err(_) => continue,
         };
         let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&seed.into());
-        assert_eq!(hex::encode(signature_keypair(&sk)), g["publicKey"].as_str().unwrap());
+        assert_eq!(
+            hex::encode(signature_keypair(&sk)),
+            g["publicKey"].as_str().unwrap()
+        );
         for t in g["tests"].as_array().unwrap() {
             if t.get("rnd").is_some() || t.get("mu").is_some() && t.get("msg").is_none() {
                 continue; // hedged or external-mu cases: not the API Attestix uses
@@ -131,7 +148,12 @@ fn wycheproof_mldsa65_sign_from_seed_subset() {
             let ctx = t.get("ctx").map(hx).unwrap_or_default();
             let res = sk.expanded_key().sign_deterministic(&hx(&t["msg"]), &ctx);
             match t["result"].as_str().unwrap() {
-                "valid" => assert_eq!(hex::encode(res.unwrap().encode()), t["sig"].as_str().unwrap(), "tcId {}", t["tcId"]),
+                "valid" => assert_eq!(
+                    hex::encode(res.unwrap().encode()),
+                    t["sig"].as_str().unwrap(),
+                    "tcId {}",
+                    t["tcId"]
+                ),
                 _ => assert!(res.is_err(), "tcId {} should fail", t["tcId"]),
             }
             pass += 1;
@@ -150,10 +172,30 @@ fn hybrid_needs_both_halves() {
     key.extend(signature_keypair(&ml));
     let m = b"checkpoint";
     let es = ed.sign(m).to_bytes().to_vec();
-    let ms = ml.expanded_key().sign_deterministic(m, &[]).unwrap().encode().to_vec();
-    assert!(verify(EDDSA_MLDSA65, &key, m, &[es.clone(), ms.clone()].concat()));
+    let ms = ml
+        .expanded_key()
+        .sign_deterministic(m, &[])
+        .unwrap()
+        .encode()
+        .to_vec();
+    assert!(verify(
+        EDDSA_MLDSA65,
+        &key,
+        m,
+        &[es.clone(), ms.clone()].concat()
+    ));
     assert!(!verify(EDDSA_MLDSA65, &key, m, &es), "classical half alone");
-    assert!(!verify(EDDSA_MLDSA65, &key, m, &[vec![0; 64], ms.clone()].concat()));
-    assert!(!verify(EDDSA_MLDSA65, &key, m, &[es.clone(), vec![0; 3309]].concat()));
+    assert!(!verify(
+        EDDSA_MLDSA65,
+        &key,
+        m,
+        &[vec![0; 64], ms.clone()].concat()
+    ));
+    assert!(!verify(
+        EDDSA_MLDSA65,
+        &key,
+        m,
+        &[es.clone(), vec![0; 3309]].concat()
+    ));
     assert!(!verify(EDDSA, &key[..32], m, &[es, ms].concat()));
 }

@@ -117,7 +117,9 @@ pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) 
 pub fn encode_proof_value(suite: Suite, signature: &[u8]) -> String {
     match suite {
         Suite::Ed25519Signature2020 => URL_SAFE_NO_PAD.encode(signature),
-        Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => format!("z{}", bs58::encode(signature).into_string()),
+        Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => {
+            format!("z{}", bs58::encode(signature).into_string())
+        }
     }
 }
 
@@ -173,9 +175,12 @@ pub fn verify_proof(document: &Value, public_key: &[u8]) -> Result<()> {
         use p256::ecdsa::signature::Verifier;
         let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
             .map_err(|_| "ecdsa-jcs-2019 needs a P-256 public key".to_string())?;
-        let sig = p256::ecdsa::Signature::from_slice(&raw).map_err(|_| "bad ECDSA signature".to_string())?;
+        let sig = p256::ecdsa::Signature::from_slice(&raw)
+            .map_err(|_| "bad ECDSA signature".to_string())?;
         // vc-di-ecdsa does not require low-S, so both encodings of a signature verify here.
-        return key.verify(&data, &sig).map_err(|_| "signature does not verify".to_string());
+        return key
+            .verify(&data, &sig)
+            .map_err(|_| "signature does not verify".to_string());
     }
     let public_key: &[u8; 32] = public_key
         .try_into()
@@ -213,10 +218,16 @@ fn multibase_key(value: &str) -> Result<Vec<u8>> {
     if let Ok(k) = multibase_ed25519(value) {
         return Ok(k.to_vec());
     }
-    let raw = bs58::decode(value.strip_prefix('z').ok_or("key is not multibase base58btc")?)
-        .into_vec()
-        .map_err(|_| "key is not base58btc".to_string())?;
-    let key = raw.strip_prefix(&P256_MULTICODEC).ok_or("key is neither an Ed25519 nor a P-256 multikey")?;
+    let raw = bs58::decode(
+        value
+            .strip_prefix('z')
+            .ok_or("key is not multibase base58btc")?,
+    )
+    .into_vec()
+    .map_err(|_| "key is not base58btc".to_string())?;
+    let key = raw
+        .strip_prefix(&P256_MULTICODEC)
+        .ok_or("key is neither an Ed25519 nor a P-256 multikey")?;
     p256::ecdsa::VerifyingKey::from_sec1_bytes(key).map_err(|_| "not a P-256 key".to_string())?;
     Ok(key.to_vec())
 }
@@ -285,7 +296,11 @@ pub fn assertion_key_any(did: &str, method: &str, did_document: Option<&Value>) 
     let key = if let Some(jwk) = vm.get("publicKeyJwk") {
         let b64 = |name: &str| -> Result<Vec<u8>> {
             URL_SAFE_NO_PAD
-                .decode(jwk.get(name).and_then(Value::as_str).ok_or(format!("publicKeyJwk has no {name}"))?)
+                .decode(
+                    jwk.get(name)
+                        .and_then(Value::as_str)
+                        .ok_or(format!("publicKeyJwk has no {name}"))?,
+                )
                 .map_err(|_| format!("publicKeyJwk {name} is not base64url"))
         };
         if jwk.get("kty").and_then(Value::as_str) == Some("EC")
@@ -296,21 +311,22 @@ pub fn assertion_key_any(did: &str, method: &str, did_document: Option<&Value>) 
                 .map_err(|_| "publicKeyJwk is not a P-256 point".to_string())?;
             vk.to_encoded_point(true).as_bytes().to_vec()
         } else {
-        if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
-            || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
-        {
-            return Err("publicKeyJwk is neither Ed25519 nor P-256".into());
-        }
-        let x = jwk
-            .get("x")
-            .and_then(Value::as_str)
-            .ok_or("publicKeyJwk has no x")?;
-        let raw = URL_SAFE_NO_PAD
-            .decode(x)
-            .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
-        let raw: [u8; 32] = raw.try_into()
-            .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?;
-        raw.to_vec()
+            if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
+                || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
+            {
+                return Err("publicKeyJwk is neither Ed25519 nor P-256".into());
+            }
+            let x = jwk
+                .get("x")
+                .and_then(Value::as_str)
+                .ok_or("publicKeyJwk has no x")?;
+            let raw = URL_SAFE_NO_PAD
+                .decode(x)
+                .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
+            let raw: [u8; 32] = raw
+                .try_into()
+                .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?;
+            raw.to_vec()
         }
     } else {
         multibase_key(
@@ -619,7 +635,10 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
 
 #[cfg(feature = "python")]
 pub mod python {
-    use super::{parse, DateTime, Suite, ECDSA_JCS_2019, ED25519_SIGNATURE_2020, EDDSA_JCS_2022, MIN_LIST_BITS};
+    use super::{
+        parse, DateTime, Suite, ECDSA_JCS_2019, ED25519_SIGNATURE_2020, EDDSA_JCS_2022,
+        MIN_LIST_BITS,
+    };
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
@@ -636,7 +655,6 @@ pub mod python {
             _ => Err(err(format!("unknown proof suite {name}"))),
         }
     }
-
 
     /// RFC 8785 canonical bytes of a JSON text.
     #[pyfunction]
@@ -674,8 +692,11 @@ pub mod python {
     /// True when the document's proof verifies with `public_key`; never raises on a bad proof.
     #[pyfunction]
     fn verify_proof(document_json: &str, public_key: &[u8]) -> PyResult<bool> {
-        if public_key.len() != 32 && p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).is_err() {
-            return Err(err("public key is neither 32 bytes (Ed25519) nor P-256".into()));
+        if public_key.len() != 32 && p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).is_err()
+        {
+            return Err(err(
+                "public key is neither 32 bytes (Ed25519) nor P-256".into()
+            ));
         }
         Ok(parse(document_json)
             .and_then(|d| super::verify_proof(&d, public_key))

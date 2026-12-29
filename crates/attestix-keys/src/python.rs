@@ -61,7 +61,12 @@ impl PyKey {
     }
     fn __repr__(&self) -> String {
         let i = self.inner.describe();
-        format!("<attestix_core.keys.Key provider={} alg={} id={}>", i.provider, i.algorithm.name(), i.id)
+        format!(
+            "<attestix_core.keys.Key provider={} alg={} id={}>",
+            i.provider,
+            i.algorithm.name(),
+            i.id
+        )
     }
 }
 
@@ -72,7 +77,12 @@ fn wrap(k: impl KeyProvider + 'static) -> PyKey {
 /// Open a local key file (any format); with `create_alg`, create it when absent.
 #[pyfunction]
 #[pyo3(signature = (path, password=None, create_alg=None))]
-fn open_local(py: Python<'_>, path: &str, password: Option<String>, create_alg: Option<&str>) -> PyResult<PyKey> {
+fn open_local(
+    py: Python<'_>,
+    path: &str,
+    password: Option<String>,
+    create_alg: Option<&str>,
+) -> PyResult<PyKey> {
     let p = Path::new(path);
     let create = create_alg.map(alg).transpose()?;
     py.detach(|| {
@@ -105,7 +115,8 @@ fn local_format(path: &str) -> PyResult<&'static str> {
 /// Rewrite a key file in v2 after checking it decrypts to the same key.
 #[pyfunction]
 fn upgrade_local(py: Python<'_>, path: &str, password: String) -> PyResult<bool> {
-    py.detach(|| local::upgrade(Path::new(path), &password)).map_err(e)
+    py.detach(|| local::upgrade(Path::new(path), &password))
+        .map_err(e)
 }
 
 /// The v2 envelope (JSON text) for a raw private key, e.g. an agent key the
@@ -114,7 +125,9 @@ fn upgrade_local(py: Python<'_>, path: &str, password: String) -> PyResult<bool>
 fn seal_secret(py: Python<'_>, alg_name: &str, raw: Vec<u8>, password: String) -> PyResult<String> {
     let a = alg(alg_name)?;
     let raw = zeroize::Zeroizing::new(raw);
-    py.detach(|| local::seal_bytes(a, &raw, &password)).map(|v| v.to_string()).map_err(e)
+    py.detach(|| local::seal_bytes(a, &raw, &password))
+        .map(|v| v.to_string())
+        .map_err(e)
 }
 
 #[pyfunction]
@@ -129,20 +142,38 @@ fn vault_transit(
     allow_http: bool,
 ) -> PyResult<PyKey> {
     let token = zeroize::Zeroizing::new(token);
-    py.detach(|| vault::VaultTransit::open(addr, &token, key, version, wrap_key, allow_http)).map(wrap).map_err(e)
+    py.detach(|| vault::VaultTransit::open(addr, &token, key, version, wrap_key, allow_http))
+        .map(wrap)
+        .map_err(e)
 }
 
 #[pyfunction]
-fn pkcs11_open(py: Python<'_>, module: &str, token: &str, pin: String, label: &str) -> PyResult<PyKey> {
+fn pkcs11_open(
+    py: Python<'_>,
+    module: &str,
+    token: &str,
+    pin: String,
+    label: &str,
+) -> PyResult<PyKey> {
     let pin = zeroize::Zeroizing::new(pin);
-    py.detach(|| pkcs11::Pkcs11Key::open(Path::new(module), token, &pin, label)).map(wrap).map_err(e)
+    py.detach(|| pkcs11::Pkcs11Key::open(Path::new(module), token, &pin, label))
+        .map(wrap)
+        .map_err(e)
 }
 
 #[pyfunction]
-fn pkcs11_generate(py: Python<'_>, module: &str, token: &str, pin: String, label: &str, alg_name: &str) -> PyResult<()> {
+fn pkcs11_generate(
+    py: Python<'_>,
+    module: &str,
+    token: &str,
+    pin: String,
+    label: &str,
+    alg_name: &str,
+) -> PyResult<()> {
     let a = alg(alg_name)?;
     let pin = zeroize::Zeroizing::new(pin);
-    py.detach(|| pkcs11::generate(Path::new(module), token, &pin, label, a)).map_err(e)
+    py.detach(|| pkcs11::generate(Path::new(module), token, &pin, label, a))
+        .map_err(e)
 }
 
 #[pyfunction]
@@ -161,32 +192,49 @@ fn verify(alg_name: &str, public_key: &[u8], message: &[u8], signature: &[u8]) -
 
 #[pyfunction]
 fn did_key(alg_name: &str, public_key: &[u8]) -> PyResult<String> {
-    Ok(PublicKey::new(alg(alg_name)?, public_key).map_err(e)?.did_key())
+    Ok(PublicKey::new(alg(alg_name)?, public_key)
+        .map_err(e)?
+        .did_key())
 }
 
 /// (alg, raw public key) of a did:key.
 #[pyfunction]
-fn did_key_decode<'py>(py: Python<'py>, did: &str) -> PyResult<(&'static str, Bound<'py, PyBytes>)> {
+fn did_key_decode<'py>(
+    py: Python<'py>,
+    did: &str,
+) -> PyResult<(&'static str, Bound<'py, PyBytes>)> {
     let pk = PublicKey::from_did_key(did).map_err(e)?;
     Ok((pk.algorithm.name(), PyBytes::new(py, &pk.bytes)))
 }
 
 #[pyfunction]
 fn thumbprint(alg_name: &str, public_key: &[u8]) -> PyResult<String> {
-    Ok(PublicKey::new(alg(alg_name)?, public_key).map_err(e)?.thumbprint())
+    Ok(PublicKey::new(alg(alg_name)?, public_key)
+        .map_err(e)?
+        .thumbprint())
 }
 
 /// Raw ECDSA r || s folded to low-S (cloud providers do not promise low-S).
 #[pyfunction]
 fn low_s<'py>(py: Python<'py>, alg_name: &str, rs: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    Ok(PyBytes::new(py, &crate::low_s(alg(alg_name)?, rs).map_err(e)?))
+    Ok(PyBytes::new(
+        py,
+        &crate::low_s(alg(alg_name)?, rs).map_err(e)?,
+    ))
 }
 
 /// Resolve a did:x509 against the verifier's own trust roots. Returns the DID
 /// document as JSON text, or raises RuntimeError("invalid: ...").
 #[pyfunction]
-fn x509_resolve(did: &str, chain_der: Vec<Vec<u8>>, roots_der: Vec<Vec<u8>>, unix_time: u64) -> PyResult<String> {
-    x509::resolve(did, &chain_der, &roots_der, unix_time).map(|v| v.to_string()).map_err(e)
+fn x509_resolve(
+    did: &str,
+    chain_der: Vec<Vec<u8>>,
+    roots_der: Vec<Vec<u8>>,
+    unix_time: u64,
+) -> PyResult<String> {
+    x509::resolve(did, &chain_der, &roots_der, unix_time)
+        .map(|v| v.to_string())
+        .map_err(e)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -209,6 +257,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         m.add_function(f)?;
     }
-    m.add("ALGORITHMS", vec![crate::EDDSA, crate::ES256, crate::ES256K, crate::MLDSA65])?;
+    m.add(
+        "ALGORITHMS",
+        vec![crate::EDDSA, crate::ES256, crate::ES256K, crate::MLDSA65],
+    )?;
     Ok(())
 }

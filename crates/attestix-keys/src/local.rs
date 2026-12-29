@@ -56,11 +56,20 @@ impl Secret {
             Algorithm::EdDSA => Secret::Ed(ed25519_dalek::SigningKey::from_bytes(
                 b.try_into().map_err(|_| bad())?,
             )),
-            Algorithm::ES256 => Secret::P256(p256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?),
-            Algorithm::ES256K => Secret::K256(k256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?),
+            Algorithm::ES256 => {
+                Secret::P256(p256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?)
+            }
+            Algorithm::ES256K => {
+                Secret::K256(k256::ecdsa::SigningKey::from_slice(b).map_err(|_| bad())?)
+            }
             Algorithm::MlDsa65 => {
                 let seed: [u8; 32] = b.try_into().map_err(|_| bad())?;
-                Secret::MlDsa(seed, Box::new(ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&seed.into())))
+                Secret::MlDsa(
+                    seed,
+                    Box::new(ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(
+                        &seed.into(),
+                    )),
+                )
             }
         })
     }
@@ -87,7 +96,10 @@ impl Secret {
             Secret::K256(k) => k.verifying_key().to_encoded_point(true).as_bytes().to_vec(),
             Secret::MlDsa(_, k) => ml_dsa::Keypair::verifying_key(&**k).encode().to_vec(),
         };
-        PublicKey { algorithm: self.alg(), bytes }
+        PublicKey {
+            algorithm: self.alg(),
+            bytes,
+        }
     }
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
         use ed25519_dalek::Signer as _;
@@ -102,7 +114,12 @@ impl Secret {
                 low_s(Algorithm::ES256K, &s.to_bytes()).unwrap()
             }
             // FIPS 204 deterministic variant, pure, empty context.
-            Secret::MlDsa(_, k) => k.expanded_key().sign_deterministic(msg, &[]).expect("empty context").encode().to_vec(),
+            Secret::MlDsa(_, k) => k
+                .expanded_key()
+                .sign_deterministic(msg, &[])
+                .expect("empty context")
+                .encode()
+                .to_vec(),
         }
     }
 }
@@ -124,13 +141,23 @@ pub struct LocalKey {
 
 impl std::fmt::Debug for LocalKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "LocalKey({}, {:?})", self.path.display(), self.public.algorithm)
+        write!(
+            f,
+            "LocalKey({}, {:?})",
+            self.path.display(),
+            self.public.algorithm
+        )
     }
 }
 
 fn read_json(path: &Path) -> Result<Value, KeyError> {
-    let text = fs::read_to_string(path)
-        .map_err(|e| KeyError::Unavailable(format!("cannot read key file {}: {}", path.display(), e.kind())))?;
+    let text = fs::read_to_string(path).map_err(|e| {
+        KeyError::Unavailable(format!(
+            "cannot read key file {}: {}",
+            path.display(),
+            e.kind()
+        ))
+    })?;
     serde_json::from_str(&text)
         .map_err(|_| KeyError::Invalid(format!("key file {} is not valid JSON", path.display())))
 }
@@ -147,12 +174,25 @@ fn b64u(v: &Value, name: &str) -> Result<Vec<u8>, KeyError> {
         .map_err(|_| KeyError::Invalid(format!("key file field {name:?} is not base64url")))
 }
 
-fn argon2_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<Zeroizing<[u8; 32]>, KeyError> {
+fn argon2_key(
+    password: &str,
+    salt: &[u8],
+    m: u32,
+    t: u32,
+    p: u32,
+) -> Result<Zeroizing<[u8; 32]>, KeyError> {
     // Bounds: refuse parameters weaker than RFC 9106 minimums or large enough to exhaust memory.
-    if !(19_456..=1_048_576).contains(&m) || !(1..=16).contains(&t) || !(1..=8).contains(&p) || salt.len() < 16 {
-        return Err(KeyError::Invalid("key file KDF parameters are out of range".into()));
+    if !(19_456..=1_048_576).contains(&m)
+        || !(1..=16).contains(&t)
+        || !(1..=8).contains(&p)
+        || salt.len() < 16
+    {
+        return Err(KeyError::Invalid(
+            "key file KDF parameters are out of range".into(),
+        ));
     }
-    let params = argon2::Params::new(m, t, p, Some(32)).map_err(|_| KeyError::Invalid("bad Argon2 parameters".into()))?;
+    let params = argon2::Params::new(m, t, p, Some(32))
+        .map_err(|_| KeyError::Invalid("bad Argon2 parameters".into()))?;
     let a = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut out = Zeroizing::new([0u8; 32]);
     a.hash_password_into(password.as_bytes(), salt, &mut *out)
@@ -161,7 +201,12 @@ fn argon2_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<Zer
 }
 
 fn aad(alg: Algorithm, did: &str, public: &[u8]) -> Vec<u8> {
-    format!("{FORMAT_V2}|{}|{did}|{}", alg.name(), URL_SAFE_NO_PAD.encode(public)).into_bytes()
+    format!(
+        "{FORMAT_V2}|{}|{did}|{}",
+        alg.name(),
+        URL_SAFE_NO_PAD.encode(public)
+    )
+    .into_bytes()
 }
 
 /// The v2 JSON for `secret` under `password` (fresh salt and nonce every time).
@@ -176,7 +221,13 @@ fn seal_v2(secret: &Secret, password: &str) -> Result<Value, KeyError> {
     let ad = aad(public.algorithm, &did, &public.bytes);
     let raw = secret.bytes();
     let ct = cipher
-        .encrypt((&nonce).into(), Payload { msg: &raw, aad: &ad })
+        .encrypt(
+            (&nonce).into(),
+            Payload {
+                msg: &raw,
+                aad: &ad,
+            },
+        )
         .map_err(|_| KeyError::Invalid("encryption failed".into()))?;
     Ok(json!({
         "format": FORMAT_V2,
@@ -200,18 +251,36 @@ pub fn seal_bytes(alg: Algorithm, raw: &[u8], password: &str) -> Result<Value, K
 fn open_v2(v: &Value, password: Option<&str>) -> Result<Secret, KeyError> {
     use chacha20poly1305::aead::{Aead, KeyInit, Payload};
     let password = password.ok_or_else(|| {
-        KeyError::Auth("key file is encrypted but no key password is set (ATTESTIX_KEY_PASSWORD)".into())
+        KeyError::Auth(
+            "key file is encrypted but no key password is set (ATTESTIX_KEY_PASSWORD)".into(),
+        )
     })?;
     let alg = Algorithm::parse(field(v, "alg")?)?;
     let did = field(v, "did_key")?;
     let public = b64u(v, "public_key")?;
-    let kdf = v.get("kdf").ok_or_else(|| KeyError::Invalid("key file is missing \"kdf\"".into()))?;
-    if kdf.get("name").and_then(Value::as_str) != Some("argon2id") || field(v, "aead")? != "xchacha20poly1305" {
-        return Err(KeyError::Unsupported("key file uses an unknown KDF or cipher".into()));
+    let kdf = v
+        .get("kdf")
+        .ok_or_else(|| KeyError::Invalid("key file is missing \"kdf\"".into()))?;
+    if kdf.get("name").and_then(Value::as_str) != Some("argon2id")
+        || field(v, "aead")? != "xchacha20poly1305"
+    {
+        return Err(KeyError::Unsupported(
+            "key file uses an unknown KDF or cipher".into(),
+        ));
     }
-    let num = |n: &str| kdf.get(n).and_then(Value::as_u64).and_then(|x| u32::try_from(x).ok())
-        .ok_or_else(|| KeyError::Invalid(format!("kdf.{n} missing")));
-    let key = argon2_key(password, &b64u(kdf, "salt")?, num("m_kib")?, num("t")?, num("p")?)?;
+    let num = |n: &str| {
+        kdf.get(n)
+            .and_then(Value::as_u64)
+            .and_then(|x| u32::try_from(x).ok())
+            .ok_or_else(|| KeyError::Invalid(format!("kdf.{n} missing")))
+    };
+    let key = argon2_key(
+        password,
+        &b64u(kdf, "salt")?,
+        num("m_kib")?,
+        num("t")?,
+        num("p")?,
+    )?;
     let nonce: [u8; 24] = b64u(v, "nonce")?
         .try_into()
         .map_err(|_| KeyError::Invalid("nonce must be 24 bytes".into()))?;
@@ -219,12 +288,22 @@ fn open_v2(v: &Value, password: Option<&str>) -> Result<Secret, KeyError> {
     let ct = b64u(v, "ciphertext")?;
     let raw = Zeroizing::new(
         cipher
-            .decrypt((&nonce).into(), Payload { msg: &ct, aad: &aad(alg, did, &public) })
-            .map_err(|_| KeyError::Auth("key file decryption failed (wrong key password?)".into()))?,
+            .decrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: &ct,
+                    aad: &aad(alg, did, &public),
+                },
+            )
+            .map_err(|_| {
+                KeyError::Auth("key file decryption failed (wrong key password?)".into())
+            })?,
     );
     let secret = Secret::from_bytes(alg, &raw)?;
     if secret.public().bytes != public {
-        return Err(KeyError::Invalid("key file public key does not match its private key".into()));
+        return Err(KeyError::Invalid(
+            "key file public key does not match its private key".into(),
+        ));
     }
     Ok(secret)
 }
@@ -235,7 +314,9 @@ fn fernet_decrypt(key_b64: &[u8], token: &str) -> Result<Zeroizing<Vec<u8>>, Key
     use hmac::Mac;
     let auth = || KeyError::Auth("key file decryption failed (wrong key password?)".into());
     let key = Zeroizing::new(URL_SAFE.decode(key_b64).map_err(|_| auth())?);
-    let t = URL_SAFE.decode(token.trim()).map_err(|_| KeyError::Invalid("Fernet token is not base64url".into()))?;
+    let t = URL_SAFE
+        .decode(token.trim())
+        .map_err(|_| KeyError::Invalid("Fernet token is not base64url".into()))?;
     if t.len() < 1 + 8 + 16 + 16 + 32 || t[0] != 0x80 {
         return Err(KeyError::Invalid("not a Fernet token".into()));
     }
@@ -255,14 +336,21 @@ fn fernet_decrypt(key_b64: &[u8], token: &str) -> Result<Zeroizing<Vec<u8>>, Key
 
 fn legacy_fernet_key(password: &str) -> Zeroizing<Vec<u8>> {
     let mut dk = Zeroizing::new([0u8; 32]);
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), LEGACY_SALT, LEGACY_ITERATIONS, &mut *dk);
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(
+        password.as_bytes(),
+        LEGACY_SALT,
+        LEGACY_ITERATIONS,
+        &mut *dk,
+    );
     Zeroizing::new(URL_SAFE.encode(*dk).into_bytes())
 }
 
 fn check_did(v: &Value, secret: &Secret) -> Result<(), KeyError> {
     let did = field(v, "did_key")?;
     if did.starts_with("did:key:") && did != secret.public().did_key() {
-        return Err(KeyError::Invalid("key file did_key does not match the private key".into()));
+        return Err(KeyError::Invalid(
+            "key file did_key does not match the private key".into(),
+        ));
     }
     Ok(())
 }
@@ -283,8 +371,17 @@ pub fn file_format(path: &Path) -> Result<Format, KeyError> {
 
 /// Write `v` to `path` without replacing an existing file (owner-only on POSIX).
 fn write_new(path: &Path, v: &Value, replace: bool) -> Result<(), KeyError> {
-    let io = |e: std::io::Error| KeyError::Unavailable(format!("cannot write key file {}: {}", path.display(), e.kind()));
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let io = |e: std::io::Error| {
+        KeyError::Unavailable(format!(
+            "cannot write key file {}: {}",
+            path.display(),
+            e.kind()
+        ))
+    };
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let tmp = dir.join(format!(
         ".{}.{}.tmp",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("key"),
@@ -296,7 +393,8 @@ fn write_new(path: &Path, v: &Value, replace: bool) -> Result<(), KeyError> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let result = (|| {
         let mut f = opts.open(&tmp).map_err(io)?;
-        f.write_all(serde_json::to_string_pretty(v).unwrap().as_bytes()).map_err(io)?;
+        f.write_all(serde_json::to_string_pretty(v).unwrap().as_bytes())
+            .map_err(io)?;
         f.sync_all().map_err(io)?;
         drop(f);
         if replace {
@@ -319,9 +417,15 @@ impl LocalKey {
             Format::V2 => open_v2(&v, password)?,
             Format::LegacyFernet => {
                 let password = password.ok_or_else(|| {
-                    KeyError::Auth("key file is encrypted but no key password is set (ATTESTIX_KEY_PASSWORD)".into())
+                    KeyError::Auth(
+                        "key file is encrypted but no key password is set (ATTESTIX_KEY_PASSWORD)"
+                            .into(),
+                    )
                 })?;
-                let raw = fernet_decrypt(&legacy_fernet_key(password), field(&v, "private_key_encrypted")?)?;
+                let raw = fernet_decrypt(
+                    &legacy_fernet_key(password),
+                    field(&v, "private_key_encrypted")?,
+                )?;
                 Secret::from_bytes(Algorithm::EdDSA, &raw)?
             }
             Format::LegacyPlaintext => {
@@ -334,12 +438,21 @@ impl LocalKey {
             }
         };
         check_did(&v, &secret)?;
-        Ok(LocalKey { public: secret.public(), secret, format, path: path.to_path_buf() })
+        Ok(LocalKey {
+            public: secret.public(),
+            secret,
+            format,
+            path: path.to_path_buf(),
+        })
     }
 
     /// Create a new key file; refuses to replace one. Without a password only an
     /// EdDSA key in the 0.6 plaintext format can be written (the 0.6 default).
-    pub fn create(path: &Path, alg: Algorithm, password: Option<&str>) -> Result<LocalKey, KeyError> {
+    pub fn create(
+        path: &Path,
+        alg: Algorithm,
+        password: Option<&str>,
+    ) -> Result<LocalKey, KeyError> {
         let secret = Secret::generate(alg);
         let public = secret.public();
         let (v, format) = match password {
@@ -360,7 +473,12 @@ impl LocalKey {
             }
         };
         write_new(path, &v, false)?;
-        Ok(LocalKey { secret, public, format, path: path.to_path_buf() })
+        Ok(LocalKey {
+            secret,
+            public,
+            format,
+            path: path.to_path_buf(),
+        })
     }
 
     pub fn format(&self) -> Format {
@@ -376,15 +494,23 @@ pub fn upgrade(path: &Path, password: &str) -> Result<bool, KeyError> {
     if old.format == Format::V2 {
         return Ok(false);
     }
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let staged = dir.join(format!(".{}.v2-staged", path.file_name().and_then(|n| n.to_str()).unwrap_or("key")));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staged = dir.join(format!(
+        ".{}.v2-staged",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("key")
+    ));
     let _ = fs::remove_file(&staged);
     write_new(&staged, &seal_v2(&old.secret, password)?, false)?;
     let check = LocalKey::open(&staged, Some(password));
     let same = matches!(&check, Ok(k) if *k.secret.bytes() == *old.secret.bytes() && k.public == old.public);
     if !same {
         let _ = fs::remove_file(&staged);
-        return Err(KeyError::Invalid("upgraded key file did not decrypt to the same key; nothing changed".into()));
+        return Err(KeyError::Invalid(
+            "upgraded key file did not decrypt to the same key; nothing changed".into(),
+        ));
     }
     fs::rename(&staged, path)
         .map_err(|e| KeyError::Unavailable(format!("cannot replace key file: {}", e.kind())))?;
@@ -415,28 +541,47 @@ mod tests {
     use crate::verify;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("atx-keys-{}-{}", name, URL_SAFE_NO_PAD.encode(random::<6>())));
+        let d = std::env::temp_dir().join(format!(
+            "atx-keys-{}-{}",
+            name,
+            URL_SAFE_NO_PAD.encode(random::<6>())
+        ));
         fs::create_dir_all(&d).unwrap();
         d.join("key.json")
     }
 
     #[test]
     fn v2_round_trip_every_algorithm_and_no_seed_on_disk() {
-        for alg in [Algorithm::EdDSA, Algorithm::ES256, Algorithm::ES256K, Algorithm::MlDsa65] {
+        for alg in [
+            Algorithm::EdDSA,
+            Algorithm::ES256,
+            Algorithm::ES256K,
+            Algorithm::MlDsa65,
+        ] {
             let p = tmp("v2");
             let k = LocalKey::create(&p, alg, Some("pw")).unwrap();
             let text = fs::read_to_string(&p).unwrap();
             let raw = k.secret.bytes();
-            for enc in [STANDARD.encode(&*raw), URL_SAFE_NO_PAD.encode(&*raw), hex(&raw)] {
+            for enc in [
+                STANDARD.encode(&*raw),
+                URL_SAFE_NO_PAD.encode(&*raw),
+                hex(&raw),
+            ] {
                 assert!(!text.contains(&enc), "raw key bytes found in the file");
             }
             let again = LocalKey::open(&p, Some("pw")).unwrap();
             assert_eq!(again.public, k.public);
             let sig = again.sign(b"msg").unwrap();
             assert!(verify(&k.public_key(), b"msg", &sig));
-            assert!(matches!(LocalKey::open(&p, Some("wrong")), Err(KeyError::Auth(_))));
+            assert!(matches!(
+                LocalKey::open(&p, Some("wrong")),
+                Err(KeyError::Auth(_))
+            ));
             assert!(matches!(LocalKey::open(&p, None), Err(KeyError::Auth(_))));
-            assert!(LocalKey::create(&p, alg, Some("pw")).is_err(), "must not replace a key");
+            assert!(
+                LocalKey::create(&p, alg, Some("pw")).is_err(),
+                "must not replace a key"
+            );
         }
     }
 
@@ -460,11 +605,19 @@ mod tests {
 
     #[test]
     fn reads_legacy_plaintext_and_fernet_and_upgrades() {
-        let seed: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&SEED_HEX[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let seed: Vec<u8> = (0..32)
+            .map(|i| u8::from_str_radix(&SEED_HEX[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
         let sk = ed25519_dalek::SigningKey::from_bytes(&seed.clone().try_into().unwrap());
-        let did = PublicKey::new(Algorithm::EdDSA, &sk.verifying_key().to_bytes()).unwrap().did_key();
+        let did = PublicKey::new(Algorithm::EdDSA, &sk.verifying_key().to_bytes())
+            .unwrap()
+            .did_key();
         let plain = tmp("v0");
-        fs::write(&plain, json!({"did_key": did, "private_key_b64": STANDARD.encode(&seed)}).to_string()).unwrap();
+        fs::write(
+            &plain,
+            json!({"did_key": did, "private_key_b64": STANDARD.encode(&seed)}).to_string(),
+        )
+        .unwrap();
         let k = LocalKey::open(&plain, None).unwrap();
         assert_eq!(k.format(), Format::LegacyPlaintext);
         assert_eq!(k.public_key().did_key(), did);
@@ -475,23 +628,45 @@ mod tests {
         let k = LocalKey::open(&fernet, Some("a long test value")).unwrap();
         assert_eq!(k.format(), Format::LegacyFernet);
         assert_eq!(k.public_key().did_key(), did);
-        assert!(matches!(LocalKey::open(&fernet, Some("nope")), Err(KeyError::Auth(_))));
+        assert!(matches!(
+            LocalKey::open(&fernet, Some("nope")),
+            Err(KeyError::Auth(_))
+        ));
 
         assert!(upgrade(&fernet, "a long test value").unwrap());
-        assert!(!upgrade(&fernet, "a long test value").unwrap(), "idempotent");
+        assert!(
+            !upgrade(&fernet, "a long test value").unwrap(),
+            "idempotent"
+        );
         let k = LocalKey::open(&fernet, Some("a long test value")).unwrap();
         assert_eq!(k.format(), Format::V2);
         assert_eq!(k.public_key().did_key(), did);
         assert!(upgrade(&plain, "pw2").unwrap());
-        assert_eq!(LocalKey::open(&plain, Some("pw2")).unwrap().public_key().did_key(), did);
-        assert!(!fs::read_to_string(&plain).unwrap().contains(&STANDARD.encode(&seed)));
+        assert_eq!(
+            LocalKey::open(&plain, Some("pw2"))
+                .unwrap()
+                .public_key()
+                .did_key(),
+            did
+        );
+        assert!(!fs::read_to_string(&plain)
+            .unwrap()
+            .contains(&STANDARD.encode(&seed)));
     }
 
     #[test]
     fn no_password_writes_only_legacy_eddsa() {
         let p = tmp("nopw");
-        assert_eq!(LocalKey::create(&p, Algorithm::EdDSA, None).unwrap().format(), Format::LegacyPlaintext);
-        assert!(matches!(LocalKey::create(&tmp("nopw2"), Algorithm::ES256, None), Err(KeyError::Unsupported(_))));
+        assert_eq!(
+            LocalKey::create(&p, Algorithm::EdDSA, None)
+                .unwrap()
+                .format(),
+            Format::LegacyPlaintext
+        );
+        assert!(matches!(
+            LocalKey::create(&tmp("nopw2"), Algorithm::ES256, None),
+            Err(KeyError::Unsupported(_))
+        ));
         assert!(format!("{:?}", LocalKey::open(&p, None).unwrap()).starts_with("LocalKey("));
     }
 }

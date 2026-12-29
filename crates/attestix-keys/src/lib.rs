@@ -90,7 +90,8 @@ impl PublicKey {
                 .as_bytes()
                 .to_vec(),
             Algorithm::MlDsa65 => {
-                ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(bytes).map_err(|_| bad("ML-DSA-65"))?;
+                ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(bytes)
+                    .map_err(|_| bad("ML-DSA-65"))?;
                 bytes.to_vec()
             }
         };
@@ -122,7 +123,11 @@ impl PublicKey {
             [0x80, 0x24, rest @ ..] => (Algorithm::ES256, rest),
             [0xe7, 0x01, rest @ ..] => (Algorithm::ES256K, rest),
             [0x91, 0x24, rest @ ..] => (Algorithm::MlDsa65, rest),
-            _ => return Err(KeyError::Unsupported("did:key with an unknown multicodec".into())),
+            _ => {
+                return Err(KeyError::Unsupported(
+                    "did:key with an unknown multicodec".into(),
+                ))
+            }
         };
         PublicKey::new(alg, rest)
     }
@@ -141,7 +146,11 @@ impl PublicKey {
             ),
             Algorithm::ES256 | Algorithm::ES256K => {
                 let (x, y) = self.xy();
-                let crv = if self.algorithm == Algorithm::ES256 { "P-256" } else { "secp256k1" };
+                let crv = if self.algorithm == Algorithm::ES256 {
+                    "P-256"
+                } else {
+                    "secp256k1"
+                };
                 format!(
                     r#"{{"crv":"{crv}","kty":"EC","x":"{}","y":"{}"}}"#,
                     URL_SAFE_NO_PAD.encode(x),
@@ -205,7 +214,10 @@ impl KeyError {
 
 impl std::fmt::Display for KeyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (KeyError::Unavailable(m) | KeyError::Auth(m) | KeyError::Unsupported(m) | KeyError::Invalid(m)) = self;
+        let (KeyError::Unavailable(m)
+        | KeyError::Auth(m)
+        | KeyError::Unsupported(m)
+        | KeyError::Invalid(m)) = self;
         write!(f, "{}: {m}", self.kind())
     }
 }
@@ -216,10 +228,16 @@ pub trait KeyProvider: Send + Sync {
     /// EdDSA: 64-byte signature over `msg`. ES256/ES256K: SHA-256 of `msg`, raw r || s, low-S.
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, KeyError>;
     fn wrap(&self, _dek: &[u8]) -> Result<Vec<u8>, KeyError> {
-        Err(KeyError::Unsupported(format!("{} cannot wrap keys", self.describe().provider)))
+        Err(KeyError::Unsupported(format!(
+            "{} cannot wrap keys",
+            self.describe().provider
+        )))
     }
     fn unwrap(&self, _blob: &[u8]) -> Result<Vec<u8>, KeyError> {
-        Err(KeyError::Unsupported(format!("{} cannot unwrap keys", self.describe().provider)))
+        Err(KeyError::Unsupported(format!(
+            "{} cannot unwrap keys",
+            self.describe().provider
+        )))
     }
 }
 
@@ -289,16 +307,25 @@ mod tests {
     #[test]
     fn thumbprint_matches_rfc8037_vector() {
         // RFC 8037 appendix A.3.
-        let x = URL_SAFE_NO_PAD.decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo").unwrap();
+        let x = URL_SAFE_NO_PAD
+            .decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")
+            .unwrap();
         let pk = PublicKey::new(Algorithm::EdDSA, &x).unwrap();
-        assert_eq!(pk.thumbprint(), "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k");
+        assert_eq!(
+            pk.thumbprint(),
+            "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"
+        );
     }
 
     #[test]
     fn low_s_and_verify_es256k() {
         use k256::ecdsa::signature::Signer;
         let sk = k256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pk = PublicKey::new(Algorithm::ES256K, &sk.verifying_key().to_encoded_point(false).as_bytes()).unwrap();
+        let pk = PublicKey::new(
+            Algorithm::ES256K,
+            &sk.verifying_key().to_encoded_point(false).as_bytes(),
+        )
+        .unwrap();
         let s: k256::ecdsa::Signature = sk.sign(b"m");
         let sig = low_s(Algorithm::ES256K, &s.to_bytes()).unwrap();
         assert!(verify(&pk, b"m", &sig));
@@ -308,8 +335,17 @@ mod tests {
 
     #[test]
     fn mldsa65_did_key_matches_the_v1_1_vector() {
-        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../spec/verify/v1.1/vectors.json")).unwrap();
-        let raw: Vec<u8> = (0..1952).map(|i| u8::from_str_radix(&doc["mldsa65_pubkey_raw_hex"].as_str().unwrap()[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../spec/verify/v1.1/vectors.json")).unwrap();
+        let raw: Vec<u8> = (0..1952)
+            .map(|i| {
+                u8::from_str_radix(
+                    &doc["mldsa65_pubkey_raw_hex"].as_str().unwrap()[2 * i..2 * i + 2],
+                    16,
+                )
+                .unwrap()
+            })
+            .collect();
         let pk = PublicKey::new(Algorithm::MlDsa65, &raw).unwrap();
         assert_eq!(pk.did_key(), doc["mldsa65_did"].as_str().unwrap());
         assert_eq!(PublicKey::from_did_key(&pk.did_key()).unwrap(), pk);
@@ -318,7 +354,10 @@ mod tests {
 
     #[test]
     fn unknown_algorithm_is_refused() {
-        assert!(matches!(Algorithm::parse("RS256"), Err(KeyError::Unsupported(_))));
+        assert!(matches!(
+            Algorithm::parse("RS256"),
+            Err(KeyError::Unsupported(_))
+        ));
         assert_eq!(Algorithm::parse("ES256").unwrap(), Algorithm::ES256);
     }
 }

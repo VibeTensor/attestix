@@ -33,8 +33,28 @@ pub struct Blob {
 }
 
 const KEYS: &[(&str, &[&str])] = &[
-    ("s3", &["bucket", "endpoint", "region", "access_key_id", "secret_access_key", "allow_http"]),
-    ("azure", &["container", "account", "access_key", "endpoint", "use_emulator", "allow_http"]),
+    (
+        "s3",
+        &[
+            "bucket",
+            "endpoint",
+            "region",
+            "access_key_id",
+            "secret_access_key",
+            "allow_http",
+        ],
+    ),
+    (
+        "azure",
+        &[
+            "container",
+            "account",
+            "access_key",
+            "endpoint",
+            "use_emulator",
+            "allow_http",
+        ],
+    ),
     ("gcs", &["bucket", "service_account_key"]),
 ];
 
@@ -55,7 +75,10 @@ impl Blob {
     /// `kind` is s3, azure or gcs; `opts` holds resolved values (secrets already
     /// read from env: references by the caller). Unknown options are errors.
     pub fn open(kind: &str, opts: &HashMap<String, String>) -> Result<Self> {
-        let allowed = KEYS.iter().find(|(k, _)| *k == kind).map(|(_, v)| *v)
+        let allowed = KEYS
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, v)| *v)
             .ok_or_else(|| Error::Invalid(format!("unknown object store {kind:?}")))?;
         if let Some(bad) = opts.keys().find(|k| !allowed.contains(&k.as_str())) {
             return Err(Error::Invalid(format!("unknown {kind} option {bad:?}")));
@@ -64,28 +87,50 @@ impl Blob {
         let need = |k: &str| get(k).ok_or_else(|| Error::Invalid(format!("{kind} needs {k}")));
         let store: Arc<dyn ObjectStore> = match kind {
             "s3" => {
-                let mut b = AmazonS3Builder::new().with_bucket_name(need("bucket")?).with_allow_http(flag(opts.get("allow_http")));
-                if let Some(v) = get("endpoint") { b = b.with_endpoint(v) }
-                if let Some(v) = get("region") { b = b.with_region(v) }
-                if let Some(v) = get("access_key_id") { b = b.with_access_key_id(v) }
-                if let Some(v) = get("secret_access_key") { b = b.with_secret_access_key(v) }
+                let mut b = AmazonS3Builder::new()
+                    .with_bucket_name(need("bucket")?)
+                    .with_allow_http(flag(opts.get("allow_http")));
+                if let Some(v) = get("endpoint") {
+                    b = b.with_endpoint(v)
+                }
+                if let Some(v) = get("region") {
+                    b = b.with_region(v)
+                }
+                if let Some(v) = get("access_key_id") {
+                    b = b.with_access_key_id(v)
+                }
+                if let Some(v) = get("secret_access_key") {
+                    b = b.with_secret_access_key(v)
+                }
                 Arc::new(b.build().map_err(be)?)
             }
             "azure" => {
-                let mut b = MicrosoftAzureBuilder::new().with_container_name(need("container")?)
-                    .with_allow_http(flag(opts.get("allow_http"))).with_use_emulator(flag(opts.get("use_emulator")));
-                if let Some(v) = get("account") { b = b.with_account(v) }
-                if let Some(v) = get("access_key") { b = b.with_access_key(v) }
-                if let Some(v) = get("endpoint") { b = b.with_endpoint(v) }
+                let mut b = MicrosoftAzureBuilder::new()
+                    .with_container_name(need("container")?)
+                    .with_allow_http(flag(opts.get("allow_http")))
+                    .with_use_emulator(flag(opts.get("use_emulator")));
+                if let Some(v) = get("account") {
+                    b = b.with_account(v)
+                }
+                if let Some(v) = get("access_key") {
+                    b = b.with_access_key(v)
+                }
+                if let Some(v) = get("endpoint") {
+                    b = b.with_endpoint(v)
+                }
                 Arc::new(b.build().map_err(be)?)
             }
             _ => {
                 let mut b = GoogleCloudStorageBuilder::new().with_bucket_name(need("bucket")?);
-                if let Some(v) = get("service_account_key") { b = b.with_service_account_key(v) }
+                if let Some(v) = get("service_account_key") {
+                    b = b.with_service_account_key(v)
+                }
                 Arc::new(b.build().map_err(be)?)
             }
         };
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .map_err(|e| Error::Backend(e.to_string()))?;
         Ok(Blob { rt, store })
     }
@@ -99,7 +144,10 @@ impl Blob {
         self.rt.block_on(async {
             match self.store.get(&path).await {
                 Ok(r) => {
-                    let v = Version { e_tag: r.meta.e_tag.clone(), version: r.meta.version.clone() };
+                    let v = Version {
+                        e_tag: r.meta.e_tag.clone(),
+                        version: r.meta.version.clone(),
+                    };
                     Ok(Some((r.bytes().await.map_err(be)?.to_vec(), v)))
                 }
                 Err(object_store::Error::NotFound { .. }) => Ok(None),
@@ -114,13 +162,29 @@ impl Blob {
         let mode = match when {
             When::Always => PutMode::Overwrite,
             When::Absent => PutMode::Create,
-            When::Matches(v) => PutMode::Update(UpdateVersion { e_tag: v.e_tag, version: v.version }),
+            When::Matches(v) => PutMode::Update(UpdateVersion {
+                e_tag: v.e_tag,
+                version: v.version,
+            }),
         };
-        let opts = PutOptions { mode, ..Default::default() };
+        let opts = PutOptions {
+            mode,
+            ..Default::default()
+        };
         self.rt.block_on(async {
-            match self.store.put_opts(&path, PutPayload::from(data), opts).await {
-                Ok(r) => Ok(Some(Version { e_tag: r.e_tag, version: r.version })),
-                Err(object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. }) => Ok(None),
+            match self
+                .store
+                .put_opts(&path, PutPayload::from(data), opts)
+                .await
+            {
+                Ok(r) => Ok(Some(Version {
+                    e_tag: r.e_tag,
+                    version: r.version,
+                })),
+                Err(
+                    object_store::Error::AlreadyExists { .. }
+                    | object_store::Error::Precondition { .. },
+                ) => Ok(None),
                 Err(e) => Err(be(e)),
             }
         })
@@ -139,7 +203,12 @@ impl Blob {
     pub fn list(&self, prefix: &str) -> Result<Vec<String>> {
         let prefix = Self::path(prefix)?;
         self.rt.block_on(async {
-            let metas: Vec<_> = self.store.list(Some(&prefix)).try_collect().await.map_err(be)?;
+            let metas: Vec<_> = self
+                .store
+                .list(Some(&prefix))
+                .try_collect()
+                .await
+                .map_err(be)?;
             Ok(metas.into_iter().map(|m| m.location.to_string()).collect())
         })
     }
