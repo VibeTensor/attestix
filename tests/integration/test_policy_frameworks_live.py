@@ -7,6 +7,12 @@ import pytest
 from attestix.services.policy_engines import RuleEngine
 from attestix.services.policy_service import ActionDenied, PolicyService
 
+@pytest.fixture(autouse=True)
+def _enforce(monkeypatch):
+    # These tests check blocking, so they run with enforcement on (the instance switch).
+    monkeypatch.setenv("ATTESTIX_POLICY_MODE", "enforce")
+
+
 RULES = {"version": "live", "default": "deny", "rules": [{"id": "ok", "effect": "allow", "action": "lookup"}]}
 
 

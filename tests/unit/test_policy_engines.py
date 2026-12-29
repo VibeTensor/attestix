@@ -10,6 +10,13 @@ from attestix.services.policy_engines import CedarEngine, OPAEngine
 from attestix.services.policy_service import PolicyService, tool_request
 
 
+@pytest.fixture(autouse=True)
+def _enforce(monkeypatch):
+    # These tests check blocking, so they run with enforcement on (the instance switch).
+    monkeypatch.setenv("ATTESTIX_POLICY_MODE", "enforce")
+
+
+
 def _opa(reply, delay=0.0):
     class H(BaseHTTPRequestHandler):
         def do_POST(self):

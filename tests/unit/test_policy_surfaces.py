@@ -11,6 +11,12 @@ from attestix.services import chain_delegation as cd
 from attestix.services.policy_engines import RuleEngine
 from attestix.services.policy_service import ActionDenied, PolicyService, tool_request
 
+@pytest.fixture(autouse=True)
+def _enforce(monkeypatch):
+    # These tests check blocking, so they run with enforcement on (the instance switch).
+    monkeypatch.setenv("ATTESTIX_POLICY_MODE", "enforce")
+
+
 RULES = {"version": "s-1", "default": "deny", "rules": [
     {"id": "read", "effect": "allow", "action": "files.read"},
     {"id": "pay", "effect": "ask", "action": "payments.send"},

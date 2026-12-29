@@ -43,7 +43,7 @@ def scenario(data_dir: Path) -> dict:
         {"id": "large", "effect": "ask", "action": "payments.send",
          "when": [{"path": "context.args.amount", "op": "gt", "value": 1000_00}]},
     ]}
-    guard = PolicyService(RuleEngine(rules), log_path=data_dir / "decisions.jsonl",
+    guard = PolicyService(RuleEngine(rules), mode="enforce", log_path=data_dir / "decisions.jsonl",
                           trust={"root_principals": [principal[1]]})
 
     def pay(agent, token, amount, payee="acct:vendor-1", approval=None):

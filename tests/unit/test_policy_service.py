@@ -13,6 +13,13 @@ from attestix.services.policy_service import PolicyService, approve, tool_reques
 
 NOW = int(time.time())
 
+
+@pytest.fixture(autouse=True)
+def _enforce(monkeypatch):
+    # These tests check blocking, so they run with enforcement on (the instance switch).
+    monkeypatch.setenv("ATTESTIX_POLICY_MODE", "enforce")
+
+
 RULES = {
     "version": "test-1",
     "default": "deny",
