@@ -4,7 +4,7 @@
 use crate::{check_field, check_name, Error, Guard, Op, Result, Row};
 
 /// 1: rows. 2: record ids filled in for indexed lookups.
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 pub(crate) enum P {
     T(String),
@@ -36,8 +36,10 @@ pub(crate) const RECORDS_DDL: &str = "CREATE TABLE IF NOT EXISTS attestix_record
     body TEXT NOT NULL,
     PRIMARY KEY (tenant_id, collection, list_key, seq))";
 
+/// seq is in the index so an id lookup ordered by seq uses it: without it SQLite
+/// (no ANALYZE statistics) walks the primary key over the whole list instead.
 pub(crate) const INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS attestix_records_rid ON attestix_records (tenant_id, collection, list_key, record_id)";
+    "CREATE INDEX IF NOT EXISTS attestix_records_rid_seq ON attestix_records (tenant_id, collection, list_key, record_id, seq)";
 
 /// Create the schema or check the stored version. Newer schemas are refused.
 pub(crate) fn init(tx: &mut dyn Tx) -> Result<()> {
@@ -48,9 +50,11 @@ pub(crate) fn init(tx: &mut dyn Tx) -> Result<()> {
             tx.exec(INDEX_DDL, &[])?;
             tx.exec("INSERT INTO attestix_schema (version) VALUES (?)", &[P::I(SCHEMA_VERSION)])?;
         }
-        // Version 1 stores gain the index now; backfill_ids fills the ids.
-        Some(1) => {
+        // Pre-release stores (1, 2) gain the index now; backfill_ids fills any
+        // missing ids and marks the version.
+        Some(1 | 2) => {
             tx.exec(INDEX_DDL, &[])?;
+            tx.exec("DROP INDEX IF EXISTS attestix_records_rid", &[])?;
         }
         Some(v) if v > SCHEMA_VERSION => {
             return Err(Error::Invalid(format!(

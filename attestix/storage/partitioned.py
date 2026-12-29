@@ -340,7 +340,7 @@ class SqlRepository(PartitionRepository):
         super().__init__(tenant_id=tenant_id)
         self._store = store
         self._name = name
-        if store.schema_version() < 2:  # 0.7.0 pre-release stores: index the record ids
+        if store.schema_version() < 3:  # 0.7.0 pre-release stores: index the record ids
             store.backfill_ids([(doc, key, field) for (doc, key), field in ROW_IDS.items()])
 
     def describe(self) -> str:

@@ -113,7 +113,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     let got = r.lookup("t3", "identities", "agents", "a").unwrap();
     assert_eq!(got.iter().map(|x| x.body.clone()).collect::<Vec<_>>(), vec![up("a", 2)]);
     assert!(r.lookup("t3", "identities", "agents", "nobody").unwrap().is_empty());
-    assert_eq!(r.schema_version().unwrap(), 2);
+    assert_eq!(r.schema_version().unwrap(), 3);
 
     // Several partitions in one transaction: all or nothing.
     let b = |coll: &str, body: &str, head: i64| attestix_storage::Batch {
@@ -379,7 +379,7 @@ fn sqlite_v1_store_gets_record_ids_backfilled() {
     drop(r);
     // An older store: version 1, no record ids, no index.
     let c = rusqlite::Connection::open(&path).unwrap();
-    c.execute_batch("UPDATE attestix_records SET record_id = NULL; UPDATE attestix_schema SET version = 1; DROP INDEX attestix_records_rid;").unwrap();
+    c.execute_batch("UPDATE attestix_records SET record_id = NULL; UPDATE attestix_schema SET version = 1; DROP INDEX attestix_records_rid_seq;").unwrap();
     drop(c);
     let mut r = Sqlite::open(&path).unwrap();
     assert_eq!(r.schema_version().unwrap(), 1);
@@ -387,12 +387,33 @@ fn sqlite_v1_store_gets_record_ids_backfilled() {
     let spec = vec![("credentials".to_string(), "credentials".to_string(), "id".to_string()),
                     ("credentials".to_string(), "revoked_ids".to_string(), String::new())];
     r.backfill_ids(&spec).unwrap();
-    assert_eq!(r.schema_version().unwrap(), 2);
+    assert_eq!(r.schema_version().unwrap(), 3);
     assert_eq!(r.lookup("t", "credentials", "credentials", "urn:1").unwrap().len(), 1);
     assert_eq!(r.lookup("t", "credentials", "revoked_ids", "urn:1").unwrap().len(), 1);
     let plan: String = rusqlite::Connection::open(&path).unwrap()
         .query_row("EXPLAIN QUERY PLAN SELECT seq FROM attestix_records WHERE tenant_id='t' AND collection='credentials' AND list_key='credentials' AND record_id='urn:1'", [], |x| x.get(3)).unwrap();
-    assert!(plan.contains("attestix_records_rid") || plan.contains("PRIMARY"), "{plan}");
+    assert!(plan.contains("attestix_records_rid_seq"), "{plan}");
+}
+
+#[test]
+fn sqlite_id_lookup_searches_the_id_index_not_the_whole_list() {
+    // Benchmark V2 rerun: without ANALYZE statistics SQLite answered an id
+    // lookup ordered by seq by walking the primary key over the whole list,
+    // so each log append got slower as the log grew (8 ms at 10k, 15 ms at 20k).
+    let path = tmp("plan");
+    let mut r = Sqlite::open(&path).unwrap();
+    for i in 0..50 {
+        r.append("t", "provenance", "audit_log", &format!(r#"{{"log_id":"l{i}"}}"#), i).unwrap();
+    }
+    drop(r);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    for sql in [
+        "SELECT seq FROM attestix_records WHERE tenant_id = 't' AND collection = 'provenance' AND list_key = 'audit_log' AND kind = 'l' AND record_id = 'l7' ORDER BY seq",
+        "SELECT seq FROM attestix_records WHERE tenant_id = 't' AND collection = 'provenance' AND list_key = 'audit_log' AND kind = 'l' AND body = '{}' AND record_id = 'l7' ORDER BY seq LIMIT 1",
+    ] {
+        let plan: String = c.query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |x| x.get(3)).unwrap();
+        assert!(plan.contains("record_id=?"), "an id lookup must search the id index: {plan}");
+    }
 }
 
 #[test]
