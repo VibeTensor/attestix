@@ -7,13 +7,13 @@
 // ponytail: JSON.parse keeps the last of repeated keys; the Rust core refuses
 // them. No vector has repeated keys; a full SDK needs a strict parser.
 
-import { createPublicKey, verify as cverify } from "node:crypto";
+import { createHash, createPublicKey, verify as cverify } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const TYP = "attestix-dlg+jwt", REV = "attestix-rev+jwt", TOL = 60, MAX_SAFE = 2 ** 53 - 1;
 const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const CLAIMS = ["iss", "aud", "sub", "act", "jti", "iat", "nbf", "exp", "att", "cst", "prf", "rol"];
+const CLAIMS = ["iss", "aud", "sub", "act", "jti", "iat", "nbf", "exp", "att", "cst", "prv", "rol"];
 const CST = ["max_amount", "payees", "not_after", "purpose", "budget"];
 
 class Fail extends Error { constructor(code, hop = null) { super(code); this.code = code; this.hop = hop; } }
@@ -93,8 +93,9 @@ function parseHop(token) {
     if (c.cst.max_amount) money(c.cst.max_amount);
     if (c.cst.budget) money(c.cst.budget);
   }
-  if (!Array.isArray(c.prf) || c.prf.length > 1) throw new Error("prf");
-  return { ...c, j, parent: c.prf[0] ?? null };
+  if (c.prv !== undefined && !/^sha256:[0-9a-f]{64}$/.test(c.prv)) throw new Error("prv");
+  if (Object.keys(c.act ?? {}).join() !== "sub") throw new Error("act");
+  return { ...c, j };
 }
 
 const covers = (p, c) => eq(p.action, c.action) && (p.resource === undefined || eq(p.resource, c.resource));
@@ -112,14 +113,16 @@ function narrows(p = {}, c) {
 }
 
 export function verifyChain(token, roots, revocations, now, audience) {
+  const parts = token.split("~");
+  if (parts.length > 64) fail("too_deep");
   const hops = [];
-  try {
-    for (let t = token; t; t = hops[hops.length - 1].parent) {
-      if (hops.length === 16) fail("too_deep");
-      hops.push(parseHop(t));
-    }
-  } catch (e) { if (e instanceof Fail) throw e; fail("malformed"); }
-  hops.reverse();
+  parts.forEach((part, i) => {
+    let h;
+    try { h = parseHop(part); } catch (e) { if (e instanceof Fail) throw e; fail("malformed"); }
+    const want = i ? "sha256:" + createHash("sha256").update(parts[i - 1]).digest("hex") : undefined;
+    if (h.prv !== want) fail("parent_mismatch", i);
+    hops.push(h);
+  });
   hops.forEach((h, i) => {
     if (hops.slice(0, i).some((o) => o.jti === h.jti)) fail("repeated_jti", i);
     if (!sigOk(h.j, h.iss)) fail("bad_signature", i);
@@ -135,7 +138,7 @@ export function verifyChain(token, roots, revocations, now, audience) {
       if (h.iss !== p.aud) fail("broken_link", i);
       if (h.sub !== p.sub) fail("principal_changed", i);
       if (h.rol !== "agent") fail("role_mismatch", i);
-      if (!eq(h.act, { sub: h.aud, act: p.act })) fail("actor_chain_mismatch", i);
+      if (!eq(h.act, { sub: h.aud })) fail("actor_chain_mismatch", i);
       if (!h.att.every((a) => p.att.some((pa) => covers(pa, a)))) fail("capability_widened", i);
       const n = narrows(p.cst, h.cst);
       if (n) fail(n, i);

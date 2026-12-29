@@ -35,7 +35,7 @@ def scenario(data_dir: Path) -> dict:
     t_c = cd.delegate(b[0], c[1], send, parent=t_b)
     t_d = cd.delegate(a[0], d[1], send, parent=t_a)
     out["chain_hop_signers"] = [cd.claims(t)["iss"] for t in (t_a, t_b, t_c)]
-    out["chain_algs"] = [json.loads(cd._unb64(t.split(".")[0]))["alg"] for t in (t_a, t_b, t_c)]
+    out["chain_algs"] = [json.loads(cd._unb64(t.split("~")[-1].split(".")[0]))["alg"] for t in (t_a, t_b, t_c)]
 
     rules = {"version": "e2e-1", "default": "deny", "rules": [
         {"id": "small", "effect": "allow", "action": "payments.send",

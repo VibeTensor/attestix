@@ -2,20 +2,24 @@
 
 A hop is a compact JWS (``typ`` ``attestix-dlg+jwt``) signed by the
 delegator's own did:key (Ed25519 ``EdDSA`` or P-256 ``ES256``), never by the
-Attestix server. The parent hop travels inside the child (``prf``), so a
-verifier needs only the root principal's public key in its trust file.
+Attestix server. A chain is a flat list of hops, root first, joined by ``~``;
+each hop names its parent by ``prv`` (SHA-256 of the parent hop), so a chain
+grows linearly and nothing is re-embedded. A verifier needs only the root
+principal's public key in its trust file.
 
 Claims (all signed):
     iss   delegator did:key (principal at the root, agent below it)
     aud   audience did:key (the next agent)
     sub   root principal did:key, the same at every hop (RFC 8693 subject)
-    act   RFC 8693 actor chain, newest actor outermost
+    act   RFC 8693 current actor ``{"sub": aud}``; the verifier returns the
+          whole nested actor chain, newest actor outermost
     rol   role of the signer: ``principal`` or ``agent``
     att   capabilities in the AuthZEN shape:
           ``{"action": {"name"}, "resource"?: {"type", "id"}}``
     cst   constraint set (``max_amount``, ``payees``, ``not_after``,
           ``purpose``, ``budget``); every member may only narrow per hop
-    iat, nbf, exp, jti, prf
+    iat, nbf, exp, jti
+    prv   ``sha256:<hex>`` of the parent hop (absent at the root)
 
 Verification, narrowing, revocation and the call check are in the Rust core
 (``attestix_core.chain_verify`` / ``chain_check_call``); this module signs and
@@ -27,6 +31,7 @@ verifying unchanged.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -146,10 +151,15 @@ def load_key(path):
     return serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
 
 
+def hops(chain: str) -> list:
+    """The hops of a chain, root first (compact JWS strings)."""
+    return chain.split("~")
+
+
 def claims(token: str) -> dict:
-    """The claims of a token, NOT verified (for display and for chaining)."""
+    """The claims of a hop, or of a chain's newest hop; NOT verified."""
     try:
-        out = json.loads(_unb64(token.split(".")[1]))
+        out = json.loads(_unb64(token.split("~")[-1].split(".")[1]))
     except (IndexError, ValueError, AttributeError) as e:
         raise ValueError("not a compact JWS") from e
     if not isinstance(out, dict):
@@ -171,31 +181,37 @@ def _covers(parent: dict, child: dict) -> bool:
 
 
 def _sign_hop(key, audience: str, att: list, cst, parent: Optional[str], ttl_seconds: int, now: int) -> str:
-    """Sign one hop without the issuer-side checks (tests put bad hops on the wire)."""
+    """Sign one hop without the issuer-side checks (tests put bad hops on the wire).
+
+    Returns the new chain: ``parent`` plus ``~`` plus the new hop.
+    """
     iss = did_of(key)
     p = claims(parent) if parent else None
     body = {
         "iss": iss, "aud": audience, "sub": p["sub"] if p else iss,
-        "act": {"sub": audience, "act": p["act"]} if p else {"sub": audience},
+        "act": {"sub": audience},
         "rol": "agent" if p else "principal",
         "jti": secrets.token_urlsafe(16),
         "iat": max(now, p["iat"]) if p else now,
         "nbf": max(now, p["nbf"]) if p else now,
         # A child never outlives its parent.
         "exp": min(now + ttl_seconds, p["exp"]) if p else now + ttl_seconds,
-        "att": att, "prf": [parent] if parent else [],
+        "att": att,
     }
+    if parent:
+        body["prv"] = "sha256:" + hashlib.sha256(hops(parent)[-1].encode("ascii")).hexdigest()
     if cst is not None:
         body["cst"] = cst
-    return jws(key, TYP, body)
+    hop = jws(key, TYP, body)
+    return f"{parent}~{hop}" if parent else hop
 
 
 def delegate(key, audience: str, capabilities: Iterable, *, parent: Optional[str] = None,
              constraints: Optional[dict] = None, ttl_seconds: int = 3600,
              now: Optional[int] = None) -> str:
-    """Sign one hop with the delegator's own key.
+    """Sign one hop with the delegator's own key; returns the whole chain.
 
-    At the root, ``key`` is the principal's key. Below it, ``key`` must be the
+    ``parent`` is the parent chain (as returned by an earlier call). At the root, ``key`` is the principal's key. Below it, ``key`` must be the
     key of the parent's audience. ``constraints=None`` inherits the parent's
     set; an explicit set must narrow it. Raises ValueError (with the reason
     code the verifier would give) instead of issuing a hop that cannot verify.

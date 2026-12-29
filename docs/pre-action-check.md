@@ -73,6 +73,18 @@ The log is JSON Lines (`decisions.jsonl` in the data directory, mode 0600); its 
 
 The services read `ATTESTIX_POLICY_FILE` (rules) and `ATTESTIX_TRUST_FILE` (see [roles](roles.md)). With no policy file, every action is denied.
 
+## Cost
+
+The decision record is written and fsynced before the decision is returned, in both modes. The write happens under the storage lock and the fsync after it, so concurrent callers' fsyncs overlap instead of queueing. The approval, budget and effect checks use an index that reads only the records appended since the last call, so a call costs the same at 10 records as at 100,000.
+
+Measured on the Azure VM, 29 December 2026 (`benchmarks/policy_overhead.py`, Python 3.12, 4 CPUs, a shared host):
+1. One `before_action` plus `after_action` with a 3,100-record log took 9 to 11 ms p50, against 72 ms before the index.
+2. `POST /access/v1/evaluation` reached 158 req/s (p99 86 ms) against 62 req/s (p99 357 ms) before.
+3. In an interleaved run on the loaded host, fsync after the lock beat fsync inside it in all three rounds (72.6 against 40.3, 67.2 against 57.0, 150.5 against 73.9 req/s).
+4. No rate met p99 at or under 50 ms on that host.
+
+The action log entry v2 written by `after_action` costs about 17 ms, because `log_action` re-checks the agent's whole log; the incremental checkpoint is plan item 2.9. `log_actions="background"` writes it on a worker thread (`flush_entries()` waits for it). The signed effect record stays synchronous, so the evidence does not depend on the worker.
+
 ## Limits
 
 1. Budgets are counted per decision log. Two operators with separate logs can together exceed a budget, so share one log (one operator) per budget.

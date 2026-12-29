@@ -161,12 +161,15 @@ class PolicyService:
             default the instance key.
         constraint_fields: argument names for ``amount``, ``currency``, ``payee``
             and ``purpose`` in the constraint check.
+        log_actions: write an action log entry v2 per effect: ``True``/``"sync"``
+            (default), ``"background"`` (one worker thread, off the caller's path;
+            ``flush_entries()`` waits for it), or ``False``.
     """
 
     def __init__(self, engine: Optional[PolicyEngine] = None, *, trust: Optional[dict] = None,
                  on_unknown: str = "refuse", mode: Optional[str] = None, require_delegation: bool = False,
                  signer=None, log_path=None, constraint_fields: Optional[dict] = None,
-                 approval_ttl: int = 600, log_actions: bool = True, clock: Callable[[], float] = time.time):
+                 approval_ttl: int = 600, log_actions=True, clock: Callable[[], float] = time.time):
         mode = mode or os.environ.get("ATTESTIX_POLICY_MODE") or "record_only"
         if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
             raise ValueError("on_unknown must be refuse or warn; mode must be enforce or record_only")
@@ -183,6 +186,10 @@ class PolicyService:
         self._fields = {"amount": "amount", "currency": "currency", "payee": "payee", "purpose": "purpose",
                         **(constraint_fields or {})}
         self._approval_ttl, self._log_actions, self._clock = approval_ttl, log_actions, clock
+        if log_actions not in (True, False, "sync", "background"):
+            raise ValueError("log_actions must be True, False, 'sync' or 'background'")
+        self._index: Optional[_Index] = None
+        self._queue = None
 
     # --- storage: two owner-only JSON Lines files -------------------------
 
@@ -194,11 +201,50 @@ class PolicyService:
     def _revocation_path(self) -> Path:
         return self.log_path.with_name(self.log_path.stem + ".revocations.jsonl")
 
+    def _sync(self) -> "_Index":
+        """The log index, brought up to date under the storage lock.
+
+        The log is append-only, so only bytes written since the last call are
+        read: the check costs the same at 10 records or 100,000. A log that
+        shrank, or whose last known line changed, is read again from the start.
+        """
+        path = self.log_path
+        idx = self._index if self._index is not None and self._index.path == path else _Index(path)
+        size = path.stat().st_size if path.exists() else 0
+        if size < idx.size or not idx.tail_matches():
+            idx = _Index(path)
+        if size > idx.size:
+            with open(path, "rb") as f:
+                f.seek(idx.size)
+                chunk = f.read(size - idx.size)
+            if not chunk.endswith(b"\n"):
+                raise ValueError("the decision log ends in a torn line; restore it before writing")
+            for line in chunk.split(b"\n")[:-1]:
+                if line.strip():
+                    idx.add(json.loads(line), line)
+                idx.size += len(line) + 1
+        self._index = idx
+        return idx
+
     @staticmethod
-    def _append_line(path: Path, line: str) -> None:
+    def _append_line(path: Path, line: str, sync: bool = True) -> None:
         fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, (line + "\n").encode("utf-8"))
+            data = (line + "\n").encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError("short write to the decision log")
+            if sync:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _flush(self) -> None:
+        """Make every record written so far durable. Called after the storage
+        lock is released and before the decision is returned, so the record is
+        on disk before the call can run, while concurrent callers' fsyncs
+        overlap instead of queueing behind the lock."""
+        fd = os.open(str(self.log_path), os.O_WRONLY | os.O_APPEND)
+        try:
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -217,14 +263,17 @@ class PolicyService:
     def record_hash(record: dict) -> str:
         return attestix_core.decision_record_hash(json.dumps(record))
 
-    def _append(self, records: list, body: dict) -> dict:
-        rec = {"typ": RECORD_TYP, **body, "seq": len(records),
-               "prev": self.record_hash(records[-1]) if records else GENESIS,
+    def _append(self, idx: "_Index", body: dict) -> dict:
+        rec = {"typ": RECORD_TYP, **body, "seq": idx.seq, "prev": idx.head,
                "time": int(self._clock()),
                "signed_by": {"did": self.operator_did, "role": "operator", "alg": self._alg}}
         sig = self._sign(attestix_core.decision_signing_bytes(json.dumps(rec)))
         rec["sig"] = cd._b64(sig)
-        self._append_line(self.log_path, json.dumps(rec, separators=(",", ":")))
+        line = json.dumps(rec, separators=(",", ":"))
+        self._append_line(self.log_path, line, sync=False)
+        raw = line.encode("utf-8")
+        idx.add(rec, raw)
+        idx.size += len(raw) + 1
         return rec
 
     def verify_log(self, operators: Optional[list] = None) -> dict:
@@ -273,11 +322,13 @@ class PolicyService:
         body.update(result=outcome, reason_code=reason)
         try:
             with config.storage_transaction():
-                records = self.records()
-                outcome, reason = self._stateful_checks(records, body, extra, outcome, reason)
+                idx = self._sync()
+                outcome, reason = self._stateful_checks(idx, body, extra, outcome, reason)
                 body.update(result=outcome, reason_code=reason)
-                rec = self._append(records, body)
+                rec = self._append(idx, body)
+            self._flush()
         except (OSError, ValueError) as exc:
+            self._index = None  # disk state unknown: read the log again next time
             # The pending record could not be written. Enforcing: the call must
             # not run. Record-only blocks nothing, but says the record is missing.
             resp = {"decision": not enforce, "context": {"evaluation_id": None, "outcome": "deny", "mode": mode,
@@ -395,27 +446,18 @@ class PolicyService:
         return call
 
     @staticmethod
-    def _stateful_checks(records: list, body: dict, extra: dict, outcome: str, reason: str):
+    def _stateful_checks(idx: "_Index", body: dict, extra: dict, outcome: str, reason: str):
         """Under the storage lock: single use of the approval, then budgets."""
         if outcome != "allow":
             return outcome, reason
         if "approval" in extra:
-            used = any(r.get("kind") == "decision" and r.get("result") == "allow"
-                       and (r.get("approval") or {}).get("id") == extra["approval"]["id"] for r in records)
-            if used:
+            if extra["approval"]["id"] in idx.approvals:
                 return "deny", "approval_used"
             body["approval"] = extra["approval"]
         budgets = extra.get("budgets") or []
         if budgets:
-            # ponytail: O(n) scan of the log per call; keep a spend index if logs grow large.
-            refunded = {r["decision_id"] for r in records if r.get("kind") == "effect" and r.get("outcome") == "not_run"}
-            spent = defaultdict(int)
-            for r in records:
-                if r.get("kind") == "decision" and r.get("result") == "allow" and r["id"] not in refunded:
-                    for ch in r.get("charges", []):
-                        spent[ch["jti"]] += ch["value"]
             amount = extra["amount"]["value"]
-            if any(spent[b["jti"]] + amount > b["value"] for b in budgets):
+            if any(idx.spent[b["jti"]] + amount > b["value"] for b in budgets):
                 body.pop("approval", None)
                 return "deny", "over_budget"
             body["charges"] = [{"jti": b["jti"], "id": b["id"], "value": amount, "currency": b["currency"]}
@@ -431,19 +473,60 @@ class PolicyService:
         eid = decision.evaluation_id if isinstance(decision, Decision) else decision
         result_digest = None if result is None else digest(json.loads(json.dumps(result, default=str)))
         with config.storage_transaction():
-            records = self.records()
-            dec = next((r for r in records if r.get("kind") == "decision" and r.get("id") == eid), None)
-            if dec is None or (dec.get("result") != "allow" and dec.get("mode") != "record_only"):
-                raise ValueError("only an allowed decision has an effect")
-            if any(r.get("kind") == "effect" and r.get("decision_id") == eid for r in records):
+            idx = self._sync()
+            if eid in idx.closed:
                 raise ValueError("the effect of this decision is already recorded")
-            eff = self._append(records, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
+            dec = idx.open.get(eid)
+            if dec is None:
+                raise ValueError("only an allowed decision has an effect")
+            try:
+                eff = self._append(idx, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
                                          "call_id": dec.get("call_id"), "outcome": outcome,
                                          "result_digest": result_digest})
+            except OSError:
+                self._index = None
+                raise
+        try:
+            self._flush()
+        except OSError:
+            self._index = None
+            raise
         out = dict(eff)
-        if self._log_actions:
-            out["entry"] = self._log_entry(dec, eff, trace_id, span_id, parent_entry)
+        args = (dec, eff, trace_id, span_id, parent_entry)
+        if self._log_actions == "background":
+            # The signed effect record above is the evidence; the action log
+            # entry v2 that mirrors it is written off the caller's path.
+            self._entries().put(args)
+            out["entry"] = {"queued": True}
+        elif self._log_actions:
+            out["entry"] = self._log_entry(*args)
         return out
+
+    def _entries(self):
+        if self._queue is None:
+            import atexit
+            import queue
+            import threading
+            self._queue = queue.Queue()
+
+            def work():
+                while True:
+                    item = self._queue.get()
+                    try:
+                        if item is not None:
+                            self._log_entry(*item)
+                    except Exception:  # noqa: BLE001 - logged by log_action; never kill the worker
+                        pass
+                    finally:
+                        self._queue.task_done()
+            threading.Thread(target=work, name="attestix-entry-v2", daemon=True).start()
+            atexit.register(self.flush_entries)
+        return self._queue
+
+    def flush_entries(self) -> None:
+        """Wait until every queued action log entry v2 is written."""
+        if self._queue is not None:
+            self._queue.join()
 
     @staticmethod
     def _log_entry(dec: dict, eff: dict, trace_id, span_id, parent_entry) -> dict:
@@ -459,3 +542,45 @@ class PolicyService:
             tool={"name": (req.get("resource") or {}).get("id")},
             args_digest=dec.get("args_digest"), result_digest=eff.get("result_digest"),
             decision=dec["id"], trace_id=trace_id, span_id=span_id, parent_entry=parent_entry)
+
+
+class _Index:
+    """What the stateful checks need from the log, kept up to date incrementally.
+
+    ``open`` holds decisions that may still take an effect (allowed, or any
+    record-only decision); ``closed`` the ones that have one. ``spent`` is per
+    budget hop, net of calls whose effect was ``not_run``.
+    """
+
+    def __init__(self, path: Path):
+        self.path, self.size, self.seq, self.head, self.tail = path, 0, 0, GENESIS, b""
+        self.open, self.closed, self.approvals, self.spent = {}, set(), set(), defaultdict(int)
+
+    def tail_matches(self) -> bool:
+        if not self.tail:
+            return True
+        with open(self.path, "rb") as f:
+            f.seek(self.size - len(self.tail) - 1)
+            return f.read(len(self.tail)) == self.tail
+
+    def add(self, rec: dict, raw: bytes) -> None:
+        if rec.get("seq") != self.seq or rec.get("prev") != self.head:
+            raise ValueError("the decision log does not chain; run verify-log and restore it")
+        self.seq += 1
+        self.head = attestix_core.decision_record_hash(raw.decode("utf-8"))
+        self.tail = raw
+        if rec.get("kind") == "decision":
+            allowed = rec.get("result") == "allow"
+            if allowed or rec.get("mode") == "record_only":
+                self.open[rec["id"]] = rec
+            if allowed:
+                if rec.get("approval"):
+                    self.approvals.add(rec["approval"]["id"])
+                for ch in rec.get("charges", []):
+                    self.spent[ch["jti"]] += ch["value"]
+        elif rec.get("kind") == "effect":
+            dec = self.open.pop(rec.get("decision_id"), None)
+            self.closed.add(rec.get("decision_id"))
+            if dec is not None and rec.get("outcome") == "not_run":
+                for ch in dec.get("charges", []):
+                    self.spent[ch["jti"]] -= ch["value"]

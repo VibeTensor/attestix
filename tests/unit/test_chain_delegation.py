@@ -18,7 +18,7 @@ PAY = {"max_amount": {"value": 50_000, "currency": "USD"}, "payees": ["acct:vend
 
 
 def _payload(token):
-    part = token.split(".")[1]
+    part = token.split("~")[-1].split(".")[1]
     return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
 
 
@@ -53,8 +53,21 @@ def test_offline_verify_with_only_the_root_principal_key(parties):
 
 def test_oauth_actor_chain_newest_actor_outermost(parties):
     *_, t3 = _chain(parties)
-    act = _payload(t3)["act"]
+    # Each hop names its current actor; the verifier rebuilds the RFC 8693 nesting.
+    assert _payload(t3)["act"] == {"sub": parties["c"][1]}
+    act = cd.verify_chain(t3, [parties["principal"][1]], now=NOW)["act"]
     assert act == {"sub": parties["c"][1], "act": {"sub": parties["b"][1], "act": {"sub": parties["a"][1]}}}
+
+
+def test_chain_is_a_flat_list_with_parent_digests(parties):
+    import hashlib
+    t1, t2, t3 = _chain(parties)
+    assert t3.startswith(t2 + "~") and t2.startswith(t1 + "~") and len(cd.hops(t3)) == 3
+    h = cd.hops(t3)
+    assert _payload(h[2])["prv"] == "sha256:" + hashlib.sha256(h[1].encode()).hexdigest()
+    assert "prv" not in _payload(h[0])
+    cut = "~".join([h[0], h[2]])
+    assert cd.verify_chain(cut, [parties["principal"][1]], now=NOW)["reason_code"] == "parent_mismatch"
 
 
 def test_constraints_inherit_and_may_only_narrow(parties):
@@ -157,7 +170,7 @@ def test_p256_keys_sign_hops_for_managed_key_stores(parties):
     assert agent[1].startswith("did:key:zDn")
     t1 = cd.delegate(parties["principal"][0], agent[1], ["x"], now=NOW)
     t2 = cd.delegate(agent[0], parties["c"][1], ["x"], parent=t1, now=NOW)
-    assert t2.split(".")[0] == cd._b64(b'{"alg":"ES256","typ":"attestix-dlg+jwt"}')
+    assert t2.split("~")[-1].split(".")[0] == cd._b64(b'{"alg":"ES256","typ":"attestix-dlg+jwt"}')
     v = cd.verify_chain(t2, [parties["principal"][1]], now=NOW)
     assert v["valid"], v
     # Any object with .did and .sign_bytes (a Key Vault or KMS provider) can sign.

@@ -1,0 +1,67 @@
+"""The pre-action check costs the same with a long decision log as with a short one."""
+
+import statistics
+import time
+
+from attestix.services.policy_engines import RuleEngine
+from attestix.services.policy_service import PolicyService, tool_request
+
+RULES = {"version": "p", "default": "deny", "rules": [{"id": "ok", "effect": "allow", "action": "files.read"}]}
+REQ = tool_request("agent-1", "files.read", {"path": "a"})
+
+
+def _median_call(svc, n=40):
+    times = []
+    for _ in range(n):
+        t0 = time.perf_counter()
+        d = svc.before_action(REQ)
+        svc.after_action(d, "committed")
+        times.append(time.perf_counter() - t0)
+    return statistics.median(times)
+
+
+def test_per_call_cost_does_not_grow_with_the_log():
+    svc = PolicyService(RuleEngine(RULES), mode="enforce", log_actions=False)
+    small = _median_call(svc)
+    for _ in range(600):
+        svc.after_action(svc.before_action(REQ), "committed")
+    large = _median_call(svc)  # log now holds about 1,300 records
+    assert len(svc.records()) > 1200
+    assert large < 2.0 * small + 0.002, (small, large)
+    # A second instance (another worker) picks up the same log and state.
+    other = PolicyService(RuleEngine(RULES), mode="enforce", log_actions=False)
+    d = other.before_action(REQ)
+    assert d.record["seq"] == len(svc.records()) - 1
+    assert other.verify_log()["valid"]
+
+
+def test_entry_v2_in_the_background_is_written_and_verifies():
+    from attestix.services.provenance_service import ProvenanceService
+    svc = PolicyService(RuleEngine(RULES), mode="enforce", log_actions="background")
+    for _ in range(5):
+        eff = svc.after_action(svc.before_action(REQ), "committed")
+        assert eff["entry"] == {"queued": True}
+    svc.flush_entries()
+    trail = ProvenanceService().get_audit_trail("agent-1")
+    assert sum(e.get("entry_version") == 2 for e in trail) == 5
+    assert ProvenanceService().verify_audit_trail("agent-1")["valid"]
+
+
+def test_record_is_durable_before_the_decision_returns(monkeypatch):
+    import os
+    svc = PolicyService(RuleEngine(RULES), mode="enforce", log_actions=False)
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd)))
+    d = svc.before_action(REQ)
+    assert d.allowed and len(synced) == 1
+
+
+def test_failed_fsync_refuses_the_call_when_enforcing(monkeypatch):
+    import os
+    svc = PolicyService(RuleEngine(RULES), mode="enforce", log_actions=False)
+    def boom(fd):
+        raise OSError("disk gone")
+    monkeypatch.setattr(os, "fsync", boom)
+    d = svc.before_action(REQ)
+    assert not d.allowed and d.reason_code == "record_write_failed"

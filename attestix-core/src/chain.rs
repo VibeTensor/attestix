@@ -1,12 +1,16 @@
 //! Multi-hop delegation chains (`attestix-dlg+jwt`, delegation v2).
 //!
 //! Each hop is a compact JWS signed by the delegator's own did:key, not by an
-//! Attestix server. The parent hop travels inside the child (`prf`), the root
-//! hop is signed by the principal, and every later hop by the audience of the
-//! hop before it. A verifier therefore needs only the root principal's key.
+//! Attestix server. A chain is shipped once as a flat list, root first, hops
+//! joined by `~`; each hop names its parent by `prv`, the SHA-256 of the
+//! parent hop's ASCII, so size grows linearly with depth (no parent is
+//! re-embedded). The root hop is signed by the principal and every later hop
+//! by the audience of the hop before it, so a verifier needs only the root
+//! principal's key.
 //!
-//! Each hop also carries the OAuth actor chain (RFC 8693 `act`, newest actor
-//! outermost), structured capabilities in the AuthZEN shape
+//! Each hop carries its current actor as RFC 8693 `act` (`{"sub": aud}`); the
+//! verifier returns the whole nested actor chain (newest actor outermost).
+//! Hops also carry structured capabilities in the AuthZEN shape
 //! (`{"action": {"name"}, "resource"?: {"type", "id"}}`, no resource meaning
 //! any resource for that action) and an optional signed constraint set `cst`
 //! (argument limits for every capability of the hop); both may only narrow
@@ -18,11 +22,12 @@ use serde_json::{json, Map, Value};
 
 pub const TYP: &str = "attestix-dlg+jwt";
 pub const REV_TYP: &str = "attestix-rev+jwt";
-pub const MAX_HOPS: usize = 16;
-pub const MAX_TOKEN: usize = 256 * 1024;
+pub const MAX_HOPS: usize = 64;
+pub const MAX_HOP: usize = 16 * 1024;
+pub const MAX_TOKEN: usize = MAX_HOPS * (MAX_HOP + 1);
 pub const CLOCK_TOLERANCE: i64 = 60;
 const CLAIMS: &[&str] = &[
-    "iss", "aud", "sub", "act", "jti", "iat", "nbf", "exp", "att", "cst", "prf", "rol",
+    "iss", "aud", "sub", "act", "jti", "iat", "nbf", "exp", "att", "cst", "prv", "rol",
 ];
 const CST: &[&str] = &["max_amount", "payees", "not_after", "purpose", "budget"];
 
@@ -128,15 +133,11 @@ fn covers(parent: &Value, child: &Value) -> bool {
             .map_or(true, |r| Some(r) == child.get("resource"))
 }
 
-fn act_ok(v: &Value, depth: usize) -> Result<(), String> {
+fn act_ok(v: &Value) -> Result<(), String> {
     let m = v.as_object().ok_or("act must be an object")?;
-    only_keys(m, &["sub", "act"])?;
+    only_keys(m, &["sub"])?;
     strict::did_key(get_str(m, "sub")?)?;
-    match m.get("act") {
-        None => Ok(()),
-        Some(_) if depth == 0 => Err("act nested too deeply".into()),
-        Some(inner) => act_ok(inner, depth - 1),
-    }
+    Ok(())
 }
 
 fn money(v: &Value, extra: &[&str]) -> Result<(i64, String), String> {
@@ -222,7 +223,7 @@ pub fn narrows(
 
 fn hop(token: &str) -> Result<(Hop, Option<String>), (&'static str, String)> {
     let bad = |r: String| ("malformed", r);
-    let j = strict::jws(token, TYP, MAX_TOKEN).map_err(bad)?;
+    let j = strict::jws(token, TYP, MAX_HOP).map_err(bad)?;
     let c = &j.claims;
     only_keys(c, CLAIMS).map_err(bad)?;
     for k in ["iss", "aud", "sub"] {
@@ -246,16 +247,24 @@ fn hop(token: &str) -> Result<(Hop, Option<String>), (&'static str, String)> {
     }
     let att = capabilities(c.get("att")).map_err(bad)?;
     let act = c.get("act").cloned().ok_or(bad("act is required".into()))?;
-    act_ok(&act, MAX_HOPS).map_err(bad)?;
+    act_ok(&act).map_err(bad)?;
     let cst = c.get("cst").map(constraints).transpose()?;
-    let prf = c
-        .get("prf")
-        .and_then(Value::as_array)
-        .ok_or(bad("prf must be a list".into()))?;
-    let parent = match prf.as_slice() {
-        [] => None,
-        [Value::String(p)] => Some(p.clone()),
-        _ => return Err(bad("prf must hold at most one token".into())),
+    let parent = match c.get("prv") {
+        None => None,
+        Some(Value::String(d))
+            if d.len() == 71
+                && d.starts_with("sha256:")
+                && d[7..]
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            Some(d.clone())
+        }
+        _ => {
+            return Err(bad(
+                "prv must be sha256: and 64 lower-case hex digits".into()
+            ))
+        }
     };
     Ok((
         Hop {
@@ -293,21 +302,31 @@ pub fn verify(
     now: i64,
     expected_audience: Option<&str>,
 ) -> Result<Verified, Fail> {
-    let mut hops = Vec::new();
-    let mut next = Some(token.to_owned());
-    while let Some(t) = next {
-        if hops.len() == MAX_HOPS {
-            return fail("too_deep", format!("more than {MAX_HOPS} hops"), None);
-        }
-        let (h, parent) = hop(&t).map_err(|(code, reason)| Fail {
+    if token.len() > MAX_TOKEN {
+        return fail("malformed", "chain larger than the size cap", None);
+    }
+    let parts: Vec<&str> = token.split('~').collect();
+    if parts.len() > MAX_HOPS {
+        return fail("too_deep", format!("more than {MAX_HOPS} hops"), None);
+    }
+    let mut hops = Vec::with_capacity(parts.len());
+    for (i, part) in parts.iter().enumerate() {
+        let (h, prv) = hop(part).map_err(|(code, reason)| Fail {
             code,
             reason,
             hop: None,
         })?;
+        // Each hop names its parent by digest; the root names none.
+        let want = (i > 0).then(|| strict::sha256_hex(parts[i - 1].as_bytes()));
+        if prv != want {
+            return fail(
+                "parent_mismatch",
+                "prv is not the digest of the hop before it",
+                Some(i),
+            );
+        }
         hops.push(h);
-        next = parent;
     }
-    hops.reverse();
     let n = hops.len();
     for (i, h) in hops.iter().enumerate() {
         if hops[..i].iter().any(|o| o.jti == h.jti) {
@@ -359,7 +378,7 @@ pub fn verify(
                     at,
                 );
             }
-            if h.act != json!({"sub": h.aud, "act": p.act}) {
+            if h.act != json!({"sub": h.aud}) {
                 return fail("actor_chain_mismatch", "act does not match the chain", at);
             }
             if !h.att.iter().all(|a| p.att.iter().any(|pa| covers(pa, a))) {
@@ -532,7 +551,11 @@ fn verified_json(v: &Verified) -> Value {
         "root_principal": v.hops[0].iss,
         "audience": leaf.aud,
         "lineage": v.hops.iter().map(|h| h.jti.clone()).collect::<Vec<_>>(),
-        "act": leaf.act,
+        "act": v.hops.iter().fold(Value::Null, |inner, h| if inner.is_null() {
+            json!({"sub": h.aud})
+        } else {
+            json!({"sub": h.aud, "act": inner})
+        }),
         "capabilities": leaf.att,
         "constraints": leaf.cst,
         "expires_at": leaf.exp,
@@ -626,28 +649,24 @@ pub(crate) mod tests {
     /// Builds a chain over `cst` per hop (root first); key seeds 1, 2, 3, ...
     fn chain(csts: &[Option<Value>]) -> (String, String) {
         let (_, root) = key(1);
-        let mut token: Option<String> = None;
-        let mut act = Value::Null;
+        let mut hops: Vec<String> = Vec::new();
         for (i, c) in csts.iter().enumerate() {
             let (sk, iss) = key(i as u8 + 1);
             let (_, aud) = key(i as u8 + 2);
-            act = if i == 0 {
-                json!({"sub": aud})
-            } else {
-                json!({"sub": aud, "act": act})
-            };
             let mut claims = json!({
-                "iss": iss, "aud": aud, "sub": root, "act": act, "jti": format!("hop-{i:04}-xyz"),
+                "iss": iss, "aud": aud, "sub": root, "act": {"sub": aud}, "jti": format!("hop-{i:04}-xyz"),
                 "iat": NOW - 100 + i as i64, "nbf": NOW - 100 + i as i64, "exp": NOW + 1000 - i as i64,
                 "att": [{"action": {"name": "pay"}}], "rol": if i == 0 { "principal" } else { "agent" },
-                "prf": token.iter().collect::<Vec<_>>(),
             });
+            if let Some(p) = hops.last() {
+                claims["prv"] = json!(strict::sha256_hex(p.as_bytes()));
+            }
             if let Some(c) = c {
                 claims["cst"] = c.clone();
             }
-            token = Some(sign(&sk, TYP, &claims));
+            hops.push(sign(&sk, TYP, &claims));
         }
-        (token.unwrap(), root)
+        (hops.join("~"), root)
     }
 
     fn money_cst(v: i64) -> Value {
@@ -744,18 +763,61 @@ pub(crate) mod tests {
     #[test]
     fn tampered_or_foreign_hops_are_refused() {
         let (t, root) = chain(&[None, None]);
-        let mut parts: Vec<String> = t.split('.').map(String::from).collect();
+        let (head, leaf) = t.rsplit_once('~').unwrap();
+        let mut parts: Vec<String> = leaf.split('.').map(String::from).collect();
         let mut claims: Value = serde_json::from_slice(&strict::b64(&parts[1]).unwrap()).unwrap();
         claims["att"] = json!([{"action": {"name": "pay"}}, {"action": {"name": "refund"}}]);
         parts[1] = URL_SAFE_NO_PAD.encode(claims.to_string());
-        let f = verify(&parts.join("."), &[root], None, NOW, None)
-            .err()
-            .unwrap();
+        let forged = format!("{head}~{}", parts.join("."));
+        let f = verify(&forged, &[root], None, NOW, None).err().unwrap();
         assert_eq!(f.code, "bad_signature");
         assert_eq!(
             verify("a.b", &[], None, NOW, None).err().unwrap().code,
             "malformed"
         );
+    }
+
+    #[test]
+    fn removed_reordered_or_spliced_hops_break_the_parent_digest() {
+        let (t, root) = chain(&[None, None, None]);
+        let h: Vec<&str> = t.split('~').collect();
+        let roots = [root];
+        let cut = format!("{}~{}", h[0], h[2]);
+        assert_eq!(
+            verify(&cut, &roots, None, NOW, None).err().unwrap().code,
+            "parent_mismatch"
+        );
+        let swapped = format!("{}~{}~{}", h[0], h[2], h[1]);
+        assert_eq!(
+            verify(&swapped, &roots, None, NOW, None)
+                .err()
+                .unwrap()
+                .code,
+            "parent_mismatch"
+        );
+        assert_eq!(
+            verify(h[1], &roots, None, NOW, None).err().unwrap().code,
+            "parent_mismatch"
+        );
+        assert!(verify(&format!("{}~{}", h[0], h[1]), &roots, None, NOW, None).is_ok());
+    }
+
+    #[test]
+    fn chain_size_grows_linearly_and_the_act_view_is_nested() {
+        let size = |n: usize| chain(&vec![Some(money_cst(5)); n]).0.len();
+        let (s1, s5, s20, s50) = (size(1), size(5), size(20), size(50));
+        // Every hop adds about the same number of bytes (within 2 percent).
+        let per_hop = (s50 - s20) as f64 / 30.0;
+        assert!(
+            ((s20 - s5) as f64 / 15.0 - per_hop).abs() / per_hop < 0.02,
+            "{s1} {s5} {s20} {s50}"
+        );
+        // Linear bound: each later hop is the root's size plus its prv digest and separator.
+        assert!(s50 <= s1 + 49 * (s1 + 128), "{s50} vs {s1}");
+        let (t, root) = chain(&[None, None, None]);
+        let v = verify_json(&t, &[root], None, NOW, None);
+        assert_eq!(v["act"]["sub"], v["hops"][2]["aud"]);
+        assert_eq!(v["act"]["act"]["act"]["sub"], v["hops"][0]["aud"]);
     }
 
     #[test]
@@ -772,16 +834,17 @@ pub(crate) mod tests {
             &root_sk,
             TYP,
             &json!({"iss": root, "aud": agent, "sub": root, "act": {"sub": agent},
-            "jti": "root-hop-1", "iat": NOW, "nbf": NOW, "exp": NOW + 60, "att": att, "rol": "principal", "prf": []}),
+            "jti": "root-hop-1", "iat": NOW, "nbf": NOW, "exp": NOW + 60, "att": att, "rol": "principal"}),
         );
-        let claims = json!({"iss": agent, "aud": leaf, "sub": root, "act": {"sub": leaf, "act": {"sub": agent}},
-            "jti": "p256-hop-2", "iat": NOW, "nbf": NOW, "exp": NOW + 60, "att": att, "rol": "agent", "prf": [t1]});
+        let claims = json!({"iss": agent, "aud": leaf, "sub": root, "act": {"sub": leaf},
+            "jti": "p256-hop-2", "iat": NOW, "nbf": NOW, "exp": NOW + 60, "att": att, "rol": "agent",
+            "prv": strict::sha256_hex(t1.as_bytes())});
         let es = |alg: &str| {
             let h = URL_SAFE_NO_PAD.encode(json!({"alg": alg, "typ": TYP}).to_string());
             let p = URL_SAFE_NO_PAD.encode(claims.to_string());
             let sig: p256::ecdsa::Signature = p_sk.sign(format!("{h}.{p}").as_bytes());
             format!(
-                "{h}.{p}.{}",
+                "{t1}~{h}.{p}.{}",
                 URL_SAFE_NO_PAD.encode(sig.normalize_s().to_bytes())
             )
         };

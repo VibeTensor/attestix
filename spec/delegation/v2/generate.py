@@ -10,6 +10,7 @@ script refuses to write the file if the Rust core disagrees with any of them.
     python spec/delegation/v2/generate.py
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -45,13 +46,16 @@ B256 = p256(6)
 def hop(key, aud, *, parent=None, att=SEND, cst=None, jti, iat=T0, exp=T1, rol=None, sub=None, act=None, extra=None):
     pc = cd.claims(parent) if parent else None
     body = {"iss": cd.did_of(key), "aud": aud, "sub": sub or (pc["sub"] if pc else cd.did_of(key)),
-            "act": act or ({"sub": aud, "act": pc["act"]} if pc else {"sub": aud}),
+            "act": act or {"sub": aud},
             "rol": rol or ("agent" if pc else "principal"), "jti": jti, "iat": iat, "nbf": iat, "exp": exp,
-            "att": att, "prf": [parent] if parent else []}
+            "att": att}
+    if parent:
+        body["prv"] = "sha256:" + hashlib.sha256(cd.hops(parent)[-1].encode()).hexdigest()
     if cst is not None:
         body["cst"] = cst
     body.update(extra or {})
-    return cd.jws(key, cd.TYP, body)
+    new = cd.jws(key, cd.TYP, body)
+    return f"{parent}~{new}" if parent else new
 
 
 h1 = hop(P[0], A[1], cst=CST, jti="hop-1-principal-to-a")
@@ -98,8 +102,16 @@ VECTORS = [
       {"valid": False, "reason_code": "broken_link", "hop": 1}),
     v("untrusted_root", h3, {"valid": False, "reason_code": "untrusted_root", "hop": 0}, roots=[A[1]]),
     v("actor_chain_swapped", hop(B[0], C[1], parent=h2, cst=CST_B, jti="hop-3-act",
-                                 act={"sub": C[1], "act": {"sub": D[1], "act": {"sub": A[1]}}}),
+                                 act={"sub": D[1]}),
       {"valid": False, "reason_code": "actor_chain_mismatch", "hop": 2}),
+    v("removed_middle_hop", "~".join(cd.hops(h3)[0:1] + cd.hops(h3)[2:]),
+      {"valid": False, "reason_code": "parent_mismatch", "hop": 1}),
+    v("hops_reordered", "~".join([cd.hops(h3)[0], cd.hops(h3)[2], cd.hops(h3)[1]]),
+      {"valid": False, "reason_code": "parent_mismatch", "hop": 1}),
+    v("leaf_without_its_chain", cd.hops(h3)[-1], {"valid": False, "reason_code": "parent_mismatch", "hop": 0}),
+    v("nested_act_refused", hop(P[0], A[1], cst=CST, jti="hop-1-nested-act",
+                                act={"sub": A[1], "act": {"sub": P[1]}}),
+      {"valid": False, "reason_code": "malformed"}),
     v("principal_swapped", hop(A[0], B[1], parent=h1, cst=CST, jti="hop-2-sub", sub=D[1]),
       {"valid": False, "reason_code": "principal_changed", "hop": 1}),
     v("agent_signs_as_principal", hop(A[0], B[1], parent=h1, cst=CST, jti="hop-2-rol", rol="principal"),
@@ -156,8 +168,9 @@ def main():
         for b in bad:
             print("MISMATCH", *b)
         sys.exit(1)
-    out = {"description": "Attestix delegation v2 (attestix-dlg+jwt) multi-hop vectors. Verify each with only "
-                          "`roots`; `revocations` null means not requested; times are Unix seconds.",
+    out = {"description": "Attestix delegation v2 (attestix-dlg+jwt) multi-hop vectors. A chain is its hops, root "
+                          "first, joined by `~`; each hop's `prv` is the sha256 of the hop before it. Verify each "
+                          "with only `roots`; `revocations` null means not requested; times are Unix seconds.",
            "parties": {"principal": P[1], "a": A[1], "b": B[1], "b_p256": B256[1], "c": C[1], "d": D[1]},
            "vectors": VECTORS}
     Path(__file__).with_name("chains.json").write_text(json.dumps(out, indent=2) + "\n")

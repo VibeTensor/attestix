@@ -35,5 +35,6 @@ def test_vector_set_covers_the_cases():
     for case in ("three_hop_valid", "p256_hop_valid", "revoked_middle_hop", "revocation_by_child_ignored",
                  "widened_amount", "dropped_constraint", "broken_link", "untrusted_root",
                  "actor_chain_swapped", "principal_swapped", "over_limit_call", "payee_not_allowed_call",
-                 "expired_hop", "child_outlives_parent", "unknown_constraint", "string_capability_refused"):
+                 "expired_hop", "child_outlives_parent", "unknown_constraint", "string_capability_refused",
+                 "removed_middle_hop", "hops_reordered", "leaf_without_its_chain", "nested_act_refused"):
         assert case in names, case
