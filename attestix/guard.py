@@ -30,6 +30,11 @@ def _subject() -> str:
     return os.environ.get("ATTESTIX_GUARD_SUBJECT", "mcp-client")
 
 
+def _session(session: Optional[str] = None) -> dict:
+    sid = session or os.environ.get("ATTESTIX_GUARD_SESSION")
+    return {"session_id": sid} if sid else {}
+
+
 def _refusal(decision) -> str:
     from attestix.services.policy_service import refusal_message
     return refusal_message(decision) + " " + json.dumps(decision.response, separators=(",", ":"))
@@ -54,7 +59,8 @@ def guard_fastmcp(mcp, guard: PolicyService, *, subject: Optional[str] = None,
         async def run(*a, __fn=fn, __async=is_async, __name=name, __skip=skip, **kw):
             args = {k: v for k, v in kw.items() if k != __skip}
             decision = guarded_call(guard, subject or _subject(), __name, args,
-                                    delegation=delegation or os.environ.get("ATTESTIX_GUARD_DELEGATION"))
+                                    delegation=delegation or os.environ.get("ATTESTIX_GUARD_DELEGATION"),
+                                    context=_session())
             if not decision.allowed:
                 raise ToolError(_refusal(decision))
             try:
@@ -72,7 +78,7 @@ def guard_fastmcp(mcp, guard: PolicyService, *, subject: Optional[str] = None,
 
 async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *,
                     guard: Optional[PolicyService] = None, subject: Optional[str] = None,
-                    delegation: Optional[str] = None) -> None:
+                    delegation: Optional[str] = None, session: Optional[str] = None) -> None:
     """Serve on stdio the tools of an upstream MCP server, each call checked first."""
     from contextlib import AsyncExitStack
 
@@ -116,7 +122,8 @@ async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *
                 except ValueError as e:
                     return text(json.dumps({"error": str(e)}), True)
             decision = guarded_call(guard, who, name, arguments or {},
-                                    delegation=delegation or os.environ.get("ATTESTIX_GUARD_DELEGATION"))
+                                    delegation=delegation or os.environ.get("ATTESTIX_GUARD_DELEGATION"),
+                                    context=_session(session))
             if not decision.allowed:
                 return text(_refusal(decision), True)
             try:

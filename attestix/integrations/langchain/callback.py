@@ -295,12 +295,15 @@ class AttestixCallback(BaseCallbackHandler):
         }
 
 
-def guard_tools(tools, guard, *, agent_id: str, delegation: Optional[str] = None) -> list:
+def guard_tools(tools, guard, *, agent_id: str, delegation: Optional[str] = None,
+                session_id: Optional[str] = None) -> list:
     """Copies of LangChain tools that pass the pre-action check inside the tool.
 
     For agents (LangGraph, ``langchain.agents.create_agent``): a refusal becomes
     the tool result the model reads (the call is not run), so the agent can
     handle it, where a callback refusal would end the run with an exception.
+    For a fixed, non-model notice of refused calls on the final answer, append
+    ``guard.notice(session_id)`` to it (off unless you do).
     """
     from langchain_core.tools import StructuredTool
 
@@ -308,7 +311,8 @@ def guard_tools(tools, guard, *, agent_id: str, delegation: Optional[str] = None
 
     def wrap(original):
         def run(**kwargs):
-            decision = guard.before_action(tool_request(agent_id, original.name, kwargs, delegation=delegation))
+            decision = guard.before_action(tool_request(agent_id, original.name, kwargs, delegation=delegation,
+                                                        session_id=session_id))
             if not decision.allowed:
                 return refusal_message(decision)
             try:

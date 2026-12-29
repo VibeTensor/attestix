@@ -38,8 +38,13 @@ class AttestixAuditHook:
         issuer_name: str = "self",
         guard=None,
         delegation: Optional[str] = None,
+        session_id: Optional[str] = None,
+        append_notice: bool = False,
     ) -> None:
+        # session_id groups this run's calls for alerts and `attestix decisions summary`;
+        # append_notice (off by default) makes finalize() add a fixed, non-model notice.
         self._guard, self._delegation = guard, delegation
+        self.session_id, self.append_notice = session_id, append_notice
         self._identity_svc = IdentityService()
         self._provenance_svc = ProvenanceService()
 
@@ -88,13 +93,20 @@ class AttestixAuditHook:
         """Pre-action check; raises ActionDenied unless the call may run."""
         from attestix.services.policy_service import ActionDenied, tool_request
         decision = self._guard.before_action(
-            tool_request(self.agent_id, tool_name, args, delegation=self._delegation))
+            tool_request(self.agent_id, tool_name, args, delegation=self._delegation, session_id=self.session_id))
         if not decision.allowed:
             raise ActionDenied(decision)
         return decision
 
     def after_tool_call(self, decision, output: Any = None, outcome: str = "committed") -> dict:
         return self._guard.after_action(decision, outcome, result=None if output is None else str(output))
+
+    def finalize(self, output: Any) -> Any:
+        """The agent's final output, plus a fixed notice of refused calls when
+        append_notice is on (text from the signed log, not from the model)."""
+        if not (self.append_notice and self._guard is not None and self.session_id):
+            return output
+        return f"{output}{self._guard.notice(self.session_id)}"
 
     def guarded(self, fn=None, *, on_refusal: str = "raise"):
         """Wrap a tool function so each call passes the pre-action check first.

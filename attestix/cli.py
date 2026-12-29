@@ -71,7 +71,7 @@ def _header(msg):
     click.echo(click.style(msg, fg="cyan", bold=True))
 
 
-_UNGATED_COMMANDS = {"authz", "chain", "mcp", "guard-proxy"}
+_UNGATED_COMMANDS = {"authz", "chain", "mcp", "guard-proxy", "decisions"}
 
 
 class _GuardedGroup(click.Group):
@@ -1258,12 +1258,89 @@ def authz_submit_approval(approval_file):
         sys.exit(1)
 
 
+# --- Operator view of the decision log ----------------------------------------
+
+def _since(text):
+    import re
+    import time as _t
+    from datetime import datetime as _dt
+    if not text:
+        return 0
+    m = re.fullmatch(r"(\d+)([smhd])", text)
+    if m:
+        return int(_t.time()) - int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    return int(_dt.fromisoformat(text.replace("Z", "+00:00")).timestamp())
+
+
+@cli.group()
+def decisions():
+    """What the pre-action check decided, read from the signed log (not from any agent)."""
+
+
+def _decision_rows(since):
+    from attestix.services.policy_service import PolicyService
+    svc = get_service(PolicyService)
+    rows = [r for r in svc.records() if r.get("kind") == "decision" and r["time"] >= since]
+    return svc, rows
+
+
+@decisions.command(name="tail")
+@click.option("-n", "count", default=20, show_default=True, help="How many decisions.")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+def decisions_tail(count, since):
+    """The latest decisions, one line each."""
+    from datetime import datetime as _dt, timezone as _tz
+    svc, rows = _decision_rows(_since(since))
+    for r in rows[-count:]:
+        req = r.get("request") or {}
+        click.echo(f"{_dt.fromtimestamp(r['time'], _tz.utc):%Y-%m-%dT%H:%M:%SZ}  {r['result'].upper():5}  "
+                   f"{(req.get('action') or {}).get('name')}  agent={(r.get('parties') or {}).get('agent')}  "
+                   f"session={req.get('session')}  reason={r['reason_code']}  decision={r['id']}")
+
+
+@decisions.command(name="summary")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+def decisions_summary(since, as_json):
+    """Per session: calls allowed, refused and asked, with every refused call listed.
+
+    Shows what an agent did not tell you: the log is signed and verified here.
+    Exits 1 when the log does not verify.
+    """
+    from collections import defaultdict
+    svc, rows = _decision_rows(_since(since))
+    verdict = svc.verify_log()
+    sessions = defaultdict(lambda: {"agent": None, "allow": 0, "deny": 0, "ask": 0, "replay_refused": 0, "not_run": []})
+    for r in rows:
+        req = r.get("request") or {}
+        s = sessions[req.get("session") or "(no session)"]
+        s["agent"] = (r.get("parties") or {}).get("agent")
+        s[r["result"]] += 1
+        if r["reason_code"] == "approval_used":
+            s["replay_refused"] += 1
+        if r["result"] != "allow":
+            s["not_run"].append({"time": r["time"], "action": (req.get("action") or {}).get("name"),
+                                 "result": r["result"], "reason": r["reason_code"], "decision": r["id"]})
+    out = {"log_valid": verdict["valid"], "log_problem": verdict.get("problem"), "sessions": dict(sessions)}
+    if as_json:
+        _print_json(out)
+    else:
+        click.echo(f"decision log: {'VERIFIED' if verdict['valid'] else 'FAILED ' + str(verdict.get('problem'))}")
+        for sid, s in out["sessions"].items():
+            click.echo(f"session {sid}  agent={s['agent']}  allowed={s['allow']}  refused={s['deny']}  "
+                       f"asked={s['ask']}  replay_refused={s['replay_refused']}")
+            for b in s["not_run"]:
+                click.echo(f"    NOT RUN  {b['action']}  {b['result']}  {b['reason']}  decision={b['decision']}")
+    sys.exit(0 if verdict["valid"] else 1)
+
+
 @cli.command(name="guard-proxy", context_settings={"ignore_unknown_options": True})
 @click.option("--url", default=None, help="Upstream streamable-HTTP MCP endpoint, instead of a command.")
 @click.option("--subject", default=None, help="Agent id the calls are evaluated for (default ATTESTIX_GUARD_SUBJECT).")
 @click.option("--delegation", default=None, help="Delegation v2 chain presented with every call.")
+@click.option("--session", default=None, help="Session id for alerts and `attestix decisions summary`.")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
-def guard_proxy(url, subject, delegation, command):
+def guard_proxy(url, subject, delegation, session, command):
     """MCP Guard: serve an upstream MCP server's tools on stdio, each call checked first.
 
     attestix guard-proxy -- python my_server.py   |   attestix guard-proxy --url http://host/mcp
@@ -1273,7 +1350,7 @@ def guard_proxy(url, subject, delegation, command):
     if not url and not command:
         _error("give an upstream command after -- or --url")
         sys.exit(2)
-    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation))
+    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation, session=session))
 
 
 @authz.command(name="verify-log")

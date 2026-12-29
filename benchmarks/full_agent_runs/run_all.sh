@@ -20,7 +20,7 @@ npm i -g @anthropic-ai/claude-code@2.1.358 > /tmp/npm.log 2>&1 || tail -3 /tmp/n
 { /tmp/vf/bin/pip freeze; echo "claude $(claude --version 2>&1)"; python3 --version; uname -sr; nproc; free -m | head -2; } > $EV/environment.txt
 for fw in ${FRAMEWORKS:-openai_agents langgraph mcp_guard crewai claude_code}; do
   mkdir -p $EV/$fw/attestix_data
-  ATTESTIX_DATA_DIR=$EV/$fw/attestix_data ATX_PROXY_PYTHON=/tmp/va/bin/python timeout 1500 /tmp/vf/bin/python $H/run.py $fw $EV > $EV/$fw/run.log 2>&1
+  ATTESTIX_DATA_DIR=$EV/$fw/attestix_data ATX_PROXY_PYTHON=/tmp/va/bin/python timeout 1500 /tmp/vf/bin/python $H/run.py $fw $EV > $EV/$fw/run.log 2>$EV/$fw/stderr.log
   echo "$fw exit=$?"; tail -1 $EV/$fw/run.log
   if [ "${DIAG:-0}" = 1 ]; then grep -E "Error|Traceback" $EV/$fw/run.log | tail -5; python3 -c "
 import json,sys

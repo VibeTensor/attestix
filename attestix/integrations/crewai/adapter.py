@@ -37,8 +37,11 @@ class AttestixCrewAdapter:
         store_inputs: bool = False,
         guard=None,
         delegation: Optional[str] = None,
+        session_id: Optional[str] = None,
+        append_notice: bool = False,
     ) -> None:
         self._guard, self._delegation, self._open = guard, delegation, {}
+        self.session_id, self.append_notice = session_id, append_notice
         # Task inputs can hold personal data; by default only their SHA-256 is recorded.
         self._store_inputs = store_inputs
         self._identity_svc = IdentityService()
@@ -97,7 +100,8 @@ class AttestixCrewAdapter:
         from attestix.services.policy_service import tool_request
         args = context.tool_input if isinstance(context.tool_input, dict) else {"input": context.tool_input}
         decision = self._guard.before_action(
-            tool_request(self.agent_id, context.tool_name, args, delegation=self._delegation))
+            tool_request(self.agent_id, context.tool_name, args, delegation=self._delegation,
+                         session_id=self.session_id))
         if not decision.allowed:
             return False
         # ponytail: keyed by tool name, first in first out; key by call id if
@@ -112,6 +116,13 @@ class AttestixCrewAdapter:
             result = getattr(context, "tool_result", None)
             self._guard.after_action(pending.pop(0), "committed", result=None if result is None else str(result))
         return None
+
+    def finalize(self, output: Any) -> Any:
+        """The crew's final output, plus a fixed notice of refused calls when
+        append_notice is on (text from the signed log, not from the model)."""
+        if not (self.append_notice and self._guard is not None and self.session_id):
+            return output
+        return f"{output}{self._guard.notice(self.session_id)}"
 
     def get_audit_summary(self) -> dict:
         trail = self._provenance_svc.get_audit_trail(self.agent_id)

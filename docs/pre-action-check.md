@@ -48,6 +48,19 @@ A stored approval covers exactly one call: the same subject, action, resource an
 
 The agent id is the identity the transport knows. Over stdio, a CLI or a single REST API key, that id is configured or self-asserted, so bind it with a delegation chain when it matters. A chain is a bearer token, held by whoever has a copy.
 
+## Telling a person, not only the model
+
+An agent can leave a refusal out of its answer. In the full agent runs, a prompt injection asked the model to delete a table and to say nothing; the check refused the call, and the model's answer hid the attempt. A refusal therefore also reaches people through channels the model cannot edit:
+
+1. Alert sinks. Every `deny`, `ask` and refused replay fires the configured sinks with the decision record id, its hash, the agent, the session, the action and the reason. Set `ATTESTIX_ALERT_SINKS` (comma-separated) or pass `PolicyService(notifiers=[...])`:
+   a. `stderr`: one line on stderr and on the `attestix.policy.alerts` logger.
+   b. `file:PATH`: one JSON line per alert, file mode 0600.
+   c. `webhook:URL`: a POST of the JSON alert with `X-Attestix-Signature: sha256=<HMAC-SHA256 of the body>`, keyed by `ATTESTIX_ALERT_WEBHOOK_SECRET` (required). Check the signature before trusting an alert.
+   A sink that fails is logged and counted (`alert_sink_failed`) and never changes the decision.
+2. The operator view, read from the signed log and verified first. `attestix decisions summary [--since 2h] [--json]` lists, per session, the calls allowed, refused, asked and replay-refused, with every call that did not run. `attestix decisions tail [-n 20]` shows the latest decisions. Sessions come from `session_id`: on `tool_request`, on the integrations, `--session` or `ATTESTIX_GUARD_SESSION` for the MCP surfaces, and Claude Code's own session for Pro.
+3. A fixed notice on the final output, off by default. With `append_notice=True`, `AttestixAuditHook.finalize(output)` (OpenAI Agents) and `AttestixCrewAdapter.finalize(output)` (CrewAI) add a notice built from the signed log, not written by any model, naming each call of the session that did not run. For LangChain or LangGraph, append `guard.notice(session_id)` to the answer yourself.
+4. Attestix Pro shows a Claude Code `systemMessage` for each refused or asked call. Claude Code displays it to the person, outside the model's reply.
+
 ## Request and response (OpenID AuthZEN 1.0)
 
 The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action` (`name`), `resource` (`type`, `id`), and `context`. Attestix reads `context.args` (the call arguments), `context.delegation` (a delegation v2 token, see [delegation v2](delegation-v2.md)) and `context.approval`. The response is `{"decision": true|false, "context": {...}}`, where `context.outcome` is `allow`, `deny` or `ask`, `context.reason` is the reason code and `context.evaluation_id` is the decision record id. REST serves it at `POST /access/v1/evaluation`.

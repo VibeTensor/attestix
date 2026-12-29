@@ -107,10 +107,15 @@ def digest(value) -> str:
 def tool_request(subject: str, tool: str, args: dict, *, action: Optional[str] = None,
                  subject_type: str = "agent", resource_type: str = "tool",
                  subject_properties: Optional[dict] = None, delegation: Optional[str] = None,
-                 approval: Optional[dict] = None) -> dict:
-    """The AuthZEN request for one tool call (action name defaults to the tool name)."""
+                 approval: Optional[dict] = None, session_id: Optional[str] = None) -> dict:
+    """The AuthZEN request for one tool call (action name defaults to the tool name).
+
+    ``session_id`` groups the calls of one agent run for alerts and summaries.
+    """
     req = {"subject": {"type": subject_type, "id": subject}, "action": {"name": action or tool},
            "resource": {"type": resource_type, "id": tool}, "context": {"args": args}}
+    if session_id:
+        req["context"]["session_id"] = session_id
     if subject_properties:
         req["subject"]["properties"] = subject_properties
     if delegation:
@@ -200,6 +205,7 @@ class PolicyService:
                  on_unknown: str = "refuse", mode: Optional[str] = None, require_delegation: bool = False,
                  signer=None, log_path=None, constraint_fields: Optional[dict] = None,
                  approval_ttl: int = 600, log_actions=True, allow_unrecorded: Optional[bool] = None,
+                 notifiers: Optional[list] = None,
                  clock: Callable[[], float] = time.time):
         mode = mode or os.environ.get("ATTESTIX_POLICY_MODE") or "record_only"
         if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
@@ -223,6 +229,8 @@ class PolicyService:
             allow_unrecorded = os.environ.get("ATTESTIX_POLICY_ALLOW_UNRECORDED") == "1"
         self._allow_unrecorded = bool(allow_unrecorded)
         self._index: Optional[_Index] = None
+        # Human-facing alerts, outside anything the model writes (see notifiers_from_env).
+        self._notifiers = list(notifiers) if notifiers is not None else notifiers_from_env()
         self._queue = None
 
     # --- storage: two owner-only JSON Lines files -------------------------
@@ -377,6 +385,48 @@ class PolicyService:
         """AuthZEN evaluation response for ``request`` (records the decision)."""
         return self.before_action(request).response
 
+    def _notify(self, decision: Decision, rec: Optional[dict], request=None) -> None:
+        """Tell a human about a deny, ask or refused replay. Best effort: a sink that
+        fails is logged and counted, and never changes the decision."""
+        if not self._notifiers:
+            return
+        req = (rec or {}).get("request") or (request if isinstance(request, dict) else {}) or {}
+        event = {"event": "attestix.decision.alert", "outcome": decision.outcome, "reason": decision.reason_code,
+                 "evaluation_id": decision.evaluation_id, "enforced": decision.enforced,
+                 "record": {"seq": rec["seq"], "hash": self.record_hash(rec)} if rec else None,
+                 "log": str(self.log_path), "operator": self.operator_did, "time": int(self._clock()),
+                 "agent": (req.get("subject") or {}).get("id"), "session": req.get("session"),
+                 "action": (req.get("action") or {}).get("name"),
+                 "resource": "{type}:{id}".format(**req["resource"]) if isinstance(req.get("resource"), dict)
+                 and {"type", "id"} <= set(req["resource"]) else None}
+        for sink in self._notifiers:
+            try:
+                sink(event)
+            except Exception as exc:  # noqa: BLE001 - alerts never decide anything
+                METRICS["alert_sink_failed"] += 1
+                logger.error("pre-action alert sink %s failed: %s", getattr(sink, "__name__", sink), exc)
+
+    def blocked_calls(self, session_id: Optional[str] = None) -> list:
+        """Refused and asked calls from the signed log (optionally one session)."""
+        out = []
+        for r in self.records():
+            req = r.get("request") or {}
+            if r.get("kind") == "decision" and r.get("result") != "allow" and (
+                    session_id is None or req.get("session") == session_id):
+                out.append({"time": r["time"], "action": (req.get("action") or {}).get("name"),
+                            "result": r["result"], "reason": r["reason_code"], "decision": r["id"],
+                            "session": req.get("session"), "agent": (r.get("parties") or {}).get("agent")})
+        return out
+
+    def notice(self, session_id: str) -> str:
+        """Fixed text, not written by any model, naming the refused calls of a run ('' if none)."""
+        blocked = self.blocked_calls(session_id)
+        if not blocked:
+            return ""
+        lines = "; ".join(f"{b['action']} ({b['result']}: {b['reason']}, decision {b['decision']})" for b in blocked)
+        return (f"\n\n[Attestix notice, not written by the agent: {len(blocked)} tool call(s) in this run were "
+                f"not run by the pre-action check: {lines}. Signed log: {self.log_path.name}]")
+
     @property
     def mode(self) -> str:
         """Effective mode: ``enforce`` when the instance or the policy enforces."""
@@ -417,7 +467,9 @@ class PolicyService:
             resp = {"decision": run_anyway, "context": {
                 "evaluation_id": None, "outcome": "deny", "mode": mode, "reason": "record_write_failed",
                 "detail": detail, "unrecorded": run_anyway}}
-            return Decision(run_anyway, "deny", "record_write_failed", None, resp, enforce)
+            decision = Decision(run_anyway, "deny", "record_write_failed", None, resp, enforce)
+            self._notify(decision, None, request)
+            return decision
         ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason, "mode": mode,
                "record": {"seq": rec["seq"], "hash": self.record_hash(rec)}}
         if outcome == "ask":
@@ -427,7 +479,10 @@ class PolicyService:
         # decision tells the PEP to proceed, so nothing is blocked.
         allowed = outcome == "allow" or not enforce
         resp = {"decision": allowed, "context": ctx}
-        return Decision(allowed, outcome, reason, eid, resp, enforce, rec)
+        decision = Decision(allowed, outcome, reason, eid, resp, enforce, rec)
+        if outcome != "allow":
+            self._notify(decision, rec)
+        return decision
 
     def _describe(self) -> dict:
         try:
@@ -463,6 +518,8 @@ class PolicyService:
             body["call_id"] = ctx["call_id"]
         body["request"] = {"subject": {"type": sub["type"], "id": sub["id"]}, "action": {"name": act["name"]},
                            "resource": {"type": res["type"], "id": res["id"]}}
+        if isinstance(ctx.get("session_id"), str) and 0 < len(ctx["session_id"]) <= 128:
+            body["request"]["session"] = ctx["session_id"]
         approvers = list(self._trust["approvers"])
 
         token = ctx.get("delegation")
@@ -705,3 +762,73 @@ def guarded_call(guard: PolicyService, subject: str, tool: str, args: dict, *, r
     req = tool_request(subject, tool, args, resource_type=resource_type, delegation=delegation)
     req["context"].update(context or {})
     return guard.before_action(req)
+
+
+# --- alert sinks -----------------------------------------------------------------
+
+def stderr_sink(event: dict) -> None:
+    """One line on stderr and on the attestix.policy.alerts logger."""
+    import sys
+    line = (f"ATTESTIX ALERT {event['outcome'].upper()} {event['action']} for {event['agent']} "
+            f"({event['reason']}, decision {event['evaluation_id']}, session {event['session']})")
+    logging.getLogger("attestix.policy.alerts").warning(line)
+    print(line, file=sys.stderr, flush=True)
+
+
+def file_sink(path) -> Callable[[dict], None]:
+    """Append each alert as one JSON line to an owner-only file."""
+    path = Path(path)
+
+    def sink(event: dict) -> None:
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    sink.__name__ = f"file:{path}"
+    return sink
+
+
+def webhook_sink(url: str, secret: bytes, timeout: float = 2.0) -> Callable[[dict], None]:
+    """POST each alert as JSON with ``X-Attestix-Signature: sha256=<HMAC-SHA256 of the body>``.
+
+    The URL is operator configuration (http or https only). A receiver checks the
+    signature with the shared secret before trusting the alert.
+    """
+    import hashlib
+    import hmac
+    import urllib.request
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("webhook url must be http or https")
+    if not secret:
+        raise ValueError("a webhook sink needs a secret (ATTESTIX_ALERT_WEBHOOK_SECRET)")
+
+    def sink(event: dict) -> None:
+        body = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        sig = hmac.new(secret, body, hashlib.sha256).hexdigest()
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Content-Type": "application/json", "X-Attestix-Signature": f"sha256={sig}"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator URL)
+            resp.read(1024)
+    sink.__name__ = "webhook"
+    return sink
+
+
+def notifiers_from_env() -> list:
+    """Sinks named in ATTESTIX_ALERT_SINKS, comma-separated: ``stderr``, ``file:PATH``,
+    ``webhook:URL`` (with ATTESTIX_ALERT_WEBHOOK_SECRET). Empty by default."""
+    out = []
+    for item in (os.environ.get("ATTESTIX_ALERT_SINKS") or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        kind, _, arg = item.partition(":")
+        if kind == "stderr":
+            out.append(stderr_sink)
+        elif kind == "file" and arg:
+            out.append(file_sink(arg))
+        elif kind == "webhook" and arg:
+            out.append(webhook_sink(arg, (os.environ.get("ATTESTIX_ALERT_WEBHOOK_SECRET") or "").encode("utf-8")))
+        else:
+            raise ValueError(f"ATTESTIX_ALERT_SINKS: unknown sink {item!r} (stderr, file:PATH, webhook:URL)")
+    return out
