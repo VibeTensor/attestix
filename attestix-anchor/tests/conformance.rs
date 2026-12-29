@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 macro_rules! need {
     ($($k:literal),*) => {{
-        $(if std::env::var($k).is_err() { eprintln!("skipped: {} not set (run tests/infra/setup.sh)", $k); return; })*
+        $(if std::env::var($k).is_err() { use std::io::Write; let _ = writeln!(std::io::stderr(), "SKIPPED (reported ok, did not run): {} not set; use tests/infra/run.sh", $k); return; })*
     }};
 }
 
