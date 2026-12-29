@@ -114,7 +114,7 @@ def test_killed_writer_leaves_old_or_new_state(name, tmp_path):
         proc = _worker(opts, "batches", f"k{round_}", 10_000)
         assert proc.stdout.readline().strip() == "ready", proc.stderr.read()
         time.sleep(rng.uniform(0.2, 1.0))
-        proc.send_signal(signal.SIGKILL)  # mid-write at an arbitrary point
+        proc.kill()  # SIGKILL (TerminateProcess on Windows) mid-write at an arbitrary point
         proc.wait(30)
         _batches_whole(_open(opts))
     assert _batches_whole(_open(opts)) > 0

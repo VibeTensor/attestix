@@ -228,13 +228,28 @@ def _flock(lock_path: str):
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+#: Windows: os.open is text mode unless O_BINARY (it would turn "\n" into
+#: "\r\n" in the WAL), and fsync (_commit) needs a handle opened for writing.
+_O_BINARY = getattr(os, "O_BINARY", 0)
+_O_FSYNC = os.O_RDWR if os.name == "nt" else os.O_RDONLY
+
+
+def _pread(fd: int, n: int, offset: int) -> bytes:
+    """os.pread where it exists; on Windows a seek and read (the fd is private
+    to the caller, which holds the storage lock)."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, n, offset)
+    os.lseek(fd, offset, os.SEEK_SET)
+    return os.read(fd, n)
+
+
 def _fsync_pending() -> None:
     """Make this thread's WAL writes durable (called after the lock is released);
     a write is acknowledged only once this returns."""
     paths, _PENDING.paths = getattr(_PENDING, "paths", set()), set()
     for path in paths:
         try:
-            fd = os.open(path, os.O_RDONLY)
+            fd = os.open(path, _O_FSYNC | _O_BINARY)
         except FileNotFoundError:
             continue  # folded meanwhile: the fold fsynced the documents
         try:
@@ -534,12 +549,12 @@ class FileRepository(Repository):
         line = (json.dumps({"seq": seq, "docs": docs}, ensure_ascii=False, allow_nan=False,
                            separators=(",", ":")) + "\n").encode("utf-8")
         fresh = not wal.exists()
-        fd = os.open(wal, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(wal, os.O_RDWR | os.O_APPEND | os.O_CREAT | _O_BINARY, 0o600)
         try:
             size = os.fstat(fd).st_size
-            if size and os.pread(fd, 1, size - 1) != b"\n":
+            if size and _pread(fd, 1, size - 1) != b"\n":
                 # A writer died mid-line (never acknowledged): drop the torn tail.
-                raw = os.pread(fd, size, 0)
+                raw = _pread(fd, size, 0)
                 os.ftruncate(fd, raw.rfind(b"\n") + 1)
             view = memoryview(line)
             while view:
