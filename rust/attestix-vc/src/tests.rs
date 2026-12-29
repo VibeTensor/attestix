@@ -775,7 +775,10 @@ fn did_key_policy_vectors() {
         .filter(|(did, _)| did_key_public_key(did).is_ok())
         .map(|(_, v)| v["id"].as_str().unwrap())
         .collect();
-    assert!(decoded.is_empty(), "refused did:key values decoded: {decoded:?}");
+    assert!(
+        decoded.is_empty(),
+        "refused did:key values decoded: {decoded:?}"
+    );
     let honest = policy_dids("did_key_decode");
     assert_eq!(honest.len(), 1);
     for (did, v) in honest {
@@ -785,7 +788,10 @@ fn did_key_policy_vectors() {
     let mut raw = ED25519_MULTICODEC.to_vec();
     raw.extend_from_slice(&non_canonical_key());
     let did = format!("did:key:z{}", bs58::encode(raw).into_string());
-    assert!(did_key_public_key(&did).is_err(), "non-canonical y = p + 3 decoded");
+    assert!(
+        did_key_public_key(&did).is_err(),
+        "non-canonical y = p + 3 decoded"
+    );
 }
 
 #[test]

@@ -378,8 +378,13 @@ mod tests {
             .filter(|pk| cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, pk)).is_ok())
             .map(hex::encode)
             .collect();
-        assert!(accepted.is_empty(), "weak witness keys accepted: {accepted:?}");
-        let honest = SigningKey::from_bytes(&[3u8; 32]).verifying_key().to_bytes();
+        assert!(
+            accepted.is_empty(),
+            "weak witness keys accepted: {accepted:?}"
+        );
+        let honest = SigningKey::from_bytes(&[3u8; 32])
+            .verifying_key()
+            .to_bytes();
         assert!(cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, &honest)).is_ok());
     }
 }
