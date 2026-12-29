@@ -1,4 +1,4 @@
-"""Pre-action check and delegation v2 MCP tools for Attestix (5 tools).
+"""Pre-action check and delegation v2 MCP tools for Attestix (6 tools).
 
 The tools are the same ``PolicyService`` check every other surface uses.
 Approving an ``ask`` and signing delegation hops need the approver's or the
@@ -74,6 +74,18 @@ def register(mcp):
         revs = json.loads(revocations) if revocations else None
         return json.dumps(cd.verify_chain(token, roots, revocations=revs,
                                           expected_audience=expected_audience or None), indent=2)
+
+    @mcp.tool()
+    async def submit_approval(approval: str) -> str:
+        """Hand over a signed approval (context.approval JSON) for a call that was answered with ask.
+
+        Args:
+            approval: The approval object from approve() or `attestix authz approve`, as JSON.
+        """
+        try:
+            return json.dumps(_svc().add_approval(json.loads(approval)))
+        except ValueError as e:
+            return json.dumps({"error": str(e)})
 
     @mcp.tool()
     async def submit_revocation(statement: str) -> str:

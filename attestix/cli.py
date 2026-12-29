@@ -5,6 +5,7 @@ compliance checks, audit trails, credential operations, and system status.
 """
 
 import json
+import os
 import sys
 from importlib.metadata import version as pkg_version, PackageNotFoundError
 from pathlib import Path
@@ -70,7 +71,39 @@ def _header(msg):
     click.echo(click.style(msg, fg="cyan", bold=True))
 
 
-@click.group()
+_UNGATED_COMMANDS = {"authz", "chain", "mcp", "guard-proxy"}
+
+
+class _GuardedGroup(click.Group):
+    """Runtime enforcement for the CLI: each command passes the pre-action check.
+
+    Off unless enforcement, a policy file or ATTESTIX_POLICY_GUARD=1 is set.
+    Exit 3 means denied, 4 means a person must approve (see attestix authz).
+    """
+
+    def resolve_command(self, ctx, args):
+        name, cmd, rest = super().resolve_command(ctx, args)
+        if name in _UNGATED_COMMANDS or ctx.resilient_parsing or "--help" in rest:
+            return name, cmd, rest
+        from attestix.services.policy_service import guard_from_env, guarded_call
+        guard = guard_from_env()
+        if guard is None:
+            return name, cmd, rest
+        decision = guarded_call(guard, os.environ.get("ATTESTIX_GUARD_SUBJECT", "cli-user"), f"cli.{name}",
+                                {"argv": list(rest)}, resource_type="cli",
+                                delegation=os.environ.get("ATTESTIX_GUARD_DELEGATION"))
+        if not decision.allowed:
+            click.echo(json.dumps(decision.response, indent=2), err=True)
+            ctx.exit(4 if decision.outcome == "ask" else 3)
+
+        def effect():
+            failed = sys.exc_info()[0] not in (None, SystemExit, click.exceptions.Exit)
+            guard.after_action(decision, "unknown" if failed else "committed")
+        ctx.call_on_close(effect)
+        return name, cmd, rest
+
+
+@click.group(cls=_GuardedGroup)
 @click.version_option(package_name="attestix")
 def cli():
     """Attestix - Attestation Infrastructure for AI Agents.
@@ -1211,6 +1244,36 @@ def authz_approve(key_file, ar_file, ttl):
     except (ValueError, KeyError) as e:
         _error(str(e))
         sys.exit(1)
+
+
+@authz.command(name="submit-approval")
+@click.argument("approval_file", type=click.Path(exists=True, dir_okay=False))
+def authz_submit_approval(approval_file):
+    """Store a signed approval so the call it covers runs once when made again."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).add_approval(json.loads(Path(approval_file).read_text())))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@cli.command(name="guard-proxy", context_settings={"ignore_unknown_options": True})
+@click.option("--url", default=None, help="Upstream streamable-HTTP MCP endpoint, instead of a command.")
+@click.option("--subject", default=None, help="Agent id the calls are evaluated for (default ATTESTIX_GUARD_SUBJECT).")
+@click.option("--delegation", default=None, help="Delegation v2 chain presented with every call.")
+@click.argument("command", nargs=-1, type=click.UNPROCESSED)
+def guard_proxy(url, subject, delegation, command):
+    """MCP Guard: serve an upstream MCP server's tools on stdio, each call checked first.
+
+    attestix guard-proxy -- python my_server.py   |   attestix guard-proxy --url http://host/mcp
+    """
+    import asyncio
+    from attestix.guard import run_proxy
+    if not url and not command:
+        _error("give an upstream command after -- or --url")
+        sys.exit(2)
+    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation))
 
 
 @authz.command(name="verify-log")

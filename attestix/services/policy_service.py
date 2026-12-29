@@ -313,6 +313,46 @@ class PolicyService:
             self._append_line(self._revocation_path, statement)
         return {"stored": True, "rev": cd.claims(statement).get("rev")}
 
+    @property
+    def _approval_path(self) -> Path:
+        return self.log_path.with_name(self.log_path.stem + ".approvals.jsonl")
+
+    def add_approval(self, approval: dict) -> dict:
+        """Keep a signed approval so the same call, made again, finds it.
+
+        For surfaces that cannot carry ``context.approval`` (MCP tools, REST
+        routes, CLI commands, framework hooks, proxied servers). The approval
+        is verified and consumed at the call, once, like one passed inline.
+        """
+        if not isinstance(approval, dict) or set(approval) - _APPROVAL_KEYS \
+                or not isinstance(approval.get("id"), str) or not isinstance(approval.get("state"), str) \
+                or len(approval["state"]) > 8192:
+            raise ValueError("an approval needs id and state (from approve())")
+        bnd = cd.claims(approval["state"]).get("bnd")
+        if not isinstance(bnd, dict):
+            raise ValueError("the approval does not name a call")
+        with config.storage_transaction():
+            self._append_line(self._approval_path, json.dumps(approval, separators=(",", ":")))
+        return {"stored": True, "id": approval["id"], "binding": bnd}
+
+    def _stored_approval(self, binding: dict) -> Optional[dict]:
+        """Newest stored approval for this exact call that is not yet used,
+        else the newest used one (so a replay is reported as approval_used)."""
+        # ponytail: linear scan of a small file; index by binding if approvals pile up.
+        matches = []
+        for line in self._lines(self._approval_path):
+            try:
+                ap = json.loads(line)
+                if cd.claims(ap["state"]).get("bnd") == binding:
+                    matches.append(ap)
+            except (ValueError, KeyError, TypeError):
+                continue
+        if not matches:
+            return None
+        used = self._index.approvals if self._index is not None else set()
+        fresh = [ap for ap in matches if ap["id"] not in used]
+        return (fresh or matches)[-1]
+
     def revocation_statements(self) -> list:
         return self._lines(self._revocation_path)
 
@@ -406,6 +446,9 @@ class PolicyService:
         sub, act, res = request["subject"], request["action"], request["resource"]
         ctx = request.get("context", {})
         body["parties"]["agent"] = sub["id"]
+        if isinstance(ctx.get("call_id"), str) and 0 < len(ctx["call_id"]) <= 128:
+            # The caller's own id for the call (for example Claude Code's tool_use_id).
+            body["call_id"] = ctx["call_id"]
         body["request"] = {"subject": {"type": sub["type"], "id": sub["id"]}, "action": {"name": act["name"]},
                            "resource": {"type": res["type"], "id": res["id"]}}
         approvers = list(self._trust["approvers"])
@@ -454,7 +497,7 @@ class PolicyService:
 
         binding = {"sub": sub["id"], "act": act["name"], "res": f"{res['type']}:{res['id']}",
                    "args": body["args_digest"]}
-        approval = ctx.get("approval")
+        approval = ctx.get("approval") or self._stored_approval(binding)
         if approval is None:
             body["access_request"] = {"expires_at": _iso(now + self._approval_ttl), "binding": binding,
                                       "evaluation_id": body["id"]}
@@ -532,6 +575,13 @@ class PolicyService:
         elif self._log_actions:
             out["entry"] = self._log_entry(*args)
         return out
+
+    def after_call(self, call_id: str, outcome: str = "committed", result=None) -> Optional[dict]:
+        """``after_action`` for the open decision whose ``call_id`` is the caller's
+        id; for hosts where the effect arrives in another process (hooks)."""
+        with config.storage_transaction():
+            dec = next((d for d in self._sync().open.values() if d.get("call_id") == call_id), None)
+        return None if dec is None else self.after_action(dec["id"], outcome, result=result)
 
     def _entries(self):
         if self._queue is None:
@@ -615,3 +665,31 @@ class _Index:
             if dec is not None and rec.get("outcome") == "not_run":
                 for ch in dec.get("charges", []):
                     self.spent[ch["jti"]] -= ch["value"]
+
+
+# Policy surfaces themselves are never gated (they are how approvals arrive).
+EXEMPT_TOOLS = {"evaluate_action", "record_action_effect", "verify_decision_log", "verify_delegation_chain",
+                "submit_revocation", "submit_approval"}
+
+
+def guard_from_env() -> Optional[PolicyService]:
+    """The shared check for the MCP server, REST API and CLI, or None.
+
+    Active when enforcement is on (``ATTESTIX_POLICY_MODE=enforce``), when a
+    policy file is configured (``ATTESTIX_POLICY_FILE``, record-only unless it
+    or the instance enforces), or with ``ATTESTIX_POLICY_GUARD=1``. With none
+    of them set, nothing is gated and nothing changes.
+    """
+    if not (os.environ.get("ATTESTIX_POLICY_MODE") == "enforce" or os.environ.get("ATTESTIX_POLICY_FILE")
+            or os.environ.get("ATTESTIX_POLICY_GUARD") == "1"):
+        return None
+    from attestix.services.cache import get_service
+    return get_service(PolicyService)
+
+
+def guarded_call(guard: PolicyService, subject: str, tool: str, args: dict, *, resource_type: str = "tool",
+                 delegation: Optional[str] = None, context: Optional[dict] = None) -> Decision:
+    """One gated call for the transports: the request for ``tool`` with ``args``."""
+    req = tool_request(subject, tool, args, resource_type=resource_type, delegation=delegation)
+    req["context"].update(context or {})
+    return guard.before_action(req)

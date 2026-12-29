@@ -10,6 +10,7 @@ agent cards, and blockchain anchoring.
 
 import hmac
 import ipaddress
+import hashlib
 import os
 import time
 import logging
@@ -372,6 +373,56 @@ async def _reject_duplicate_json_keys(request: Request):
             raise HTTPException(status_code=400, detail="Invalid JSON or duplicate key")
 
 
+_UNGATED_PREFIXES = ("/access/v1/", "/v1/policy/", "/v1/delegation-chains/")
+
+
+async def _policy_guard(request: Request):
+    """Runtime enforcement for REST: each route call passes the pre-action check.
+
+    Off unless enforcement, a policy file or ATTESTIX_POLICY_GUARD=1 is set.
+    The agent is the X-Attestix-Agent header (self-asserted unless a
+    delegation in X-Attestix-Delegation binds it), else ATTESTIX_GUARD_SUBJECT.
+    """
+    from attestix.services.policy_service import guard_from_env, guarded_call
+    path = request.url.path
+    if path in APIKeyMiddleware.OPEN_PATHS or path.startswith(_UNGATED_PREFIXES):
+        return
+    guard = guard_from_env()
+    if guard is None:
+        return
+    route = request.scope.get("route")
+    body = await request.body()
+    try:
+        parsed = strict_json_loads(body) if body else {}
+    except ValueError:
+        parsed = None
+    args = {"path": dict(request.path_params), "query": dict(request.query_params),
+            "body": parsed if parsed is not None else {"raw_sha256": hashlib.sha256(body).hexdigest()}}
+    decision = guarded_call(guard, request.headers.get("X-Attestix-Agent")
+                            or os.environ.get("ATTESTIX_GUARD_SUBJECT", "rest-client"),
+                            getattr(route, "name", path), args, resource_type="rest",
+                            delegation=request.headers.get("X-Attestix-Delegation"))
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.response)
+    request.state.attestix_decision = decision
+
+
+class PolicyEffectMiddleware(BaseHTTPMiddleware):
+    """Records the effect of a gated REST call once the route has answered."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        decision = getattr(request.state, "attestix_decision", None)
+        if decision is not None:
+            from attestix.services.policy_service import guard_from_env
+            guard = guard_from_env()
+            if guard is not None:
+                outcome = "committed" if response.status_code < 400 else (
+                    "not_run" if response.status_code < 500 else "unknown")
+                guard.after_action(decision, outcome)
+        return response
+
+
 app = FastAPI(
     title="Attestix API",
     description=(
@@ -382,10 +433,13 @@ app = FastAPI(
     ),
     version=__version__,
     lifespan=lifespan,
-    dependencies=[Depends(_reject_duplicate_json_keys)],
+    dependencies=[Depends(_reject_duplicate_json_keys), Depends(_policy_guard)],
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+# Innermost: records the effect of a call the pre-action check let through.
+app.add_middleware(PolicyEffectMiddleware)
 
 # CORS - allow all origins in dev, restrict via env in production
 allowed_origins = os.environ.get("CORS_ORIGINS", "*").split(",")

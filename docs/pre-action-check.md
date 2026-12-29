@@ -28,6 +28,26 @@ result = send_payment(**args)
 guard.after_action(decision, "committed", result=result)   # or "not_run", "unknown"
 ```
 
+## Runtime enforcement on every surface
+
+The same `PolicyService.before_action` runs before every call on each surface below. With enforcement on, it blocks `deny` and `ask`. Attestix's own MCP server, REST API and CLI are gated when `ATTESTIX_POLICY_MODE=enforce` or `ATTESTIX_POLICY_FILE` is set (or `ATTESTIX_POLICY_GUARD=1` for record-only gating). With none set, nothing is gated and behaviour is as before. The policy surfaces themselves (evaluation, approvals, effects, chain verify) are never gated.
+
+| Surface | How a call is gated | Agent id | Refusal | Handing back an approval |
+|---|---|---|---|---|
+| Python library | `guard.before_action(tool_request(...))` | the caller's | `Decision.allowed` false | `context.approval`, or `guard.add_approval(...)` |
+| Attestix MCP server | every tool wrapped at start | `ATTESTIX_GUARD_SUBJECT` (default `mcp-client`) | tool error carrying the AuthZEN response | `submit_approval` tool |
+| MCP Guard proxy, in front of any MCP server (FastMCP, legacy2mcp, others; stdio or streamable HTTP) | `attestix guard-proxy [--subject ID] -- CMD...` or `--url URL` | `--subject` | tool error | `attestix_submit_approval` tool |
+| REST | app dependency on every route; the effect is recorded after the response | `X-Attestix-Agent` header, else `ATTESTIX_GUARD_SUBJECT` | HTTP 403 with the AuthZEN response | `POST /v1/policy/approvals` |
+| CLI | every command except `authz`, `chain`, `mcp`, `guard-proxy` | `ATTESTIX_GUARD_SUBJECT` (default `cli-user`) | exit 3 (deny) or 4 (ask), AuthZEN response on stderr | `attestix authz submit-approval FILE` |
+| LangChain | `AttestixCallback(guard=...)` raises `ActionDenied` before the tool body | `agent_id` | `ActionDenied` | `guard.add_approval(...)` |
+| OpenAI Agents | `function_tool(hook.guarded(fn))` | `agent_id` | `ActionDenied` | `guard.add_approval(...)` |
+| CrewAI | `before_tool_call` hook returns `False` | `agent_id` | blocked | `guard.add_approval(...)` |
+| Attestix Pro, Claude Code hook | `PreToolUse` through the same engine (Pro branch) | `claude-code:<session>` | `permissionDecision` `deny`, or `ask` (Claude Code asks the person) | `attestix authz submit-approval` |
+
+A stored approval covers exactly one call: the same subject, action, resource and arguments, once. `ATTESTIX_GUARD_DELEGATION` (or the `X-Attestix-Delegation` header, or `--delegation`) presents a delegation v2 chain with each call. The constraint set and the budget are then checked as well.
+
+The agent id is the identity the transport knows. Over stdio, a CLI or a single REST API key, that id is configured or self-asserted, so bind it with a delegation chain when it matters. A chain is a bearer token, held by whoever has a copy.
+
 ## Request and response (OpenID AuthZEN 1.0)
 
 The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action` (`name`), `resource` (`type`, `id`), and `context`. Attestix reads `context.args` (the call arguments), `context.delegation` (a delegation v2 token, see [delegation v2](delegation-v2.md)) and `context.approval`. The response is `{"decision": true|false, "context": {...}}`, where `context.outcome` is `allow`, `deny` or `ask`, `context.reason` is the reason code and `context.evaluation_id` is the decision record id. REST serves it at `POST /access/v1/evaluation`.

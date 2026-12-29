@@ -59,6 +59,16 @@ def verify_decisions(svc: PolicyService = Depends(get_policy_service)):
     return svc.verify_log()
 
 
+@router.post("/v1/policy/approvals", status_code=201)
+async def submit_approval(request: Request, svc: PolicyService = Depends(get_policy_service)):
+    """Hand over a signed approval for a call that was answered with ask."""
+    from attestix.auth.crypto import strict_json_loads
+    try:
+        return svc.add_approval(strict_json_loads((await request.body()).decode("utf-8")))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 class ChainVerifyRequest(BaseModel):
     token: str
     root_principals: List[str]

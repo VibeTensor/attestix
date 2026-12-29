@@ -61,6 +61,16 @@ provenance_tools.register(mcp)
 blockchain_tools.register(mcp)
 policy_tools.register(mcp)
 
+# Runtime enforcement: with enforcement on (or a policy file, or
+# ATTESTIX_POLICY_GUARD=1) every tool call passes the pre-action check first.
+from attestix.services.policy_service import guard_from_env  # noqa: E402
+
+_guard = guard_from_env()
+if _guard is not None:
+    from attestix.guard import guard_fastmcp  # noqa: E402
+    print(f"Attestix MCP server: pre-action check on {guard_fastmcp(mcp, _guard)} tools ({_guard.mode})",
+          file=sys.stderr)
+
 print(f"Attestix MCP server loaded: 53 tools registered", file=sys.stderr)
 
 

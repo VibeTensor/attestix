@@ -73,7 +73,8 @@ _OPS = {
     "in": lambda a, b: a in b,
     "glob": lambda a, b: isinstance(a, str) and fnmatch.fnmatchcase(a, b),
 }
-_RULE_KEYS = {"id", "effect", "action", "resource", "subject", "role", "when"}
+_RULE_KEYS = {"id", "effect", "action", "resource", "subject", "role", "when", "unless"}
+_UNLESS_KEYS = {"action", "resource", "subject", "role", "when"}
 _COND_KEYS = {"path", "op", "value"}
 _POLICY_KEYS = {"version", "default", "rules", "mode"}
 _MODES = (None, "enforce", "record_only")
@@ -85,7 +86,9 @@ class RuleEngine(PolicyEngine):
 
     A rule matches on ``action`` (glob on action.name), ``resource`` and
     ``subject`` (globs on ``type:id``), ``role`` (subject.properties.role)
-    and every ``when`` condition (``path``, ``op``, ``value``). A condition
+    and every ``when`` condition (``path``, ``op``, ``value``), unless one of
+    its ``unless`` entries (same fields) matches; this carries Pro's
+    allow-exceptions to deny rules. A condition
     that cannot be evaluated (missing input, wrong type) fails closed: it
     holds for deny and ask rules and does not hold for allow rules.
     """
@@ -111,7 +114,10 @@ class RuleEngine(PolicyEngine):
             for k in ("action", "resource", "subject", "role"):
                 if k in r and not isinstance(r[k], str):
                     raise ValueError(f"policy rule {r['id']}: {k} must be a string")
-            for c in r.get("when", []):
+            for u in r.get("unless", []):
+                if not isinstance(u, dict) or set(u) - _UNLESS_KEYS:
+                    raise ValueError(f"policy rule {r['id']}: an unless entry may hold {sorted(_UNLESS_KEYS)}")
+            for c in r.get("when", []) + [c for u in r.get("unless", []) for c in u.get("when", [])]:
                 if not isinstance(c, dict) or set(c) != _COND_KEYS or c["op"] not in _OPS:
                     raise ValueError(f"policy rule {r['id']}: a condition needs path, op ({', '.join(_OPS)}) and value")
         self._policy = policy
@@ -136,6 +142,12 @@ class RuleEngine(PolicyEngine):
             return fail_closed
 
     def _matches(self, rule: dict, request: dict) -> bool:
+        if not self._fields_match(rule, request, rule["effect"] != "allow"):
+            return False
+        # An exception holds only when it clearly matches, so a deny stays on doubt.
+        return not any(self._fields_match(u, request, False) for u in rule.get("unless", []))
+
+    def _fields_match(self, rule: dict, request: dict, fail_closed: bool) -> bool:
         sub, act, res = request["subject"], request["action"], request["resource"]
         if "action" in rule and not fnmatch.fnmatchcase(act["name"], rule["action"]):
             return False
@@ -145,7 +157,6 @@ class RuleEngine(PolicyEngine):
             return False
         if "role" in rule and (sub.get("properties") or {}).get("role") != rule["role"]:
             return False
-        fail_closed = rule["effect"] != "allow"
         return all(self._holds(c, request, fail_closed) for c in rule.get("when", []))
 
     def evaluate(self, request: dict) -> tuple:
