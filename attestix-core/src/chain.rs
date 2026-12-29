@@ -826,7 +826,7 @@ pub(crate) mod tests {
         let (root_sk, root) = key(1);
         let p_sk = p256::ecdsa::SigningKey::from_slice(&[3u8; 32]).unwrap();
         let mut raw = vec![0x80, 0x24];
-        raw.extend_from_slice(p_sk.verifying_key().to_sec1_point(true).as_bytes());
+        raw.extend_from_slice(p_sk.verifying_key().to_encoded_point(true).as_bytes());
         let agent = format!("did:key:z{}", bs58::encode(raw).into_string());
         let (_, leaf) = key(9);
         let att = json!([{"action": {"name": "pay"}}]);
@@ -845,7 +845,7 @@ pub(crate) mod tests {
             let sig: p256::ecdsa::Signature = p_sk.sign(format!("{h}.{p}").as_bytes());
             format!(
                 "{t1}~{h}.{p}.{}",
-                URL_SAFE_NO_PAD.encode(sig.normalize_s().to_bytes())
+                URL_SAFE_NO_PAD.encode(sig.normalize_s().unwrap_or(sig).to_bytes())
             )
         };
         assert!(verify(&es("ES256"), &[root.clone()], None, NOW, None).is_ok());

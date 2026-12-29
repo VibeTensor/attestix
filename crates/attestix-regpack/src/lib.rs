@@ -113,11 +113,15 @@ impl<'de> Visitor<'de> for StrictVisitor {
 /// Parse with duplicate keys and floats refused, ASCII only.
 pub fn parse(pack_json: &str) -> Result<Value, String> {
     if let Some(pos) = pack_json.bytes().position(|b| b >= 0x80) {
-        return Err(format!("pack must be plain ASCII (non-ASCII byte at offset {pos})"));
+        return Err(format!(
+            "pack must be plain ASCII (non-ASCII byte at offset {pos})"
+        ));
     }
     let mut de = serde_json::Deserializer::from_str(pack_json);
-    let Strict(v) = Strict::deserialize(&mut de).map_err(|e| format!("pack is not valid JSON: {e}"))?;
-    de.end().map_err(|e| format!("trailing data after the pack: {e}"))?;
+    let Strict(v) =
+        Strict::deserialize(&mut de).map_err(|e| format!("pack is not valid JSON: {e}"))?;
+    de.end()
+        .map_err(|e| format!("trailing data after the pack: {e}"))?;
     Ok(v)
 }
 
@@ -165,7 +169,10 @@ fn write_canonical(v: &Value, out: &mut Vec<u8>) {
 }
 
 fn sha256_hex(b: &[u8]) -> String {
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +206,10 @@ impl Ctx {
             None => None,
             Some(Value::String(s)) if !s.trim().is_empty() => {
                 if OWN_WORDS.contains(&k) && says_compliant(s) {
-                    self.err(at, format!("{k} says \"compliant\"; write \"supports evidence for\""));
+                    self.err(
+                        at,
+                        format!("{k} says \"compliant\"; write \"supports evidence for\""),
+                    );
                 }
                 Some(s)
             }
@@ -245,7 +255,12 @@ impl Ctx {
         }
     }
 
-    fn object<'a>(&mut self, at: &str, v: Option<&'a Value>, k: &str) -> Option<&'a Map<String, Value>> {
+    fn object<'a>(
+        &mut self,
+        at: &str,
+        v: Option<&'a Value>,
+        k: &str,
+    ) -> Option<&'a Map<String, Value>> {
         match v {
             None => None,
             Some(Value::Object(m)) => Some(m),
@@ -292,7 +307,9 @@ fn is_slug(s: &str) -> bool {
     !b.is_empty()
         && b.len() <= 64
         && b[0].is_ascii_alphanumeric()
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'.' || *c == b'_')
+        && b.iter().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'.' || *c == b'_'
+        })
 }
 
 fn is_date(s: &str) -> bool {
@@ -306,7 +323,10 @@ fn is_date(s: &str) -> bool {
 
 fn is_semver(s: &str) -> bool {
     let parts: Vec<&str> = s.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// Facts about a valid pack.
@@ -328,8 +348,29 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
     c.keys(
         "pack",
         top,
-        &["schema", "id", "version", "title", "kind", "binding", "jurisdiction", "last_reviewed", "notice", "roles", "sources", "items"],
-        &["scope_note", "copyright", "risk_classes", "conditions", "groups", "tables", "legacy"],
+        &[
+            "schema",
+            "id",
+            "version",
+            "title",
+            "kind",
+            "binding",
+            "jurisdiction",
+            "last_reviewed",
+            "notice",
+            "roles",
+            "sources",
+            "items",
+        ],
+        &[
+            "scope_note",
+            "copyright",
+            "risk_classes",
+            "conditions",
+            "groups",
+            "tables",
+            "legacy",
+        ],
     );
     if top.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
         c.err("pack", format!("schema must be {SCHEMA:?}"));
@@ -340,7 +381,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
     }
     let version = c.text("pack", top, "version").unwrap_or("").to_owned();
     if !version.is_empty() && !is_semver(&version) {
-        c.err("pack", format!("version {version:?} must be MAJOR.MINOR.PATCH"));
+        c.err(
+            "pack",
+            format!("version {version:?} must be MAJOR.MINOR.PATCH"),
+        );
     }
     for k in ["title", "jurisdiction", "notice", "scope_note", "copyright"] {
         c.text("pack", top, k);
@@ -360,7 +404,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
                     c.err("pack", format!("{k} key {name:?} must be a slug"));
                 }
                 if !desc.as_str().is_some_and(|s| !s.trim().is_empty()) {
-                    c.err("pack", format!("{k}.{name} must be a non-empty description"));
+                    c.err(
+                        "pack",
+                        format!("{k}.{name} must be a non-empty description"),
+                    );
                 }
                 out.insert(name.clone());
             }
@@ -371,12 +418,19 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
     let conditions = slug_keys(&mut c, "conditions");
     c.object("pack", top.get("tables"), "tables");
     c.object("pack", top.get("legacy"), "legacy");
-    let risk_classes: BTreeSet<String> = c.strings("pack", top, "risk_classes").into_iter().collect();
+    let risk_classes: BTreeSet<String> =
+        c.strings("pack", top, "risk_classes").into_iter().collect();
 
     let mut groups = BTreeSet::new();
-    for (i, g) in c.array("pack", top.get("groups"), "groups").iter().enumerate() {
+    for (i, g) in c
+        .array("pack", top.get("groups"), "groups")
+        .iter()
+        .enumerate()
+    {
         let at = format!("groups[{i}]");
-        let Some(g) = c.object(&at, Some(g), "group") else { continue };
+        let Some(g) = c.object(&at, Some(g), "group") else {
+            continue;
+        };
         c.keys(&at, g, &["id", "title"], &[]);
         c.text(&at, g, "title");
         if let Some(gid) = c.text(&at, g, "id") {
@@ -394,12 +448,20 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
     }
     for (i, s) in src_list.iter().enumerate() {
         let at = format!("sources[{i}]");
-        let Some(s) = c.object(&at, Some(s), "source") else { continue };
+        let Some(s) = c.object(&at, Some(s), "source") else {
+            continue;
+        };
         c.keys(
             &at,
             s,
             &["id", "title", "publisher", "url", "verification"],
-            &["retrieved", "sha256", "version_date", "note", "verification_method"],
+            &[
+                "retrieved",
+                "sha256",
+                "version_date",
+                "note",
+                "verification_method",
+            ],
         );
         for k in ["title", "publisher", "note", "verification_method"] {
             c.text(&at, s, k);
@@ -409,7 +471,11 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
         c.date(&at, s, "version_date");
         c.date(&at, s, "retrieved");
         if let Some(h) = c.text(&at, s, "sha256") {
-            if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            if h.len() != 64
+                || !h
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
                 c.err(&at, "sha256 must be 64 lowercase hex digits");
             }
         }
@@ -421,7 +487,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
                 }
             }
         } else if !s.contains_key("note") {
-            c.err(&at, "an unverified source needs a note saying what is missing");
+            c.err(
+                &at,
+                "an unverified source needs a note saying what is missing",
+            );
         }
         if let Some(sid) = c.text(&at, s, "id") {
             if sources.insert(sid.to_owned(), verified).is_some() {
@@ -436,13 +505,24 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
     }
     let mut seen = BTreeSet::new();
     for (i, it) in items.iter().enumerate() {
-        let Some(it) = c.object(&format!("items[{i}]"), Some(it), "item") else { continue };
+        let Some(it) = c.object(&format!("items[{i}]"), Some(it), "item") else {
+            continue;
+        };
         let iid = it.get("id").and_then(Value::as_str).unwrap_or("");
         let at = format!("items[{i}] {iid}");
         c.keys(
             &at,
             it,
-            &["id", "title", "citation", "obligation", "evidence", "attestix_cannot", "applicability", "lawyer_review"],
+            &[
+                "id",
+                "title",
+                "citation",
+                "obligation",
+                "evidence",
+                "attestix_cannot",
+                "applicability",
+                "lawyer_review",
+            ],
             &["group", "checks", "lawyer_note", "legacy", "related"],
         );
         if !is_slug(iid) {
@@ -460,7 +540,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
         }
         c.strings(&at, it, "related");
         if c.boolean(&at, it, "lawyer_review") == Some(true) && !it.contains_key("lawyer_note") {
-            c.err(&at, "lawyer_review is true, so lawyer_note must say what to review");
+            c.err(
+                &at,
+                "lawyer_review is true, so lawyer_note must say what to review",
+            );
         }
         if let Some(l) = c.object(&at, it.get("legacy"), "legacy") {
             c.keys(&at, l, &[], &["status"]);
@@ -469,7 +552,12 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
 
         if let Some(cit) = c.object(&at, it.get("citation"), "citation") {
             let cat = format!("{at} citation");
-            c.keys(&cat, cit, &["source", "ref", "verified"], &["title", "url", "note"]);
+            c.keys(
+                &cat,
+                cit,
+                &["source", "ref", "verified"],
+                &["title", "url", "note"],
+            );
             c.text(&cat, cit, "ref");
             c.text(&cat, cit, "title");
             c.text(&cat, cit, "note");
@@ -478,9 +566,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
             match c.text(&cat, cit, "source") {
                 Some(src) => match sources.get(src) {
                     None => c.err(&cat, format!("source {src:?} is not declared in sources")),
-                    Some(false) if verified == Some(true) => {
-                        c.err(&cat, format!("marked verified but source {src:?} is unverified"))
-                    }
+                    Some(false) if verified == Some(true) => c.err(
+                        &cat,
+                        format!("marked verified but source {src:?} is unverified"),
+                    ),
                     _ => {}
                 },
                 None => {}
@@ -490,16 +579,24 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
             }
         }
 
-        for (j, e) in c.array(&at, it.get("evidence"), "evidence").iter().enumerate() {
+        for (j, e) in c
+            .array(&at, it.get("evidence"), "evidence")
+            .iter()
+            .enumerate()
+        {
             let eat = format!("{at} evidence[{j}]");
-            let Some(e) = c.object(&eat, Some(e), "evidence") else { continue };
+            let Some(e) = c.object(&eat, Some(e), "evidence") else {
+                continue;
+            };
             c.keys(&eat, e, &["record", "fields"], &[]);
             record_type(&mut c, &eat, e);
             c.strings(&eat, e, "fields");
         }
         for (j, k) in c.array(&at, it.get("checks"), "checks").iter().enumerate() {
             let kat = format!("{at} checks[{j}]");
-            let Some(k) = c.object(&kat, Some(k), "check") else { continue };
+            let Some(k) = c.object(&kat, Some(k), "check") else {
+                continue;
+            };
             c.keys(&kat, k, &["record"], &["field", "where"]);
             record_type(&mut c, &kat, k);
             c.text(&kat, k, "field");
@@ -512,7 +609,12 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
 
         if let Some(a) = c.object(&at, it.get("applicability"), "applicability") {
             let aat = format!("{at} applicability");
-            c.keys(&aat, a, &["roles", "in_force"], &["risk_classes", "conditions", "in_force_note"]);
+            c.keys(
+                &aat,
+                a,
+                &["roles", "in_force"],
+                &["risk_classes", "conditions", "in_force_note"],
+            );
             c.date(&aat, a, "in_force");
             c.text(&aat, a, "in_force_note");
             let r = c.strings(&aat, a, "roles");
@@ -526,12 +628,18 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
             }
             for x in c.strings(&aat, a, "risk_classes") {
                 if !risk_classes.contains(&x) {
-                    c.err(&aat, format!("risk class {x:?} is not declared in risk_classes"));
+                    c.err(
+                        &aat,
+                        format!("risk class {x:?} is not declared in risk_classes"),
+                    );
                 }
             }
             for x in c.strings(&aat, a, "conditions") {
                 if !conditions.contains(&x) {
-                    c.err(&aat, format!("condition {x:?} is not declared in conditions"));
+                    c.err(
+                        &aat,
+                        format!("condition {x:?} is not declared in conditions"),
+                    );
                 }
             }
         }
@@ -554,7 +662,10 @@ pub fn validate(pack_json: &str) -> Result<Summary, Vec<String>> {
 fn record_type(c: &mut Ctx, at: &str, m: &Map<String, Value>) {
     if let Some(r) = c.text(at, m, "record") {
         if !RECORD_TYPES.contains(&r) {
-            c.err(at, format!("record {r:?} is not an Attestix record type {RECORD_TYPES:?}"));
+            c.err(
+                at,
+                format!("record {r:?} is not an Attestix record type {RECORD_TYPES:?}"),
+            );
         }
     }
 }
@@ -571,10 +682,14 @@ pub fn verify(pack_json: &str, envelope_json: &str, public_key: &[u8]) -> Result
     let payload = signing_payload(pack_json)?;
     let (ptype, signed) = attestix_core::verify::dsse_verify(envelope_json, public_key)?;
     if ptype != PAYLOAD_TYPE {
-        return Err(format!("envelope payloadType is {ptype:?}, expected {PAYLOAD_TYPE:?}"));
+        return Err(format!(
+            "envelope payloadType is {ptype:?}, expected {PAYLOAD_TYPE:?}"
+        ));
     }
     if signed != payload {
-        return Err("signature is for different pack content (the pack was changed after signing)".into());
+        return Err(
+            "signature is for different pack content (the pack was changed after signing)".into(),
+        );
     }
     Ok(sha256_hex(&payload))
 }
@@ -670,12 +785,17 @@ mod tests {
     #[test]
     fn rejects_shape_problems() {
         let mut v = pack();
-        v["items"][0].as_object_mut().unwrap().remove("attestix_cannot");
+        v["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("attestix_cannot");
         assert!(errs(&v)[0].contains("attestix_cannot"));
 
         let mut v = pack();
         v["items"][0]["citation"]["source"] = json!("nowhere");
-        assert!(errs(&v).iter().any(|e| e.contains("not declared in sources")));
+        assert!(errs(&v)
+            .iter()
+            .any(|e| e.contains("not declared in sources")));
 
         let mut v = pack();
         v["items"][0]["citation"]["source"] = json!("sec");
@@ -683,7 +803,9 @@ mod tests {
 
         let mut v = pack();
         v["items"][0]["checks"][0]["record"] = json!("spreadsheet");
-        assert!(errs(&v).iter().any(|e| e.contains("not an Attestix record type")));
+        assert!(errs(&v)
+            .iter()
+            .any(|e| e.contains("not an Attestix record type")));
 
         let mut v = pack();
         v["items"][0]["applicability"]["roles"] = json!(["importer"]);
@@ -719,12 +841,17 @@ mod tests {
     fn refuses_non_ascii_duplicates_and_floats() {
         let s = pack().to_string();
         assert!(validate(&s.replacen("Test", "T\u{e9}st", 1)).unwrap_err()[0].contains("ASCII"));
-        assert!(validate(&s.replacen("{", "{\"id\":\"x\",", 1)).unwrap_err()[0].contains("duplicate key"));
+        assert!(
+            validate(&s.replacen("{", "{\"id\":\"x\",", 1)).unwrap_err()[0]
+                .contains("duplicate key")
+        );
         assert!(validate(&s.replacen("{", "{\"n\":1.5,", 1)).unwrap_err()[0].contains("floats"));
     }
 
     fn envelope(sk: &SigningKey, ptype: &str, payload: &[u8]) -> String {
-        let sig = sk.sign(&attestix_core::verify::pae(ptype, payload)).to_bytes();
+        let sig = sk
+            .sign(&attestix_core::verify::pae(ptype, payload))
+            .to_bytes();
         json!({"payloadType": ptype, "payload": STANDARD.encode(payload),
                "signatures": [{"keyid": "k", "sig": STANDARD.encode(sig)}]})
         .to_string()
@@ -744,11 +871,17 @@ mod tests {
         assert!(verify(&pretty, &env, &pk).is_ok());
         let mut changed = pack();
         changed["items"][0]["obligation"] = json!("Something else.");
-        assert!(verify(&changed.to_string(), &env, &pk).unwrap_err().contains("changed after signing"));
+        assert!(verify(&changed.to_string(), &env, &pk)
+            .unwrap_err()
+            .contains("changed after signing"));
 
-        let other = SigningKey::generate(&mut rand::rngs::OsRng).verifying_key().to_bytes();
+        let other = SigningKey::generate(&mut rand::rngs::OsRng)
+            .verifying_key()
+            .to_bytes();
         assert!(verify(&p, &env, &other).is_err());
         let wrong_type = envelope(&sk, "application/json", &signing_payload(&p).unwrap());
-        assert!(verify(&p, &wrong_type, &pk).unwrap_err().contains("payloadType"));
+        assert!(verify(&p, &wrong_type, &pk)
+            .unwrap_err()
+            .contains("payloadType"));
     }
 }

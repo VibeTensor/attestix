@@ -6,8 +6,8 @@ pub mod chain;
 pub mod decision;
 pub mod merkle;
 pub mod privacy;
-pub mod strict;
 pub mod sig;
+pub mod strict;
 pub mod verify;
 
 #[cfg(feature = "python")]
