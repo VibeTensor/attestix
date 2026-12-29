@@ -29,6 +29,9 @@ from attestix.audit import checkpoint as cp
 from attestix.audit import privacy
 
 BUILTIN = ("none", "witness", "rfc3161", "evm")
+#: Native providers compiled in only by a cargo feature of attestix-core (crates/attestix-py).
+#: Their receipts are plain evm receipts, so verifying never needs them.
+OPTIONAL_NATIVE = ("erc4337",)
 CONFIG_ENV = "ATTESTIX_ANCHORING_CONFIG"
 ENTRY_POINT_GROUP = "attestix.anchor_providers"
 _CONFIG_KEYS = {"anchoring", "provider", "verify"}
@@ -37,7 +40,7 @@ _TRUST_VERIFY_KEYS = ("policy", "at_least", "require", "interval")
 CHECKPOINT_TYPE = "attestix.anchor-checkpoint/v1"
 RECEIPT_TYPE = "attestix.anchor-receipt/v1"
 #: Plugin names that would shadow a built-in, the legacy reader or a native trust section.
-_RESERVED = set(BUILTIN) | set(_TRUST_KEYS) | {"legacy_eas"}
+_RESERVED = set(BUILTIN) | set(OPTIONAL_NATIVE) | set(_TRUST_KEYS) | {"legacy_eas"}
 #: Same caps as the native strict parser (attestix-anchor receipt.rs MAX_INPUT).
 MAX_RECEIPT = 256 * 1024
 #: The native verifier's answer once strict parse, root, log key and inclusion
@@ -72,7 +75,13 @@ def _native():
     return anchor
 
 
+def _is_native(kind) -> bool:
+    return kind in BUILTIN or (kind in OPTIONAL_NATIVE and kind in getattr(_native(), "BUILTIN", ()))
+
+
 def _plugin(kind: str):
+    if kind in OPTIONAL_NATIVE:
+        raise ValueError(f"anchor provider type {kind!r} is not in this attestix-core build (build it with the {kind} feature)")
     if kind in _RESERVED:
         raise ValueError(f"anchor provider type {kind!r} is reserved (no {ENTRY_POINT_GROUP} entry point may use it)")
     eps = [ep for ep in metadata.entry_points(group=ENTRY_POINT_GROUP) if ep.name == kind]
@@ -238,7 +247,7 @@ def publish(bundle: dict, cfg: Optional[dict] = None) -> List[dict]:
         table = cfg.get("provider", {}).get(name, {})
         kind = table.get("type")
         try:
-            if kind in BUILTIN:
+            if _is_native(kind):
                 out = _native().publish(name, _dumps(table), json.dumps(bundle), journal_path(cfg))
                 results.append(json.loads(out))
             else:
@@ -256,7 +265,7 @@ def refresh(receipt: dict, cfg: Optional[dict] = None) -> dict:
     cfg = load_config() if cfg is None else cfg
     name = receipt.get("instance", "")
     table = cfg.get("provider", {}).get(name)
-    if table is None or table.get("type") not in BUILTIN:
+    if table is None or not _is_native(table.get("type")):
         return _fail(name, receipt.get("provider"), "provider is not configured here", "retryable")
     try:
         return json.loads(_native().refresh(name, _dumps(table), json.dumps(receipt), journal_path(cfg)))
