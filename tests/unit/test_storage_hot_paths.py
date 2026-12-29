@@ -192,3 +192,35 @@ def test_status_index_is_never_given_out_twice(tmp_attestix, monkeypatch):
     a = first["credentialStatus"]["statusListIndex"]
     b = second["credentialStatus"]["statusListIndex"]
     assert a != b
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock path (Windows uses filelock)")
+def test_lock_fds_stay_bounded_and_held_locks_survive(tmp_path):
+    # Added on release/0.7.0: the per-directory lock fd cache had no bound, so a
+    # process that used many data directories (the full suite) ran out of fds.
+    from attestix.storage import file_repository as fr
+
+    def open_fds():
+        return len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+
+    held_path = str(tmp_path / "held.lock")
+    before = open_fds()
+    with fr._THREAD_LOCK, fr._flock(held_path):
+        held_fd = fr._FLOCK_FDS[(os.getpid(), held_path)]
+        for i in range(fr._FLOCK_MAX * 3):
+            with fr._flock(str(tmp_path / f"d{i}.lock")):
+                pass
+        # The held lock's fd was never closed, so its lock is still ours.
+        assert fr._FLOCK_FDS[(os.getpid(), held_path)] == held_fd
+        os.fstat(held_fd)
+        probe = os.open(held_path, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                import fcntl
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(probe)
+    mine = [s for s in fr._FLOCK_FDS if s[0] == os.getpid()]
+    assert len(mine) <= fr._FLOCK_MAX
+    if before is not None:
+        assert open_fds() - before <= fr._FLOCK_MAX

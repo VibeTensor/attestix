@@ -184,6 +184,12 @@ except ImportError:  # Windows: filelock (msvcrt) instead of flock
     fcntl = None
 
 _FLOCK_FDS: Dict[Tuple[int, str], int] = {}
+#: Lock fds this process keeps open (least recently used first). One per data
+#: directory used; a process that opens many directories (tests, a host serving
+#: several data dirs) closes the oldest idle ones instead of running out of fds.
+#: ponytail: fixed bound; make it a setting if a host needs more hot data dirs.
+_FLOCK_MAX = 64
+_FLOCK_HELD: Dict[Tuple[int, str], int] = {}
 #: WAL files this thread wrote and must fsync before its outermost storage
 #: transaction returns: the fsync runs after the lock is released, so writers
 #: never wait for each other's fsyncs (several fsyncs can be in flight).
@@ -200,14 +206,25 @@ def _flock(lock_path: str):
         with FileLock(lock_path, timeout=30):
             yield
         return
-    slot = (os.getpid(), lock_path)
-    fd = _FLOCK_FDS.get(slot)
+    pid = os.getpid()
+    slot = (pid, lock_path)
+    fd = _FLOCK_FDS.pop(slot, None)
     if fd is None:
-        fd = _FLOCK_FDS[slot] = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    _FLOCK_FDS[slot] = fd  # most recently used last
+    # Callers hold _THREAD_LOCK, so the table is not changed concurrently. Only
+    # this process's idle fds are closed: closing a held one would drop its lock.
+    idle = [s for s in _FLOCK_FDS if s[0] == pid and s != slot and not _FLOCK_HELD.get(s)]
+    for s in idle[: max(0, len(_FLOCK_FDS) - _FLOCK_MAX)]:
+        os.close(_FLOCK_FDS.pop(s))
     fcntl.flock(fd, fcntl.LOCK_EX)
+    _FLOCK_HELD[slot] = _FLOCK_HELD.get(slot, 0) + 1
     try:
         yield
     finally:
+        _FLOCK_HELD[slot] -= 1
+        if not _FLOCK_HELD[slot]:
+            del _FLOCK_HELD[slot]
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
