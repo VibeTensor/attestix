@@ -102,7 +102,6 @@ _BASE_TERMS = frozenset((
     "VerifiableCredential VerifiablePresentation _sd _sd_alg aud cnf description digestMultibase "
     "digestSRI exp iat id iss jku kid mediaType name nbf sub type x5u"
 ).split())
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
 _DATETIME_STAMP = re.compile(r"-?\d{4,}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 _SRI = re.compile(r"sha(256|384|512)-[A-Za-z0-9+/]+={0,2}")
 _MULTIBASE = re.compile(r"u[A-Za-z0-9_-]+|z[1-9A-HJ-NP-Za-km-z]+")
@@ -110,8 +109,15 @@ _MISSING = object()
 _TYPED_ENTRIES = ("credentialStatus", "credentialSchema", "refreshService", "termsOfUse", "evidence")
 
 
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+
+
 def _is_url(value) -> bool:
-    return isinstance(value, str) and bool(_URL.fullmatch(value))
+    """scheme ":" non-empty rest, no whitespace; linear time on any input."""
+    if not isinstance(value, str) or len(value) > 8192 or any(c.isspace() for c in value):
+        return False
+    scheme, sep, rest = value.partition(":")
+    return bool(sep and rest and _SCHEME.fullmatch(scheme))
 
 
 def _as_list(value) -> list:
@@ -1079,7 +1085,9 @@ class CredentialService:
             try:
                 lists[url] = self.status_list_credential(url=url)
             except (ValueError, TypeError) as e:
-                reason = f"this instance's status list for {url!r} cannot be built: {e}"
+                # The detail goes to the server log, not to the (possibly remote) caller.
+                logger.warning("own status list for %r cannot be built: %s", url, e)
+                reason = f"this instance's status list for {url!r} cannot be built"
                 checks["status_list_valid"] = False
         if url in lists:
             try:
