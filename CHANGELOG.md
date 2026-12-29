@@ -4,7 +4,7 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.6.1] - RELEASE_DATE
+## [0.6.1] - 2026-12-29
 
 Patch release. Security fixes are described in the advisories published with the release.
 
