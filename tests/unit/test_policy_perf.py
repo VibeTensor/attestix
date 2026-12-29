@@ -65,3 +65,36 @@ def test_failed_fsync_refuses_the_call_when_enforcing(monkeypatch):
     monkeypatch.setattr(os, "fsync", boom)
     d = svc.before_action(REQ)
     assert not d.allowed and d.reason_code == "record_write_failed"
+
+
+CRASH = r"""
+import json, os, sys, time
+from attestix.services.policy_engines import RuleEngine
+from attestix.services.policy_service import PolicyService, tool_request
+rules = {"version": "p", "default": "deny", "rules": [{"id": "ok", "effect": "allow", "action": "files.read"}]}
+real = PolicyService._log_entry
+PolicyService._log_entry = staticmethod(lambda *a: (time.sleep(2), real(*a)))  # a slow writer
+svc = PolicyService(RuleEngine(rules), mode="enforce", log_actions="background")
+for _ in range(5):
+    svc.after_action(svc.before_action(tool_request("agent-1", "files.read", {})), "committed")
+print(json.dumps({"operator": svc.operator_did, "log": str(svc.log_path)}), flush=True)
+os._exit(0)  # crash: no atexit flush
+"""
+
+
+def test_background_entries_can_be_lost_on_crash_but_the_signed_log_is_complete(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+    import attestix_core
+    data = tmp_path / "crash"
+    data.mkdir()
+    env = dict(os.environ, ATTESTIX_DATA_DIR=str(data))
+    out = subprocess.run([sys.executable, "-c", CRASH], env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    info = json.loads(out.stdout.strip().splitlines()[-1])
+    log = json.loads(attestix_core.decision_log_verify(open(info["log"]).read(), [info["operator"]]))
+    assert log["valid"] and log["effects"] == 5 and log["pending"] == []
+    written = sum(p.read_text().count('"entry_version"') for p in data.glob("provenance*"))
+    assert written == 0  # the queued entries v2 were lost with the process, as documented

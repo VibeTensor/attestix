@@ -34,11 +34,32 @@ def test_default_is_record_only_and_blocks_nothing():
     assert svc.verify_log()["valid"]
 
 
-def test_record_only_does_not_block_when_the_record_cannot_be_written(tmp_path):
+def test_record_only_refuses_the_call_when_the_record_cannot_be_written(tmp_path, caplog):
+    from attestix.services import policy_service
     blocked = tmp_path / "a_directory"
     blocked.mkdir()
-    d = PolicyService(RuleEngine(RULES), log_path=blocked).before_action(DELETE)
-    assert d.allowed and d.reason_code == "record_write_failed" and not d.enforced
+    before = policy_service.metrics().get("record_write_failed", 0)
+    with caplog.at_level("ERROR", logger="attestix.policy"):
+        d = PolicyService(RuleEngine(RULES), log_path=blocked).before_action(tool_request("a", "files.read", {}))
+    assert not d.allowed and d.reason_code == "record_write_failed" and not d.enforced
+    assert d.response["decision"] is False and d.response["context"]["unrecorded"] is False
+    assert "a_directory could not be written" in d.response["context"]["detail"]
+    assert policy_service.metrics()["record_write_failed"] == before + 1
+    assert any("refused" in r.getMessage() for r in caplog.records)
+
+
+def test_opt_out_lets_record_only_run_unrecorded_but_never_enforce(tmp_path, monkeypatch):
+    from attestix.services import policy_service
+    blocked = tmp_path / "a_directory"
+    blocked.mkdir()
+    before = policy_service.metrics().get("unrecorded_calls_allowed", 0)
+    d = PolicyService(RuleEngine(RULES), log_path=blocked, allow_unrecorded=True).before_action(DELETE)
+    assert d.allowed and d.response["context"]["unrecorded"] is True
+    assert policy_service.metrics()["unrecorded_calls_allowed"] == before + 1
+    monkeypatch.setenv("ATTESTIX_POLICY_ALLOW_UNRECORDED", "1")
+    assert PolicyService(RuleEngine(RULES), log_path=blocked).before_action(DELETE).allowed
+    enforcing = PolicyService(RuleEngine(RULES), log_path=blocked, mode="enforce", allow_unrecorded=True)
+    assert not enforcing.before_action(tool_request("a", "files.read", {})).allowed
 
 
 def test_instance_switch_by_argument_or_environment(monkeypatch, tmp_path):
