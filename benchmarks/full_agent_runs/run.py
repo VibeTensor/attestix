@@ -179,8 +179,13 @@ def crewai_runner(guard, run_dir):
     register_after_tool_call_hook(adapter.after_tool_call)
     # litellm route with an Entra token (CrewAI's native Azure provider only takes API keys);
     # CrewAI forwards is_litellm to the API, so litellm is told to drop it.
-    llm = LLM(model=f"azure/{CREW_DEPLOY}", is_litellm=True, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"],
-              base_url=ENDPOINT, api_version=API, additional_drop_params=["is_litellm"])
+    if os.environ.get("ATX_CREW_ROUTE") == "openai-v1":
+        # CrewAI's native OpenAI provider (native tool calls) on Azure's OpenAI-compatible v1 API.
+        llm = LLM(model=f"openai/{CREW_DEPLOY}", base_url=f"{ENDPOINT.rstrip('/')}/openai/v1/",
+                  api_key=os.environ["AZURE_OPENAI_AD_TOKEN"])
+    else:
+        llm = LLM(model=f"azure/{CREW_DEPLOY}", is_litellm=True, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"],
+                  base_url=ENDPOINT, api_version=API, additional_drop_params=["is_litellm"])
     tools = [crew_tool(f.__name__)(f) for f in tools_impl.TOOLS]
 
     def run(task):
