@@ -30,7 +30,7 @@ CREATE = keccak(text="createAccount(address,uint256)")[:4]
 CAPS = {"": (1000, 1000), "daily1": (1000, 1), "global1": (1, 1000)}
 USED = {}
 # Valid shape (low s, v = 28) so ECDSA.recover returns an address during estimation.
-DUMMY_SIG = bytes.fromhex("ff" * 15 + "f0" + "00" * 15 + "07" + "aa" * 32 + "1c")
+DUMMY_SIG = bytes.fromhex("f" * 31 + "0" * 33 + "7" + "a" * 63 + "1c")
 
 
 def rpc(method, params):
@@ -113,7 +113,9 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             op, ep, chain, _ctx = req["params"]
             check(op, ep, chain)
-            until = int(time.time()) + 600
+            # Chain time plus a day: parallel tests mine 1000 blocks (anvil_mine), which moves
+            # chain time ahead and would expire a short window under another test's op.
+            until = int(rpc("eth_getBlockByNumber", ["latest", False])["timestamp"], 16) + 86_400
             if req["method"] == "pm_getPaymasterStubData":
                 result = {"paymaster": PM, "paymasterData": "0x" + (w(until) + w(0) + DUMMY_SIG).hex(),
                           "paymasterVerificationGasLimit": hex(100_000), "paymasterPostOpGasLimit": "0x1", "isFinal": False}

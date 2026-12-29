@@ -1218,8 +1218,12 @@ mod aa {
             ))
         );
         let sender = format!("0x{:0>64}", account.trim_start_matches("0x"));
-        rpc(&env("AA_RPC"), "eth_getLogs", json!([{"fromBlock": "0x0", "toBlock": "latest", "address": ENTRY_POINT,
-                                                     "topics": [topic, null, sender]}]))
+        rpc(
+            &env("AA_RPC"),
+            "eth_getLogs",
+            json!([{"fromBlock": "0x0", "toBlock": "latest", "address": ENTRY_POINT,
+                                                     "topics": [topic, null, sender]}]),
+        )
         .as_array()
         .unwrap()
         .len()
@@ -1381,8 +1385,20 @@ mod aa {
         // Paymaster caps: the second sponsorship under each policy is refused.
         let run = hex::encode(&rand32()[..4]);
         for (policy, what) in [("daily1", "daily cap"), ("global1", "global cap")] {
-            let c = cfg(&key, salt, &b, Some(&format!("{pm}/{policy}/{run}")), json!({}));
-            published(&publish_json("aa", &c, &log.tick(), &mut MemJournal::default()));
+            let c = cfg(
+                &key,
+                salt,
+                &b,
+                Some(&format!("{pm}/{policy}/{run}")),
+                json!({}),
+            );
+            let first = published(&publish_json(
+                "aa",
+                &c,
+                &log.tick(),
+                &mut MemJournal::default(),
+            ));
+            assert_eq!(first.status, "final", "{policy}");
             let out = publish_json("aa", &c, &log.tick(), &mut MemJournal::default());
             assert!(out["detail"].as_str().unwrap_or("").contains(what), "{out}");
         }
@@ -1390,12 +1406,19 @@ mod aa {
         // Local budgets, as for evm: anchors per day and worst-case fee per day.
         let mut j = MemJournal::default();
         let c = cfg(&key, salt, &b, Some(&pm), json!({"max_anchors_per_day": 1}));
-        published(&publish_json("aa", &c, &log.tick(), &mut j));
         assert_eq!(
-            publish_json("aa", &c, &log.tick(), &mut j)["error"],
-            "budget_exceeded"
+            published(&publish_json("aa", &c, &log.tick(), &mut j)).status,
+            "final"
         );
-        let tight = cfg(&key, salt, &b, Some(&pm), json!({"max_fee_per_day_wei": "1000"}));
+        let out = publish_json("aa", &c, &log.tick(), &mut j);
+        assert_eq!(out["error"], "budget_exceeded", "{out}");
+        let tight = cfg(
+            &key,
+            salt,
+            &b,
+            Some(&pm),
+            json!({"max_fee_per_day_wei": "1000"}),
+        );
         assert_eq!(
             publish_json("aa", &tight, &log.tick(), &mut MemJournal::default())["error"],
             "budget_exceeded"
@@ -1423,8 +1446,15 @@ mod aa {
         let first = publish_json("aa", &c, &rec, &mut j);
         assert_eq!(first["error"], "unknown", "{first}");
         assert_eq!(j.entries.last().unwrap().state, State::Submitted);
-        assert_eq!(published(&publish_json("aa", &c, &rec, &mut j)).status, "final");
-        assert_eq!(ops_of(&acct), 1, "a timeout after submit must not make a second op");
+        assert_eq!(
+            published(&publish_json("aa", &c, &rec, &mut j)).status,
+            "final"
+        );
+        assert_eq!(
+            ops_of(&acct),
+            1,
+            "a timeout after submit must not make a second op"
+        );
     }
 
     #[test]

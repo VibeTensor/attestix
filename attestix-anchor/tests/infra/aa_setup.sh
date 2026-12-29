@@ -45,9 +45,13 @@ created() { python3 -c 'import json,sys; print(json.load(sys.stdin)["contractAdd
 deploy() { cast send --rpc-url $A --private-key $DEV --create "$1" --json | created; }
 
 # EntryPoint at the canonical address: deploy, then copy its runtime code and the
-# few storage slots its constructor set. Its SenderCreator stays where it was made.
+# few storage slots its constructor set. Its SenderCreator (made by the constructor)
+# is also copied to the canonical v0.7 SenderCreator address, which bundlers assume
+# when they override the EntryPoint code for simulation.
 TMP=$(deploy "$(bc EntryPoint)")
 cast rpc --rpc-url $A anvil_setCode $EP "$(cast code --rpc-url $A $TMP)" > /dev/null
+cast rpc --rpc-url $A anvil_setCode 0xEFC2c1444eBCC4Db75e7613d20C6a62fF67A167C \
+  "$(cast code --rpc-url $A $(cast compute-address $TMP --nonce 1 | awk '{print $NF}'))" > /dev/null
 for s in 0 1 2 3 4; do
   cast rpc --rpc-url $A anvil_setStorageAt $EP $(cast to-uint256 $s) "$(cast storage --rpc-url $A $TMP $s)" > /dev/null
 done
