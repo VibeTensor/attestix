@@ -27,7 +27,18 @@ def test_per_call_cost_does_not_grow_with_the_log():
         svc.after_action(svc.before_action(REQ), "committed")
     large = _median_call(svc)  # log now holds about 1,300 records
     assert len(svc.records()) > 1200
-    assert large < 2.0 * small + 0.002, (small, large)
+    # Deterministic: a call parses only the records it appends, not the log.
+    from attestix.services import policy_service
+    seen = []
+    real_add = policy_service._Index.add
+    policy_service._Index.add = lambda self, rec, raw: (seen.append(1), real_add(self, rec, raw))[1]
+    try:
+        svc.after_action(svc.before_action(REQ), "committed")
+    finally:
+        policy_service._Index.add = real_add
+    assert len(seen) == 2, len(seen)
+    # Loose wall-clock bound only (shared hosts are noisy); O(n) re-reads were about 8x.
+    assert large < 5.0 * small + 0.005, (small, large)
     # A second instance (another worker) picks up the same log and state.
     other = PolicyService(RuleEngine(RULES), mode="enforce", log_actions=False)
     d = other.before_action(REQ)
