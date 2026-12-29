@@ -423,6 +423,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_state_file_is_still_refused() {
+        // A serving witness must not start from an emptied state file: that
+        // would let it accept a checkpoint older than one it already cosigned.
+        let dir = std::env::temp_dir().join(format!("atx-witness-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("w.state");
+        std::fs::write(&state, "").unwrap();
+        let state = state.to_string_lossy().into_owned();
+        assert!(WitnessService::new([7u8; 32], "witness.test", vec![], &state, "unused.log").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn state_is_replaced_and_reloaded() {
         let dir = std::env::temp_dir().join(format!("atx-witness-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
