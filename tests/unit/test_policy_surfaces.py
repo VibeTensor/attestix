@@ -53,7 +53,9 @@ def test_mcp_tools(rules_file):
     req = tool_request("agent-1", "files.read", {"path": "x"})
     resp = json.loads(asyncio.run(mcp.tools["evaluate_action"](json.dumps(req))))
     assert resp["decision"] is True
-    eff = json.loads(asyncio.run(mcp.tools["record_action_effect"](resp["context"]["evaluation_id"], "committed")))
+    # 0.7.0 review R5: the effect needs the decision's effect_token.
+    eff = json.loads(asyncio.run(mcp.tools["record_action_effect"](resp["context"]["evaluation_id"],
+                                                                   resp["context"]["effect_token"], "committed")))
     assert eff["outcome"] == "committed"
     log = json.loads(asyncio.run(mcp.tools["verify_decision_log"]()))
     assert log["valid"] and log["count"] == 2
@@ -71,8 +73,10 @@ def test_rest_authzen_evaluation_path(rules_file):
     assert r.status_code == 200 and r.json()["decision"] is True
     r = client.post("/access/v1/evaluation", json=tool_request("agent-1", "payments.send", {"amount": 1}))
     assert r.json()["decision"] is False and "access_request" in r.json()["context"]
-    eid = client.post("/access/v1/evaluation", json=tool_request("a", "files.read", {})).json()["context"]["evaluation_id"]
-    assert client.post("/v1/policy/effects", json={"evaluation_id": eid, "outcome": "committed"}).status_code == 201
+    ctx = client.post("/access/v1/evaluation", json=tool_request("a", "files.read", {})).json()["context"]
+    # 0.7.0 review R5: the effect needs the decision's effect_token.
+    assert client.post("/v1/policy/effects", json={"evaluation_id": ctx["evaluation_id"], "outcome": "committed",
+                                                   "effect_token": ctx["effect_token"]}).status_code == 201
     assert client.get("/v1/policy/decisions/verify").json()["valid"]
     p, a = cd.generate_key(), cd.generate_key()
     tok = cd.delegate(p[0], a[1], ["files.read"])
