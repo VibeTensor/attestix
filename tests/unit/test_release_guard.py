@@ -128,3 +128,27 @@ def test_permanent_policy_failure_is_never_retried():
             guard.wait_for_published({})
         verify.assert_called_once()
         sleep.assert_not_called()
+
+
+def _changelog_root(tmp_path, heading, extra=''):
+    (tmp_path / 'docs').mkdir()
+    for name in ['CHANGELOG.md', 'docs/changelog.md']:
+        (tmp_path / name).write_text(f'# Changelog\n\n{heading}\n\n- a change\n{extra}', encoding='utf-8')
+    return tmp_path
+
+
+def test_dated_changelog_is_accepted(tmp_path):
+    guard.require_dated_changelog(_changelog_root(tmp_path, '## [0.6.1] - 2026-12-29'), '0.6.1')
+
+
+@pytest.mark.parametrize('heading', ['## [0.6.1] - Unreleased', '## [0.6.1] - ' + 'RELEASE' + '_DATE',
+                                     '## [0.6.0] - 2026-12-29', '## [0.6.1] - 29 Dec 2026'])
+def test_undated_changelog_is_refused(tmp_path, heading):
+    with pytest.raises(guard.ReleaseError, match='changelog'):
+        guard.require_dated_changelog(_changelog_root(tmp_path, heading), '0.6.1')
+
+
+def test_release_date_token_anywhere_is_refused(tmp_path):
+    root = _changelog_root(tmp_path, '## [0.6.1] - 2026-12-29', extra='### attestix-core 0.1.2 - ' + 'RELEASE' + '_DATE\n')
+    with pytest.raises(guard.ReleaseError, match='placeholder'):
+        guard.require_dated_changelog(root, '0.6.1')
