@@ -224,3 +224,58 @@ fn pg_refuses_superuser_and_plaintext_remote() {
         _ => panic!("bad URL accepted"),
     }
 }
+
+/// Conditional writes on a real endpoint (RustFS for S3, Azurite for Azure).
+fn blob_conditionals(b: &attestix_storage::blob::Blob, prefix: &str) {
+    use attestix_storage::blob::When;
+    let p = format!("{prefix}/obj");
+    b.delete(&p).unwrap();
+    assert!(b.get(&p).unwrap().is_none());
+    let v1 = b.put(&p, b"1".to_vec(), When::Absent).unwrap().expect("create");
+    assert!(b.put(&p, b"x".to_vec(), When::Absent).unwrap().is_none(), "second create must lose");
+    let v2 = b.put(&p, b"2".to_vec(), When::Matches(v1.clone())).unwrap().expect("matching replace");
+    assert!(b.put(&p, b"3".to_vec(), When::Matches(v1)).unwrap().is_none(), "stale replace must lose");
+    let (data, v) = b.get(&p).unwrap().unwrap();
+    assert_eq!((data.as_slice(), v.e_tag), (&b"2"[..], v2.e_tag));
+    assert_eq!(b.list(prefix).unwrap(), vec![p.clone()]);
+    b.put(&p, b"4".to_vec(), When::Always).unwrap().unwrap();
+    b.delete(&p).unwrap();
+    b.delete(&p).unwrap(); // deleting a missing object is fine
+}
+
+#[test]
+fn s3_and_azure_conditional_writes() {
+    use std::collections::HashMap;
+    let tag = format!("rust-{}", rand_tag());
+    if let Ok(ep) = std::env::var("ATTESTIX_TEST_S3_ENDPOINT") {
+        let o: HashMap<String, String> = [("bucket", "attestix"), ("endpoint", ep.as_str()), ("region", "us-east-1"), ("allow_http", "true"),
+            ("access_key_id", &std::env::var("ATTESTIX_TEST_S3_KEY").unwrap()), ("secret_access_key", &std::env::var("ATTESTIX_TEST_S3_SECRET").unwrap())]
+            .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        blob_conditionals(&attestix_storage::blob::Blob::open("s3", &o).unwrap(), &tag);
+    } else {
+        eprintln!("skipped s3: ATTESTIX_TEST_S3_ENDPOINT not set");
+    }
+    if let Ok(key) = std::env::var("ATTESTIX_TEST_AZURE_KEY") {
+        let o: HashMap<String, String> = [("container", "attestix"), ("account", "devstoreaccount1"), ("access_key", key.as_str()),
+            ("use_emulator", "true"), ("allow_http", "true")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        blob_conditionals(&attestix_storage::blob::Blob::open("azure", &o).unwrap(), &tag);
+    } else {
+        eprintln!("skipped azure: ATTESTIX_TEST_AZURE_KEY not set");
+    }
+    if let Ok(url) = std::env::var("ATTESTIX_TEST_GCS_URL") {
+        // The emulator ignores ifGenerationMatch: a second create succeeds. The
+        // Python repository's probe turns exactly this into a refusal.
+        let key = format!(r#"{{"gcs_base_url":"{url}","disable_oauth":true,"client_email":"","private_key":"","private_key_id":""}}"#);
+        let o: HashMap<String, String> = [("bucket".to_string(), "attestix".to_string()), ("service_account_key".to_string(), key)].into();
+        let b = attestix_storage::blob::Blob::open("gcs", &o).unwrap();
+        let p = format!("{tag}/gcs");
+        assert!(b.put(&p, b"1".to_vec(), attestix_storage::blob::When::Absent).unwrap().is_some());
+        assert!(b.get(&p).unwrap().is_some());
+        b.delete(&p).unwrap();
+    }
+    use attestix_storage::Error;
+    let bad: HashMap<String, String> = [("bucket".to_string(), "b".to_string()), ("nope".to_string(), "1".to_string())].into();
+    assert!(matches!(attestix_storage::blob::Blob::open("s3", &bad), Err(Error::Invalid(m)) if m.contains("nope")));
+    assert!(matches!(attestix_storage::blob::Blob::open("ftp", &HashMap::new()), Err(Error::Invalid(_))));
+    assert!(matches!(attestix_storage::blob::Blob::open("gcs", &HashMap::new()), Err(Error::Invalid(m)) if m.contains("bucket")));
+}
