@@ -18,6 +18,7 @@ that never sets a tenant uses ``"default"`` throughout (FR-014).
 """
 
 import atexit
+import base64
 import os
 import json
 from contextlib import contextmanager
@@ -32,8 +33,8 @@ from filelock import FileLock
 
 from attestix import config
 from attestix.storage.repository import (
-    DEFAULT_TENANT, DOCUMENTS, JOURNAL_SEQ_KEY, ConflictError, Repository, resolve as _layout,
-    split_by_tenant, tenant_of as _tenant_of,
+    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, JOURNAL_SEQ_KEY, ConflictError, Repository, record_digest,
+    resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
 )
 
 # Writes go to ``<file>.journal`` (one fsynced JSON line per change) instead of
@@ -79,6 +80,30 @@ def _apply_ops(doc: dict, ops: list) -> None:
                     break
         else:
             raise config.StorageCorruptionError(f"unknown journal operation {kind!r}")
+
+
+def _anchor(row, field) -> str:
+    """A record's name for scan cursors: its id, else a digest of its content."""
+    if field and isinstance(row, dict) and row.get(field) is not None:
+        return "=" + str(row[field])
+    return "#" + record_digest(row)[:32]
+
+
+def _resume(rows: list, cursor, field) -> int:
+    if not cursor:
+        return 0
+    try:
+        state = json.loads(base64.urlsafe_b64decode(str(cursor).encode()))
+        anchors, ahead, position = list(state["a"]), state["n"], int(state["p"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError("invalid scan cursor") from e
+    where = {}
+    for i, row in enumerate(rows):
+        where.setdefault(_anchor(row, field), i)
+    for anchor in anchors:  # newest returned record that still exists
+        if anchor in where:
+            return where[anchor] + 1
+    return where.get(ahead, min(position, len(rows)))
 
 
 def _matches(row, match: dict) -> bool:
@@ -618,15 +643,24 @@ class FileRepository(Repository):
 
     @_locked
     def scan(self, collection: str, *, tenant_id: str = DEFAULT_TENANT, cursor=None, limit: int = 100):
-        records = self._load_list(collection)[1]
-        page = []
-        for i in range(int(cursor or 0), len(records)):
-            if _tenant_of(records[i]) != tenant_id:
-                continue
-            if len(page) == limit:
-                return page, str(i)
-            page.append(deepcopy(records[i]))
-        return page, None
+        """Rows carry no sequence number in the file format, so the cursor names
+        records instead of a position: the ids of the page just returned and
+        of the next record. The next page starts after the newest of them that
+        still exists, so deletes and updates between pages never skip or
+        repeat a record.
+
+        ponytail: if every record of a page and the record after it are
+        deleted between two calls, the cursor falls back to the old position.
+        """
+        field = ID_FIELDS.get(collection)
+        mine = [r for r in self._load_list(collection)[1] if _tenant_of(r) == tenant_id]
+        start = _resume(mine, cursor, field)
+        page = mine[start:start + limit]
+        if start + limit >= len(mine):
+            return deepcopy(page), None
+        state = {"p": start + len(page), "a": [_anchor(r, field) for r in reversed(page)],
+                 "n": _anchor(mine[start + limit], field)}
+        return deepcopy(page), base64.urlsafe_b64encode(json.dumps(state).encode()).decode()
 
     def erase(self, collection: str, record_id: str, *, tenant_id: str = DEFAULT_TENANT,
               id_field: str = "id") -> bool:

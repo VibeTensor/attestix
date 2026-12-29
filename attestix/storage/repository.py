@@ -63,6 +63,14 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     "idempotency": ("idempotency", "keys"),
 }
 
+#: The field naming a record in each collection (scan cursors of the file
+#: backend anchor on it, so an update in place does not move a cursor).
+ID_FIELDS: Dict[str, str] = {
+    "identities": "agent_id", "credentials": "id", "delegations": "jti", "compliance": "profile_id",
+    "provenance": "entry_id", "provenance_audit_log": "log_id", "anchors": "anchor_id", "audit": "event_id",
+    "audit_checkpoints": "tenant_id", "idempotency": "key",
+}
+
 #: Journal key the file backend keeps inside documents; never copied elsewhere.
 JOURNAL_SEQ_KEY = "_journal_seq"
 

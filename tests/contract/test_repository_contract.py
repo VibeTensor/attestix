@@ -308,3 +308,23 @@ def test_transaction_excludes_a_second_instance(built):
             done.append("repo")
     t.join(30)
     assert done == ["repo", "other"]
+
+
+def test_scan_cursor_survives_deletes_and_updates(repo):
+    """Cursors name a record, not a position: deleting or updating records
+    between pages returns every surviving record exactly once."""
+    for i in range(10):
+        repo.create("audit", {"event_id": f"e{i}"}, tenant_id="acme", id_field="event_id")
+    page, cursor = repo.scan("audit", tenant_id="acme", limit=3)
+    seen = [r["event_id"] for r in page]
+    for gone in ("e1", "e2", "e5"):  # includes the last record returned
+        repo.delete("audit", gone, tenant_id="acme", id_field="event_id")
+    repo.update("audit", "e0", {"event_id": "e0", "v": 1}, tenant_id="acme", id_field="event_id")
+    page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
+    seen += [r["event_id"] for r in page]
+    repo.update("audit", "e6", {"event_id": "e6", "v": 1}, tenant_id="acme", id_field="event_id")
+    repo.delete("audit", "e3", tenant_id="acme", id_field="event_id")
+    while cursor is not None:
+        page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
+        seen += [r["event_id"] for r in page]
+    assert seen == ["e0", "e1", "e2", "e3", "e4", "e6", "e7", "e8", "e9"]

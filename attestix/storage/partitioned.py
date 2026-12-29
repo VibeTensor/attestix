@@ -312,8 +312,51 @@ def _unsegment(seg: str) -> str:
     return bytes.fromhex(seg[1:]).decode("utf-8") if seg.startswith("_") else seg
 
 
+def _track(doc: dict, seqs: dict, op: list) -> None:
+    """Apply one journal operation and keep each list row's sequence number:
+    kept rows keep theirs, a row replaced in place keeps its slot's, new rows
+    get the next one. Numbers are never reused, so scan cursors stay put."""
+    key = op[1]
+    before = doc.get(key)
+    old_rows = list(before) if isinstance(before, list) else []
+    rows_seq = seqs.setdefault("rows", {})
+    old_seqs = rows_seq.get(key) or list(range(1, len(old_rows) + 1))
+    nxt = max(seqs.setdefault("next", {}).get(key, 0), max(old_seqs, default=0))
+    _apply_ops(doc, [op])
+    new_rows = doc.get(key)
+    if not isinstance(new_rows, list):
+        return
+    known = {id(r): n for r, n in zip(old_rows, old_seqs)}
+    alive = {id(r) for r in new_rows}
+    out = []
+    for i, row in enumerate(new_rows):
+        if id(row) in known:
+            out.append(known[id(row)])
+        elif len(new_rows) == len(old_rows) and id(old_rows[i]) not in alive:
+            out.append(old_seqs[i])  # replaced in place
+        else:
+            nxt += 1
+            out.append(nxt)
+    rows_seq[key] = out
+    seqs["next"][key] = nxt
+
+
+def _fresh_seqs(doc: dict, old: Optional[dict] = None) -> dict:
+    """Numbers for a replaced document, above every number used before."""
+    old_next = (old or {}).get("next", {})
+    rows, nxt = {}, {}
+    for key, value in doc.items():
+        if isinstance(value, list):
+            base = old_next.get(key, 0)
+            rows[key] = list(range(base + 1, base + len(value) + 1))
+            nxt[key] = base + len(value)
+    return {"rows": rows, "next": nxt}
+
+
 class ObjectRepository(PartitionRepository):
-    """One JSON object per partition, every write conditional on its version."""
+    """One JSON object per partition, every write conditional on its version.
+    The object holds the document and a sequence number per list row (the
+    scan cursor, like ``seq`` in the SQL backends)."""
 
     #: Conditional-write attempts before a contended write gives up.
     RETRIES = 16
@@ -328,6 +371,7 @@ class ObjectRepository(PartitionRepository):
         self._single = single_writer
         self._name = name
         self._owner = uuid.uuid4().hex
+        self._leases = {}  # scope -> version of the lease object we wrote
         if probe and not single_writer:
             self._probe()
 
@@ -362,13 +406,16 @@ class ObjectRepository(PartitionRepository):
         return f"{self._prefix}data/{_segment(tenant)}/{_segment(document)}.json"
 
     def _read(self, tenant, document):
+        """``(document, sequence numbers, version or None)``."""
         got = self._blobs.get(self._path(tenant, document))
         if got is None:
-            return deepcopy(DOCUMENTS[document]), None
-        return json.loads(bytes(got[0])), (got[1], got[2])
+            doc = deepcopy(DOCUMENTS[document])
+            return doc, _fresh_seqs(doc), None
+        obj = json.loads(bytes(got[0]))
+        return obj["doc"], obj["seq"], (got[1], got[2])
 
-    def _put(self, tenant, document, data, version) -> bool:
-        body = dumps(data).encode("utf-8")
+    def _put(self, tenant, document, data, seqs, version) -> bool:
+        body = dumps({"doc": data, "seq": seqs}).encode("utf-8")
         path = self._path(tenant, document)
         if self._single:
             return self._blobs.put(path, body, "always") is not None
@@ -381,11 +428,12 @@ class ObjectRepository(PartitionRepository):
 
     def _apply(self, tenant, document, ops, guard):
         for _ in range(self.RETRIES):
-            doc, version = self._read(tenant, document)
+            doc, seqs, version = self._read(tenant, document)
             if guard is not None and len(doc.get(guard[0], [])) != guard[1]:
                 return False
-            _apply_ops(doc, ops)
-            if self._put(tenant, document, doc, version):
+            for op in ops:
+                _track(doc, seqs, op)
+            if self._put(tenant, document, doc, seqs, version):
                 return True
         return False
 
@@ -394,13 +442,15 @@ class ObjectRepository(PartitionRepository):
         return (rows[-1], len(rows)) if rows else (None, 0)
 
     def _scan(self, tenant, document, key, after, limit):
-        rows = self._load(tenant, document).get(key, [])
-        return [(after + i + 1, row) for i, row in enumerate(rows[after:after + limit])]
+        doc, seqs, _ = self._read(tenant, document)
+        rows = doc.get(key, [])
+        numbers = seqs.get("rows", {}).get(key) or list(range(1, len(rows) + 1))
+        return [(n, row) for n, row in zip(numbers, rows) if n > after][:limit]
 
     def _replace(self, tenant, document, data):
         for _ in range(self.RETRIES):
-            _, version = self._read(tenant, document)
-            if self._put(tenant, document, data, version):
+            _, seqs, version = self._read(tenant, document)
+            if self._put(tenant, document, data, _fresh_seqs(data, seqs), version):
                 return
         raise ConflictError(f"{document}: concurrent writes kept replacing the partition")
 
@@ -420,21 +470,26 @@ class ObjectRepository(PartitionRepository):
         deadline = time.monotonic() + timeout_ms / 1000
         while True:
             body = dumps({"owner": self._owner, "expires": time.time() + self.LEASE_SECONDS}).encode()
-            if self._blobs.put(path, body, "absent") is not None:
-                return True
-            got = self._blobs.get(path)
+            won = self._blobs.put(path, body, "absent")
+            got = None if won else self._blobs.get(path)
             if got is not None and json.loads(bytes(got[0])).get("expires", 0) < time.time():
-                if self._blobs.put(path, body, "match", got[1], got[2]) is not None:
-                    return True
+                won = self._blobs.put(path, body, "match", got[1], got[2])
+            if won is not None:
+                self._leases[scope] = won
+                return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.05)
 
     def _unlock(self, scope):
-        if not self._single:
-            # ponytail: unconditional delete; a lease held past LEASE_SECONDS and
-            # taken over is deleted too. Conditional delete needs per-store APIs.
-            self._blobs.delete(f"{self._prefix}locks/{_segment(scope)}.json")
+        """Release only our own lease: expire it with a write conditional on the
+        version we wrote. A lease that expired and was taken over has another
+        version, so the late holder leaves it alone. (Object stores have no
+        portable conditional delete, so the expired lease object stays.)"""
+        version = self._leases.pop(scope, None)
+        if version is not None and not self._single:
+            body = dumps({"owner": self._owner, "expires": 0}).encode()
+            self._blobs.put(f"{self._prefix}locks/{_segment(scope)}.json", body, "match", *version)
 
 
 class MemoryBlobs:
