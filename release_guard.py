@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import tarfile
 import time
 import tomllib
@@ -63,10 +64,22 @@ def require_dated_changelog(root: Path, version: str) -> None:
         if not heading.search((root / name).read_text(encoding='utf-8')):
             raise ReleaseError(f'{name}: the {version} changelog heading is not dated (## [{version}] - YYYY-MM-DD)')
     token = PLACEHOLDER.encode()
-    for path in root.rglob('*'):
-        if path.is_file() and not _SKIP_DIRS.intersection(path.relative_to(root).parts[:-1]) \
-                and path.name != 'release_guard.py' and path.suffix != '.pyc' and token in path.read_bytes():
+    for path in _source_files(root):
+        if path.name != 'release_guard.py' and path.suffix != '.pyc' and token in path.read_bytes():
             raise ReleaseError(f'{path.relative_to(root)}: release-date placeholder left in the tree')
+
+
+def _source_files(root: Path):
+    """Tracked files in a git checkout (build and test caches are not source); else a plain walk."""
+    try:
+        out = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'], capture_output=True, check=True).stdout
+        names = [n for n in out.decode('utf-8').split('\0') if n]
+    except (OSError, subprocess.CalledProcessError):
+        names = None
+    if names is not None:
+        return [root / n for n in names if not _SKIP_DIRS.intersection(PurePosixPath(n).parts[:-1]) and (root / n).is_file()]
+    return [p for p in root.rglob('*') if p.is_file() and not any(
+        part in _SKIP_DIRS or part.startswith('.') for part in p.relative_to(root).parts[:-1])]
 
 
 def registry_metadata(version: str) -> dict | None:

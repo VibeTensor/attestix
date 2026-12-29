@@ -161,3 +161,14 @@ def test_compiled_files_are_not_scanned(tmp_path):
     (root / '__pycache__' / 'release_guard.cpython-311.pyc').write_bytes(('RELEASE' + '_DATE').encode())
     (root / 'tool.pyc').write_bytes(('RELEASE' + '_DATE').encode())
     guard.require_dated_changelog(root, '0.6.1')
+
+
+def test_cache_directories_are_not_scanned(tmp_path):
+    root = _changelog_root(tmp_path, '## [0.6.1] - 2026-12-29')
+    (root / '.pytest_cache' / 'v').mkdir(parents=True)
+    (root / '.pytest_cache' / 'v' / 'nodeids').write_text('RELEASE' + '_DATE', encoding='utf-8')
+    guard.require_dated_changelog(root, '0.6.1')
+
+
+def test_real_checkout_passes():
+    guard.require_dated_changelog(ROOT, guard.project_metadata(ROOT, 'v0.6.1')['version'])
