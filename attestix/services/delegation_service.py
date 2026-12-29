@@ -156,7 +156,7 @@ def _jws(payload: dict, signer) -> str:
     return signing_input + "." + _b64url(signer.sign_bytes(signing_input.encode("ascii")))
 
 
-def _issuer_key(token: str, current_did: str, current_key=None):
+def _issuer_key(token: str, current_did: str, current_key=None, memo: Optional[dict] = None):
     """(public key, parsed claims): the key of the token's ``iss`` if it was this
     server's delegation key at ``iat`` (key history), else None. Read before the
     signature check; the signature then covers both claims."""
@@ -168,8 +168,13 @@ def _issuer_key(token: str, current_did: str, current_key=None):
         return None, None
     try:
         # iat is whole seconds; a rotation inside that second leaves both keys possible.
+        if memo is None:
+            memo = {}
+        if ("history",) not in memo:  # one history read per verify, not per hop
+            memo[("history",)] = key_history.snapshot()
         return key_history.trusted_key(claims.get("iss"), claims.get("iat"), "delegation", current_did,
-                                       slack_seconds=1, current_key=current_key), claims
+                                       slack_seconds=1, current_key=current_key,
+                                       entries=memo[("history",)]), claims
     except key_history.KeyHistoryError:
         raise
     except Exception:
@@ -183,8 +188,9 @@ def _jti_status(jti) -> tuple:
     if not isinstance(jti, str):
         return False, False
     repo = config._repo()
-    rows = repo.lookup("delegations", jti, id_field="jti")
-    revoked = any(d.get("revoked") for d in rows) or bool(repo.lookup("delegation_revoked_ids", jti, id_field=None))
+    rows = repo.peek_lookup("delegations", jti, id_field="jti")
+    revoked = any(d.get("revoked") for d in rows) or bool(
+        repo.peek_lookup("delegation_revoked_ids", jti, id_field=None))
     return bool(rows), revoked
 
 
@@ -422,11 +428,15 @@ class DelegationService:
         if _seen is None:
             _seen = set()
         if _store is None:
-            _store = {}
+            # One point in time for the whole chain: each store document is
+            # checked fresh once per verify, as the single read before did.
+            with config._repo().consistent_reads():
+                return self.verify_delegation(token, _seen, expected_audience, {}, expected_root,
+                                              on_unknown_revocation)
 
         try:
             # The key this server used for delegation when the token was issued.
-            public_key, peeked = _issuer_key(token, self._server_did, self._signer.public_key())
+            public_key, peeked = _issuer_key(token, self._server_did, self._signer.public_key(), _store)
             if public_key is None:
                 # No fallback: iss must name a delegation key of this server that
                 # was valid at iat (a hybrid key needs both of its signatures).

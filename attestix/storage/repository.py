@@ -21,6 +21,7 @@ forking the chain.
 import hashlib
 import json
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from copy import deepcopy
 from typing import ContextManager, Dict, Iterable, List, Optional, Tuple
 
@@ -159,14 +160,19 @@ class ConflictError(RuntimeError):
     """
 
 
-def resolve(collection: str) -> Tuple[str, str, dict]:
-    """``(document, list key, default document copy)`` for a collection."""
+def where(collection: str) -> Tuple[str, str]:
+    """``(document, list key)`` for a collection."""
     if collection not in COLLECTIONS:
         raise KeyError(
             f"Unknown repository collection {collection!r}. "
             f"Known collections: {sorted(COLLECTIONS)}"
         )
-    document, key = COLLECTIONS[collection]
+    return COLLECTIONS[collection]
+
+
+def resolve(collection: str) -> Tuple[str, str, dict]:
+    """``(document, list key, default document copy)`` for a collection."""
+    document, key = where(collection)
     return document, key, deepcopy(DOCUMENTS[document])
 
 
@@ -320,11 +326,21 @@ class Repository(ABC):
         ``add_unique`` (insert unless a matching row exists) are themselves
         compare-and-set. Conditions see the document as it was before the call."""
 
+    def consistent_reads(self) -> ContextManager:
+        """Reads inside the block may share one freshness check per document
+        (one point in time, as one whole-document read had). Default: no-op."""
+        return nullcontext()
+
     @abstractmethod
     def lookup(self, collection: str, value, *, id_field: Optional[str] = "id") -> List[dict]:
         """Every row of the collection whose ``id_field`` equals ``value`` (the
         row itself when ``id_field`` is None), in the document tenant: an
         indexed read where the backend has an index, never a storage lock."""
+
+    def peek_lookup(self, collection: str, value, *, id_field: Optional[str] = "id") -> List[dict]:
+        """:meth:`lookup` for a read-only check: the rows may be live, so never
+        mutate or keep them. Default: a lookup (its rows are already fresh)."""
+        return self.lookup(collection, value, id_field=id_field)
 
     @abstractmethod
     def find_last(self, collection: str, match: dict, *, tenant_id: Optional[str] = None) -> Optional[dict]:

@@ -43,6 +43,39 @@ def test_delegation_verify_takes_no_lock_and_reads_no_document(tmp_attestix, unr
     assert svc.verify_delegation(token)["valid"]
 
 
+@file_storage_only
+def test_delegation_verify_checks_the_store_and_key_history_once_per_chain(
+        tmp_attestix, unregistered_delegators, monkeypatch):
+    # Benchmark V2 S9: per-hop freshness checks and key-history reads made a
+    # 10-hop verify 1.55x slower (p95) than one whole-document read per chain.
+    from attestix.services import DelegationService
+    from attestix.signing import history
+    from attestix.storage.file_repository import FileRepository
+
+    svc = DelegationService()
+    token = None
+    for hop in range(10):
+        token = svc.create_delegation(f"agent:{hop}", f"agent:{hop + 1}", ["read"], parent_token=token)["token"]
+    assert svc.verify_delegation(token)["valid"]
+    calls = {"fresh": 0, "history": 0}
+    fresh, snap = FileRepository._fresh_document, history.snapshot
+
+    def count_fresh(self, *a):
+        calls["fresh"] += 1
+        return fresh(self, *a)
+
+    def count_history():
+        calls["history"] += 1
+        return snap()
+
+    monkeypatch.setattr(FileRepository, "_fresh_document", count_fresh)
+    monkeypatch.setattr(history, "snapshot", count_history)
+    assert svc.verify_delegation(token)["valid"]
+    assert calls == {"fresh": 1, "history": 1}, calls
+    assert svc.verify_delegation(token)["valid"]  # the next verify checks again
+    assert calls == {"fresh": 2, "history": 2}, calls
+
+
 REVOKE_DELEGATION = """
 from attestix.services import DelegationService
 print(DelegationService().revoke_delegation("{jti}", "by process B"))

@@ -231,8 +231,25 @@ def _allowed_keys():
     return KEYS_TABLE_KEYS
 
 
+_UNSET = object()
+_did_memo: tuple = (None, None)  # (key object, its did:key); keys are immutable
+
+
+def _did_of(key) -> str:
+    global _did_memo
+    if _did_memo[0] is not key:
+        _did_memo = (key, public_key_to_did_key(key))
+    return _did_memo[1]
+
+
+def snapshot() -> Optional[List[dict]]:
+    """The verified history as trusted_key reads it; pass it as ``entries`` to
+    check several keys against one read."""
+    return load(root=_root())
+
+
 def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, slack_seconds: int = 0,
-                current_key=None):
+                current_key=None, entries=_UNSET):
     """The public key of ``did`` if it was this server's ``purpose`` key at ``at``.
 
     ``slack_seconds`` widens ``at`` to an interval for coarse (bucketed) times.
@@ -241,13 +258,14 @@ def trusted_key(did: str, at, purpose: str, current_did: Optional[str] = None, s
     """
     if purpose not in PURPOSES:
         raise ValueError(f"unknown key purpose {purpose!r}")
-    entries = load(root=_root())
+    if entries is _UNSET:
+        entries = snapshot()
     if entries is None:
         if not did or did != current_did:
             return None
         # The caller's own key when it is this DID's (a hybrid needs both halves),
         # else the did:key.
-        if current_key is not None and public_key_to_did_key(current_key) == did:
+        if current_key is not None and _did_of(current_key) == did:
             return current_key
         return did_key_to_public_key(did)
     when = _when(at)

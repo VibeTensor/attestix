@@ -34,7 +34,7 @@ from filelock import FileLock
 from attestix import config
 from attestix.storage.repository import (
     DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, INTERNAL_KEYS, JOURNAL_SEQ_KEY, ConflictError, Repository, guards_of,
-    record_digest, resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
+    record_digest, resolve as _layout, split_by_tenant, tenant_of as _tenant_of, where as _where,
 )
 
 # Writes go to ``<file>.journal`` (one fsynced JSON line per change) instead of
@@ -188,6 +188,8 @@ _FLOCK_FDS: Dict[Tuple[int, str], int] = {}
 #: transaction returns: the fsync runs after the lock is released, so writers
 #: never wait for each other's fsyncs (several fsyncs can be in flight).
 _PENDING = local()
+# Documents already checked fresh inside a consistent_reads() block, per thread.
+_READS = local()
 
 
 @contextmanager
@@ -647,32 +649,58 @@ class FileRepository(Repository):
             _apply_ops(data, ops)
         self._commit_wal(items)
 
+    @contextmanager
+    def consistent_reads(self):
+        outer = getattr(_READS, "seen", None)
+        if outer is None:
+            _READS.seen = set()
+        try:
+            yield
+        finally:
+            if outer is None:
+                _READS.seen = None
+
     def _unlocked_document(self, collection: str) -> dict:
         """The live document without the storage lock when the files are
         unchanged since the cached read (a stat call), else a locked reload.
-        A write by another process changes the stat token, so it is never missed."""
-        file_path, _, default = self._resolve(collection)
+        A write by another process changes the stat token, so it is never missed
+        (inside consistent_reads(), by the next block)."""
+        document, _ = _where(collection)
+        file_path = self._path(document)
         key = str(file_path)
         cached = self._doc_cache.get(key)
+        seen = getattr(_READS, "seen", None)
+        if cached is not None and seen is not None and key in seen:
+            return cached[0]
+        doc = self._fresh_document(collection, file_path, key, cached)
+        if seen is not None:
+            seen.add(key)
+        return doc
+
+    def _fresh_document(self, collection, file_path, key, cached) -> dict:
         if cached is not None and (key in self._dirty or cached[1] == self._stat_token(file_path)):
             pos, wal = self._wal_pos.get(key), self._wal_stat()
             if key in self._dirty or (pos is not None and self._wal_same(pos, wal)):
                 return cached[0]
             if pos is not None and self._wal_grew(pos, wal):
                 with _THREAD_LOCK:  # in-process writers mutate the same document
-                    return self._cached_document(file_path, default)
+                    return self._cached_document(file_path, _layout(collection)[2])
         with self.transaction():
-            return self._cached_document(file_path, default)
+            return self._cached_document(file_path, _layout(collection)[2])
 
     def lookup(self, collection: str, value, *, id_field="id"):
         """Rows whose ``id_field`` equals ``value`` (the row itself when None),
         from an id index kept per document version and extended in place on
         appends; no lock while the files are unchanged."""
+        return deepcopy(self.peek_lookup(collection, value, id_field=id_field))
+
+    def peek_lookup(self, collection: str, value, *, id_field="id"):
         doc = self._unlocked_document(collection)
-        file_path, key, _ = self._resolve(collection)
+        document, key = _where(collection)
+        path = str(self._path(document))
         rows = doc.get(key, [])
-        slot = (str(file_path), key, id_field)
-        mut = self._mut.get((str(file_path), key), 0)
+        slot = (path, key, id_field)
+        mut = self._mut.get((path, key), 0)
         index = self._indexes.get(slot)
         if index is None or index[0] is not doc or index[1] != mut or index[2] > len(rows):
             index = (doc, mut, 0, {})
@@ -682,7 +710,7 @@ class FileRepository(Repository):
             if isinstance(k, (str, int)) and not isinstance(k, bool):
                 built.setdefault(k, []).append(row)
         self._indexes[slot] = (doc, mut, len(rows), built)
-        return deepcopy(built.get(value, []))
+        return built.get(value, [])
 
     @_locked
     def find_last(self, collection: str, match: dict, *, tenant_id=None):
