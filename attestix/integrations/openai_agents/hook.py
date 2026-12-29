@@ -96,13 +96,26 @@ class AttestixAuditHook:
     def after_tool_call(self, decision, output: Any = None, outcome: str = "committed") -> dict:
         return self._guard.after_action(decision, outcome, result=None if output is None else str(output))
 
-    def guarded(self, fn):
+    def guarded(self, fn=None, *, on_refusal: str = "raise"):
         """Wrap a tool function so each call passes the pre-action check first.
 
         Use it under ``agents.function_tool``: ``function_tool(hook.guarded(fn))``.
         ``functools.wraps`` keeps the signature the SDK reads for the schema.
+        ``on_refusal="return"`` gives the model the refusal as the tool result
+        (the call is not run), so an agent can handle it instead of failing.
         """
+        if fn is None:
+            return functools.partial(self.guarded, on_refusal=on_refusal)
+        from attestix.services.policy_service import ActionDenied, refusal_message
         sig = inspect.signature(fn)
+
+        def check(a, k):
+            try:
+                return self.before_tool_call(fn.__name__, _args(a, k)), None
+            except ActionDenied as denied:
+                if on_refusal != "return":
+                    raise
+                return None, refusal_message(denied.decision)
 
         def _args(a, k):
             bound = sig.bind(*a, **k)
@@ -112,7 +125,9 @@ class AttestixAuditHook:
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def run_async(*a, **k):
-                decision = self.before_tool_call(fn.__name__, _args(a, k))
+                decision, refused = check(a, k)
+                if refused:
+                    return refused
                 try:
                     out = await fn(*a, **k)
                 except BaseException:
@@ -124,7 +139,9 @@ class AttestixAuditHook:
 
         @functools.wraps(fn)
         def run(*a, **k):
-            decision = self.before_tool_call(fn.__name__, _args(a, k))
+            decision, refused = check(a, k)
+            if refused:
+                return refused
             try:
                 out = fn(*a, **k)
             except BaseException:

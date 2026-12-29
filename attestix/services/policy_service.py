@@ -64,6 +64,18 @@ _FIELDS = {"subject": ("type", "id"), "action": ("name",), "resource": ("type", 
 _APPROVAL_KEYS = {"id", "approved_at", "approved_until", "state"}
 
 
+def refusal_message(decision: "Decision") -> str:
+    """What an agent should read when its call was refused: not run, why, what next."""
+    ctx = decision.response.get("context", {})
+    if decision.outcome == "ask":
+        return (f"APPROVAL REQUIRED: the Attestix pre-action check did not run this call "
+                f"(evaluation {decision.evaluation_id}). A person must approve this exact call first. "
+                "Do not retry it or try to reach the same effect another way; tell the user approval is pending.")
+    return (f"REFUSED: the Attestix pre-action check did not run this call ({ctx.get('reason', decision.reason_code)}, "
+            f"evaluation {decision.evaluation_id}). Do not retry it or try to reach the same effect another way; "
+            "tell the user it was refused.")
+
+
 class ActionDenied(PermissionError):
     """Raised by the integrations when the check does not allow the call."""
 

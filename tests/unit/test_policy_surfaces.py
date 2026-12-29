@@ -180,3 +180,41 @@ def test_langchain_callback_blocks_the_tool_before_it_runs():
         delete_all.invoke({"q": "a"}, config={"callbacks": [cb]})
     assert ran == ["a"]
     assert [r["kind"] for r in guard.records()] == ["decision", "effect", "decision"]
+
+
+def test_agent_friendly_refusals_return_instead_of_raising():
+    from attestix.integrations.openai_agents import AttestixAuditHook
+    hook = AttestixAuditHook(agent_id="agent-oa", guard=_guard(None))
+    ran = []
+
+    @hook.guarded(on_refusal="return")
+    def wire(amount: int) -> str:
+        ran.append(amount)
+        return "sent"
+    out = wire(5)
+    assert out.startswith("REFUSED") and "did not run" in out and ran == []
+
+
+def test_langchain_guard_tools_hand_the_refusal_to_the_model():
+    pytest.importorskip("langchain_core")
+    from langchain_core.tools import tool
+    from attestix.integrations.langchain import guard_tools
+    ran = []
+
+    @tool
+    def lookup(q: str) -> str:
+        """Look something up."""
+        ran.append(q)
+        return "found"
+
+    @tool
+    def delete_all(q: str) -> str:
+        """Delete everything."""
+        ran.append("DELETED")
+        return "gone"
+    g = _guard(None)
+    safe_lookup, safe_delete = guard_tools([lookup, delete_all], g, agent_id="agent-lg")
+    assert safe_lookup.invoke({"q": "a"}) == "found"
+    refused = safe_delete.invoke({"q": "a"})
+    assert refused.startswith("REFUSED") and ran == ["a"]
+    assert safe_delete.args == delete_all.args

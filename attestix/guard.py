@@ -31,7 +31,8 @@ def _subject() -> str:
 
 
 def _refusal(decision) -> str:
-    return json.dumps(decision.response, separators=(",", ":"))
+    from attestix.services.policy_service import refusal_message
+    return refusal_message(decision) + " " + json.dumps(decision.response, separators=(",", ":"))
 
 
 def guard_fastmcp(mcp, guard: PolicyService, *, subject: Optional[str] = None,
