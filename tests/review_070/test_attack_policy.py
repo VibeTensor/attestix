@@ -7,7 +7,8 @@ Kept from the reviewer's file (Release_Evidence_0.7.0/independent_review_2026123
 attack_policy) with one change on release/0.7.0: the race tests run on every
 backend (file, sqlite, memory, and postgres when ATTESTIX_TEST_PG_URL is set) and
 at 12 and 48 parallel callers; the REST test reads `pending` with .get because the
-verify route now returns `pending_count`.
+verify route now returns `pending_count`. The races skip when the host cannot fork the
+callers (a 0.5 GB sandbox), and the root-only file-mode test skips without geteuid.
 """
 
 import json
@@ -86,8 +87,20 @@ def _race_child(backend, data_dir, log, trust, req, barrier, q):
         q.put(["exc", repr(e)])
 
 
+def _enough_memory(n: int) -> bool:
+    """About 40 MB per forked caller plus headroom; a 0.5 GB sandbox cannot fork 12."""
+    try:
+        with open("/proc/meminfo") as f:
+            avail = next(int(x.split()[1]) // 1024 for x in f if x.startswith("MemAvailable:"))
+    except (OSError, StopIteration):
+        return True
+    return avail >= 40 * n + 300
+
+
 def _race(backend, tmp_path, req_of, n=12, rounds=3):
     """Run n processes at once, each making the request; return the results of every round."""
+    if not _enough_memory(n):
+        pytest.skip(f"not enough memory to fork {n} callers")
     ctx = mp.get_context("fork")
     out = []
     for r in range(rounds):
@@ -350,6 +363,7 @@ def test_revocation_flood_cost(tmp_path):
     print(f"REVOCATION_FLOOD base={base * 1000:.1f}ms with_3000={flooded * 1000:.1f}ms")
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX file modes")
 def test_record_write_failure_refuses_in_record_only_held(tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root ignores file modes")

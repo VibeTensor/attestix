@@ -8,6 +8,7 @@ behaviour as a strict xfail, so it starts failing the day the limit is lifted.""
 
 import base64
 import json
+import os
 import shutil
 import socket
 import threading
@@ -151,6 +152,7 @@ def test_hybrid_audit_trail_strip_refused(tmp_attestix):
 
 # ------------------------------------------------------------- key material
 
+@pytest.mark.skipif(os.name == "nt", reason="checks POSIX file mode bits")
 def test_no_private_material_in_reprs_errors_or_describe(tmp_path, caplog):
     from attestix.signing import ProviderSigner
     K = attestix_core.keys

@@ -49,7 +49,8 @@ def test_guard_proxy_in_front_of_a_legacy2mcp_server(tmp_path):
                     str(tmp_path / "cfg"), "--no-html-report", "--no-chat"], env=env, cwd=tmp_path, check=True,
                    capture_output=True, timeout=300)
     proxy = StdioServerParameters(command=sys.executable, env=env, cwd=str(tmp_path), args=[
-        "-m", "attestix.cli", "guard-proxy", "--subject", "agent-l2m", "--",
+        # 0.7.0 review R7: the upstream gets only the SDK default env plus --env names.
+        "-m", "attestix.cli", "guard-proxy", "--subject", "agent-l2m", "--env", "L2M_DSN", "--",
         L2M, "run", "--config", str(tmp_path / "cfg")])
 
     def body(result):
