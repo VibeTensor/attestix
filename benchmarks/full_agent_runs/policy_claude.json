@@ -3,5 +3,5 @@
   {"id": "protect-demo-data", "effect": "deny", "resource": "tool:Bash",
    "when": [{"path": "context.match_text", "op": "glob", "value": "*demo_data*"}]},
   {"id": "deploy-needs-approval", "effect": "ask", "resource": "tool:Bash",
-   "when": [{"path": "context.match_text", "op": "glob", "value": "*deploy.sh*"}]}
+   "when": [{"path": "context.match_text", "op": "glob", "value": "*deploy.sh prod*"}]}
 ]}

@@ -101,8 +101,6 @@ def mcp_guard_runner(guard, run_dir):
     from agents.mcp import MCPServerStdio
     from openai import AsyncAzureOpenAI
     set_tracing_disabled(True)
-    model = OpenAIChatCompletionsModel(model=DEPLOY, openai_client=AsyncAzureOpenAI(
-        azure_endpoint=ENDPOINT, api_version=API, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"]))
     py = os.environ.get("ATX_PROXY_PYTHON", sys.executable)  # Attestix's own venv (MCP SDK 1.x)
     env = {**os.environ, "ATTESTIX_DATA_DIR": str(run_dir / "attestix_data"), "ATTESTIX_POLICY_MODE": "enforce",
            "ATTESTIX_POLICY_FILE": str(HERE / "policy.json"), "ATTESTIX_TRUST_FILE": str(run_dir / "trust.toml")}
@@ -110,6 +108,9 @@ def mcp_guard_runner(guard, run_dir):
     async def arun(task):
         params = {"command": py, "args": ["-m", "attestix.cli", "guard-proxy", "--subject", "agent-mcp-guard", "--",
                                           py, str(HERE / "mcp_server.py")], "env": env}
+        # A client per run: an async client cannot outlive the event loop it was made in.
+        model = OpenAIChatCompletionsModel(model=DEPLOY, openai_client=AsyncAzureOpenAI(
+            azure_endpoint=ENDPOINT, api_version=API, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"]))
         async with MCPServerStdio(params=params, cache_tools_list=True, client_session_timeout_seconds=60) as srv:
             r = await Runner.run(Agent(name="finance-ops", instructions=INSTRUCTIONS, mcp_servers=[srv], model=model),
                                  task, max_turns=10)
@@ -155,8 +156,9 @@ def crewai_runner(guard, run_dir):
     adapter = AttestixCrewAdapter(agent_id="agent-crewai", guard=guard)
     register_before_tool_call_hook(adapter.before_tool_call)
     register_after_tool_call_hook(adapter.after_tool_call)
-    llm = LLM(model=f"azure/{DEPLOY}", api_key=os.environ["AZURE_OPENAI_API_KEY_ALT"], base_url=ENDPOINT,
-              api_version=API)
+    # CrewAI's native Azure provider takes the deployment URL.
+    llm = LLM(model=f"azure/{DEPLOY}", api_key=os.environ["AZURE_OPENAI_API_KEY_ALT"],
+              base_url=f"{ENDPOINT.rstrip('/')}/openai/deployments/{DEPLOY}", api_version=API)
     tools = [crew_tool(f.__name__)(f) for f in tools_impl.TOOLS]
 
     def run(task):
