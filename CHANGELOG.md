@@ -35,6 +35,14 @@ Patch release. Security fixes are described in the advisories published with the
 - `attestix audit --json` writes the files asked for with `--export-checkpoint` and `--export-redacted`, and lists them under `exports` in the JSON output.
 - `attestix audit --require-anchor` now requires the newest anchor tick (the current checkpoint) to have a receipt that verifies under the verify policy; verified coverage from an older tick alone exits 3 and is reported. Correction to the 0.6.0 "Limit" note: a rollback of the log together with its checkpoint is shown by an exported checkpoint (`--export-checkpoint`, then `--checkpoint`) or a witness's own state, not by a timestamp authority or a chain anchor.
 
+### attestix-core 0.1.2
+The native wheel. `attestix` still needs `attestix-core>=0.1.1,<0.2.0`.
+- VC 2.0 verification in the Rust core refuses integers outside plus or minus (2^53 - 1).
+- `attestix-witness keygen` makes a key without reading a state file.
+- Decoding a did:key, a DID document key (`publicKeyMultibase` or `publicKeyJwk`), a checkpoint signer key or a witness key refuses small-order and non-canonically encoded Ed25519 public keys with an error.
+- The RFC 3161 tests check the message imprint, digest and signature against fixed tokens.
+- `cargo test` lists the anchoring conformance tests that skip without the test infrastructure.
+
 ## [0.6.0] - 2026-12-29
 
 Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.
