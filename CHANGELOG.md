@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Regulation packs (`attestix.packs`): versioned, signed JSON files mapping the EU AI Act (with Regulation (EU) 2026/1744), NIST AI RMF 1.0 and the GenAI profile, ISO/IEC 42001 and 27001 (numbers and titles only), the CBUAE AI and ML guidance note, DIFC Regulation 10, the UAE PDPL and India DPDP to the records that support evidence for each item. Schema checks and DSSE signature checks run in the Rust core (`attestix_core.regpack`, attestix-core 0.2.0). See `docs/regulation-packs.md`.
 - `attestix packs list/show/report/verify/sign/oscal`, MCP tools `regulation_packs` and `record_eu_ai_act_evidence`, and OSCAL 1.2.3 catalog and profile export per pack.
+- `eu-ai-act` pack 1.1.0 flags Article 9 and the 12 Annex IV items for legal review (lawyer_review), as the claims most central to high-risk systems.
 - Records for EU AI Act Article 9 (risk management), Article 72 (post-market monitoring plan) and Article 73 (incident procedure, serious incidents with report deadlines and overdue alerts).
 
 ### Changed

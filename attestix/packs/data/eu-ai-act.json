@@ -1,7 +1,7 @@
 {
   "schema": "attestix-regpack/v1",
   "id": "eu-ai-act",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "EU AI Act: Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744",
   "kind": "regulation",
   "binding": "binding",
@@ -428,7 +428,7 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "requirements",
       "checks": [
         {
@@ -437,7 +437,8 @@
       ],
       "legacy": {
         "status": "risk_management_system"
-      }
+      },
+      "lawyer_note": "Whether our summary of Article 9 (lifecycle process: identify, estimate and evaluate risks, adopt measures, accept residual risk, test, consider minors and vulnerable groups) is complete, and whether recording the provider's risk-management outcome can fairly be described as supporting evidence for Article 9."
     },
     {
       "id": "euaia-art10",
@@ -1790,14 +1791,15 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "profile",
           "field": "ai_system.intended_purpose"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 1, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-2a",
@@ -1830,7 +1832,7 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
@@ -1842,7 +1844,8 @@
       ],
       "legacy": {
         "status": "model_lineage_recorded"
-      }
+      },
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 2(a), what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-2d",
@@ -1877,7 +1880,7 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
@@ -1889,7 +1892,8 @@
       ],
       "legacy": {
         "status": "training_data_provenance"
-      }
+      },
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 2(d), what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-2e",
@@ -1920,14 +1924,15 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "profile",
           "field": "transparency.human_oversight_measures"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 2(e), what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-2g",
@@ -1958,7 +1963,7 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
@@ -1968,7 +1973,8 @@
             "entry_type": "model_lineage"
           }
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 2(g), what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-3",
@@ -1999,8 +2005,9 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
-      "group": "annex-iv"
+      "lawyer_review": true,
+      "group": "annex-iv",
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 3, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-4",
@@ -2024,8 +2031,9 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
-      "group": "annex-iv"
+      "lawyer_review": true,
+      "group": "annex-iv",
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 4, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-5",
@@ -2058,13 +2066,14 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "risk_management"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 5, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-6",
@@ -2096,8 +2105,9 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
-      "group": "annex-iv"
+      "lawyer_review": true,
+      "group": "annex-iv",
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 6, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-7",
@@ -2128,14 +2138,15 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "profile",
           "field": "standards_applied"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 7, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-8",
@@ -2166,13 +2177,14 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "declarations"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 8, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-iv-9",
@@ -2205,13 +2217,14 @@
         ],
         "in_force_note": "Chapter III Sections 1 to 3 apply from 2 Dec 2027 for Annex III systems and from 2 Aug 2028 for Annex I systems (Article 113(c) as replaced by Regulation (EU) 2026/1744)."
       },
-      "lawyer_review": false,
+      "lawyer_review": true,
       "group": "annex-iv",
       "checks": [
         {
           "record": "post_market_monitoring_plan"
         }
-      ]
+      ],
+      "lawyer_note": "Whether the Attestix records named here can fairly be described as supporting evidence for Annex IV point 9, what the provider must add, and from which date the Annex IV content applies."
     },
     {
       "id": "euaia-annex-v-1",
