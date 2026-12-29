@@ -184,6 +184,8 @@ def select_repository(options: Optional[dict] = None, *, read_only: bool = False
             if parts.scheme != "sqlite":
                 raise _settings_error("[storage] url for sqlite must look like sqlite:///absolute/path.db")
             path = parts.path if not parts.netloc else f"/{parts.netloc}{parts.path}"
+            if os.name == "nt" and re.match(r"/[A-Za-z]:", path):
+                path = path[1:]  # sqlite:///C:/dir/a.db names C:/dir/a.db on Windows
         path = str(path or Path(config.DATA_DIR) / "attestix.sqlite3")
         return SqlRepository(native.open_sqlite(path), name=f"sqlite:{path}")
     if backend == "postgres":

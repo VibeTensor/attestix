@@ -234,6 +234,19 @@ _O_BINARY = getattr(os, "O_BINARY", 0)
 _O_FSYNC = os.O_RDWR if os.name == "nt" else os.O_RDONLY
 
 
+def _stat(path) -> os.stat_result:
+    """os.stat; on Windows from an open handle, because a path stat there can
+    return directory-entry metadata that lags a write made through another
+    handle, so a changed WAL or document would look unchanged."""
+    if os.name != "nt":
+        return os.stat(path)
+    fd = os.open(path, os.O_RDONLY | _O_BINARY)
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
 def _pread(fd: int, n: int, offset: int) -> bytes:
     """os.pread where it exists; on Windows a seek and read (the fd is private
     to the caller, which holds the storage lock)."""
@@ -416,7 +429,7 @@ class FileRepository(Repository):
         token: Tuple[int, ...] = ()
         for path in (file_path, _journal_path(file_path)):
             try:
-                st = os.stat(path)
+                st = _stat(path)
                 token += (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
             except OSError:
                 token += (-1, -1, -1, -1)
@@ -469,7 +482,7 @@ class FileRepository(Repository):
         """``(inode, size, ctime_ns)`` of the WAL or None. ctime catches an edit
         that kept the size and restored the mtime."""
         try:
-            st = os.stat(self._wal())
+            st = _stat(self._wal())
             return st.st_ino, st.st_size, st.st_ctime_ns
         except OSError:
             return None
