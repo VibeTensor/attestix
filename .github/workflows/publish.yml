@@ -95,9 +95,9 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          # Preserve current authentication; an empty token selects configured OIDC.
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          attestations: ${{ secrets.PYPI_API_TOKEN == '' }}
+          # Trusted Publishing (OIDC) only, so PyPI stores PEP 740 attestations.
+          # Needs the PyPI trusted publisher: VibeTensor/attestix, publish.yml, environment pypi.
+          attestations: true
           skip-existing: false
 
   verify-published:

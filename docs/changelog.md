@@ -26,6 +26,7 @@ Patch release candidate. Security fixes are described in the advisories publishe
 - The `attestix-core` recovery dispatch accepts only a numeric run id.
 
 ### Fixed
+- Releases of `attestix` are uploaded through PyPI Trusted Publishing with PEP 740 attestations, as `attestix-core` already is. 0.6.0 and earlier have GitHub build provenance (`gh attestation verify`) but no PyPI attestations.
 - `attestix-witness keygen` works on Linux; it no longer reads a state file. An empty state file is still refused when the witness serves.
 - `attestix audit --json` writes the files asked for with `--export-checkpoint` and `--export-redacted`, and lists them under `exports` in the JSON output.
 - `attestix audit --require-anchor` now requires the newest anchor tick (the current checkpoint) to have a receipt that verifies under the verify policy; verified coverage from an older tick alone exits 3 and is reported. Correction to the 0.6.0 "Limit" note: a rollback of the log together with its checkpoint is shown by an exported checkpoint (`--export-checkpoint`, then `--checkpoint`) or a witness's own state, not by a timestamp authority or a chain anchor.
