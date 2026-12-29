@@ -356,3 +356,25 @@ def test_lease_release_never_drops_a_taken_over_lease(name, tmp_path):
     b._unlock("global")
     assert c._lock("global", 1000)
     c._unlock("global")
+
+
+@pytest.mark.parametrize("name", ["memory", "s3", "azure"])
+def test_write_after_the_lease_was_lost_aborts(name, tmp_path):
+    """A lease that expired mid-operation and was taken over must stop the old
+    holder's writes, not let them land under the new holder."""
+    if name == "memory":
+        blobs = MemoryBlobs()
+        make = lambda: ObjectRepository(blobs)  # noqa: E731
+    else:
+        opts = backends.options(name, tmp_path)
+        make = lambda: select_repository(dict(opts))  # noqa: E731
+    a, b = make(), make()
+    a.LEASE_SECONDS = 0.3
+    with a.transaction():
+        a.apply_ops("identities", [["append", "agents", {"agent_id": "early"}]])  # renews: still ours
+        time.sleep(0.5)
+        assert b._lock("global", 3000)
+        with pytest.raises(ConflictError, match="lock"):
+            a.apply_ops("identities", [["append", "agents", {"agent_id": "late"}]])
+    assert [r["agent_id"] for r in b.load_document("identities")["agents"]] == ["early"]
+    b._unlock("global")

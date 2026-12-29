@@ -328,3 +328,23 @@ def test_scan_cursor_survives_deletes_and_updates(repo):
         page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
         seen += [r["event_id"] for r in page]
     assert seen == ["e0", "e1", "e2", "e3", "e4", "e6", "e7", "e8", "e9"]
+
+
+def test_erasure_does_not_overwrite_a_concurrent_write(built):
+    repo, reopen = built
+    if isinstance(repo, FileRepository):
+        pytest.skip("file: erasure holds the cross-process lock for its whole run, so writers wait")
+    backends.skip_single_writer(repo)
+    other = reopen()
+    repo.apply_ops("provenance", [["append", "entries", {"note": "secret"}], ["append", "entries", {"note": "keep"}]])
+    raced = []
+
+    def scrub(doc):
+        if not raced:  # another writer lands between the erasure's read and write
+            raced.append(1)
+            other.apply_ops("provenance", [["append", "entries", {"note": "concurrent"}]])
+        doc["entries"] = [e for e in doc["entries"] if e.get("note") != "secret"]
+        return doc, {"erased": 1}
+
+    assert repo.erase_from_document("provenance", scrub) == {"erased": 1}
+    assert [e["note"] for e in repo.load_document("provenance")["entries"]] == ["keep", "concurrent"]

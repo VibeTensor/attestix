@@ -63,6 +63,15 @@ class PartitionRepository(Repository):
     def _replace(self, tenant: str, document: str, data: dict) -> None:
         raise NotImplementedError
 
+    def _snapshot(self, tenant: str, document: str):
+        """``(document, token)``: a read that :meth:`_replace_if` can be made
+        conditional on."""
+        raise NotImplementedError
+
+    def _replace_if(self, tenant: str, document: str, data: dict, token) -> bool:
+        """Replace only if the partition is still as read; False otherwise."""
+        raise NotImplementedError
+
     def _partitions(self) -> List[Tuple[str, str]]:
         raise NotImplementedError
 
@@ -198,15 +207,26 @@ class PartitionRepository(Repository):
         self._write(self._tenant, document, [["append", key, record]])
         return record
 
+    #: Attempts at an erasure scrub that keeps losing to concurrent writes.
+    ERASE_RETRIES = 16
+
     def erase_from_document(self, collection, scrub):
+        """Scrub every tenant's copy. Each rewrite is conditional on the copy the
+        scrub read, so a write landing in between is never overwritten: the
+        scrub runs again on the new state."""
         document = resolve(collection)[0]
         totals: dict = {}
         with self.transaction():
             for tenant, name in self._partitions():
                 if name != document:
                     continue
-                clean, counts = scrub(self._load(tenant, document))
-                self._replace(tenant, document, clean)
+                for _ in range(self.ERASE_RETRIES):
+                    doc, token = self._snapshot(tenant, document)
+                    clean, counts = scrub(doc)
+                    if self._replace_if(tenant, document, clean, token):
+                        break
+                else:
+                    raise ConflictError(f"{document}: concurrent writes kept changing it during erasure")
                 for k, v in counts.items():
                     totals[k] = totals.get(k, 0) + v if isinstance(v, int) else v
             self._after_erase()
@@ -283,6 +303,14 @@ class SqlRepository(PartitionRepository):
 
     def _replace(self, tenant, document, data):
         self._store.replace(tenant, document, list(iter_rows(data)))
+
+    def _snapshot(self, tenant, document):
+        rows = self._store.load(tenant, document)
+        return assemble(rows, deepcopy(DOCUMENTS[document])), rows
+
+    def _replace_if(self, tenant, document, data, token):
+        # One write transaction: the stored rows are compared with the rows read.
+        return self._store.replace(tenant, document, list(iter_rows(data)), token)
 
     def _partitions(self):
         return [tuple(p) for p in self._store.partitions()]
@@ -414,7 +442,22 @@ class ObjectRepository(PartitionRepository):
         obj = json.loads(bytes(got[0]))
         return obj["doc"], obj["seq"], (got[1], got[2])
 
+    def _hold_leases(self) -> None:
+        """Renew every lock lease we hold before a data write. A lease that
+        expired and was taken over has another version, so the renewal fails
+        and the write is refused instead of landing under the new holder."""
+        for scope, version in list(self._leases.items()):
+            body = dumps({"owner": self._owner, "expires": time.time() + self.LEASE_SECONDS}).encode()
+            renewed = self._blobs.put(f"{self._prefix}locks/{_segment(scope)}.json", body, "match", *version)
+            if renewed is None:
+                self._leases.pop(scope, None)
+                raise ConflictError(f"{self._name}: the storage lock {scope!r} expired and was taken over by "
+                                    "another writer; this write was not made")
+            self._leases[scope] = renewed
+
     def _put(self, tenant, document, data, seqs, version) -> bool:
+        if not self._single:
+            self._hold_leases()
         body = dumps({"doc": data, "seq": seqs}).encode("utf-8")
         path = self._path(tenant, document)
         if self._single:
@@ -447,7 +490,17 @@ class ObjectRepository(PartitionRepository):
         numbers = seqs.get("rows", {}).get(key) or list(range(1, len(rows) + 1))
         return [(n, row) for n, row in zip(numbers, rows) if n > after][:limit]
 
+    def _snapshot(self, tenant, document):
+        doc, seqs, version = self._read(tenant, document)
+        return doc, (seqs, version)
+
+    def _replace_if(self, tenant, document, data, token):
+        seqs, version = token
+        return self._put(tenant, document, data, _fresh_seqs(data, seqs), version)
+
     def _replace(self, tenant, document, data):
+        """Whole-document write (import, migration, save_document): last
+        writer wins by design; erasure uses the conditional _replace_if."""
         for _ in range(self.RETRIES):
             _, seqs, version = self._read(tenant, document)
             if self._put(tenant, document, data, _fresh_seqs(data, seqs), version):
