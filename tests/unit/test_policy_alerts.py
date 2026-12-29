@@ -134,3 +134,109 @@ def test_decisions_summary_shows_what_the_agent_did_not_say(tmp_path, monkeypatc
     assert j["sessions"]["run-3"]["deny"] == 1 and j["log_valid"]
     tail = CliRunner().invoke(cli, ["decisions", "tail", "-n", "1"])
     assert "DENY" in tail.output and "session=run-3" in tail.output
+
+
+class _Mock:
+    """A local HTTP server standing in for Telegram or Slack."""
+
+    def __init__(self, status=200, body=b'{"ok": true}'):
+        got = self.got = []
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+
+    def close(self):
+        self.srv.shutdown()
+
+
+TOKEN = "123456:SECRET-BOT-TOKEN-xyz"
+
+
+def test_telegram_sink_sends_the_decision_not_the_arguments(caplog):
+    m = _Mock()
+    try:
+        svc = _svc([ps.telegram_sink(TOKEN, "-100777", api_base=m.url)])
+        with caplog.at_level("DEBUG"):
+            d = svc.before_action(tool_request("agent-1", "delete_records", {"table": "SECRET-ARG-payroll"},
+                                               session_id="run-t"))
+    finally:
+        m.close()
+    path, body = m.got[0]
+    assert path == f"/bot{TOKEN}/sendMessage" and body["chat_id"] == "-100777"
+    text = body["text"]
+    for part in ("Attestix alert: DENY delete_records", "agent: agent-1", "session: run-t", "rule:no-delete",
+                 f"decision: {d.evaluation_id}", "record: seq 0 sha256:"):
+        assert part in text, (part, text)
+    assert "SECRET-ARG" not in text and TOKEN not in text
+    assert TOKEN not in caplog.text
+
+
+def test_chat_sink_failures_are_token_free_and_never_change_the_decision(caplog):
+    m = _Mock(status=401, body=b'{"ok": false}')
+    before = ps.metrics().get("alert_sink_failed", 0)
+    try:
+        svc = _svc([ps.telegram_sink(TOKEN, "-1", api_base=m.url),
+                    ps.slack_sink(f"{m.url}/services/T0/B0/SECRET-SLACK-PATH")])
+        with caplog.at_level("ERROR", logger="attestix.policy"):
+            d = svc.before_action(tool_request("agent-1", "delete_records", {}))
+        dead = _svc([ps.telegram_sink(TOKEN, "-1", api_base="http://127.0.0.1:9")])
+        assert dead.before_action(tool_request("agent-1", "delete_records", {})).reason_code == "rule:no-delete"
+    finally:
+        m.close()
+    assert not d.allowed and d.reason_code == "rule:no-delete"
+    assert ps.metrics()["alert_sink_failed"] == before + 3
+    assert "HTTP 401" in caplog.text and TOKEN not in caplog.text and "SECRET-SLACK-PATH" not in caplog.text
+
+
+def test_slack_sink_posts_text_to_the_incoming_webhook():
+    m = _Mock(body=b"ok")
+    try:
+        svc = _svc([ps.slack_sink(f"{m.url}/services/T0/B0/abc")])
+        ask = svc.before_action(tool_request("agent-2", "pay", {"amount": 9}, session_id="run-s"))
+    finally:
+        m.close()
+    path, body = m.got[0]
+    assert path == "/services/T0/B0/abc" and set(body) == {"text"}
+    assert "Attestix alert: ASK pay" in body["text"] and ask.evaluation_id in body["text"]
+    with pytest.raises(ValueError):
+        ps.slack_sink("hooks.slack.com/x")
+
+
+def test_chat_sinks_are_rate_limited():
+    m = _Mock()
+    before = ps.metrics().get("alert_rate_limited", 0)
+    try:
+        svc = _svc([ps.telegram_sink(TOKEN, "-1", api_base=m.url, per_minute=3)])
+        for _ in range(5):
+            svc.before_action(tool_request("agent-1", "delete_records", {}))
+    finally:
+        m.close()
+    assert len(m.got) == 3 and ps.metrics()["alert_rate_limited"] == before + 2
+
+
+def test_chat_sinks_from_the_environment_keep_secrets_out_of_the_sink_list(monkeypatch):
+    monkeypatch.setenv("ATTESTIX_ALERT_SINKS", "telegram,slack")
+    monkeypatch.setenv("ATTESTIX_ALERT_TELEGRAM_TOKEN", TOKEN)
+    monkeypatch.setenv("ATTESTIX_ALERT_TELEGRAM_CHAT_ID", "-1")
+    monkeypatch.setenv("ATTESTIX_ALERT_SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/T/B/x")
+    sinks = ps.notifiers_from_env()
+    assert [s.__name__ for s in sinks] == ["telegram", "slack"]
+    monkeypatch.delenv("ATTESTIX_ALERT_TELEGRAM_TOKEN")
+    with pytest.raises(ValueError):
+        ps.notifiers_from_env()
+    monkeypatch.setenv("ATTESTIX_ALERT_SINKS", f"telegram:{TOKEN}")  # a token pasted into the list
+    with pytest.raises(ValueError) as e:
+        ps.notifiers_from_env()
+    assert TOKEN not in str(e.value)
+    monkeypatch.delenv("ATTESTIX_ALERT_SINKS")
+    assert ps.notifiers_from_env() == []  # off by default
