@@ -43,6 +43,14 @@ All backends pass the same conformance suite (`tests/contract/`).
 5. Stable scan cursors: a cursor names the last record returned (its sequence number in SQL and object storage, its id in the file backend), so deleting or updating records between pages returns every surviving record exactly once. File backend limit: if every record of a page and the record after it are deleted between two calls, the cursor falls back to the old position.
 6. Erasure: an erased record is no longer readable through the backend, including journal lines and folded copies (see the limits below for the backend's own history).
 
+## Concurrency and cost
+
+1. Locks. The file backend has one lock per data directory: every write, from any thread or process, waits for it. SQLite, Postgres and object storage take no global lock: `storage_transaction()` without a scope is free there, and every write is a compare-and-set instead: chain appends check the head they read, record updates replace a record only if it is still exactly as read (`swap`), and inserts that must be unique (a status-list index, an idempotency key, one compliance profile per agent) fail if the record already exists. A writer that loses re-reads and retries with a jittered backoff, so nothing is lost and no chain forks. A named scope (`storage_transaction("job:x")`) is still an exclusive lock across processes (a Postgres advisory lock, a SQLite lock file, an object-store lease) for callers that need one.
+2. Postgres serializes the writers of one list (for example one tenant's audit events) for the length of one short database transaction, with a per-list advisory lock; writers of other lists run in parallel. SQLite runs one writer at a time per file (WAL, `BEGIN IMMEDIATE`, a 10 s busy timeout), as SQLite does.
+3. Appends cost O(log n), not O(n). Each provenance action log and each tenant's audit event chain keeps its RFC 9162 compact range (the O(log n) subtree hashes) in its checkpoint row. Before an append, the range must match the stored signed checkpoint (size and root) and end at the log's newest entry; the new entry and the new signed checkpoint are then written in one conditional write. The checkpoint format and full-log verification are unchanged and agree with the incremental root. What is not checked at append time any more: an entry edited in the middle of the log (only the tail and the range are read). Such an edit is never signed into validity, because the new checkpoint is built from the stored range, not from the entries, and full verification (`attestix audit`) reports it.
+4. File backend, honestly: the whole document is held in memory and the journal is folded into the JSON file every 4,096 writes, so memory and the periodic fold grow with the log; appends no longer re-sign or re-verify the whole log, but the file backend is for one host and modest logs. Use SQLite or Postgres for large logs.
+5. Verify reads only the record it needs (its stored rows and the kept revoked ids, by indexed id) and takes no lock. The file backend answers from its cache while the files are unchanged (one stat call), so a revocation written by any process is seen by the next verify. Public keys, issuer assertion keys and this instance's signed status list are cached by their content (a revocation changes the list's key, and the list is re-signed at least every 5 minutes).
+
 ## Postgres
 
 1. Connect as a role that is not a superuser and has no `BYPASSRLS`; Attestix refuses such roles because row-level security would not apply to them.
@@ -58,7 +66,7 @@ S3, Azure Blob and GCS are supported, not the default. Each tenant's document is
 
 1. Every write reads and rewrites that tenant's whole document object, so cost grows with the collection.
 2. Listing and migration cost one request per page of objects.
-3. Locks are leases in the bucket (`locks/`), taken over after 30 seconds if the holder died. Release is conditional on the lease version the holder wrote, so a holder whose lease was taken over never releases the new holder's lease.
+3. Named-scope locks are leases in the bucket (`locks/`), taken over after 30 seconds if the holder died; each write renews them. Release is conditional on the lease version the holder wrote, so a holder whose lease was taken over never releases the new holder's lease.
 4. At open, Attestix writes and deletes a probe object to check that the endpoint enforces conditional writes. An endpoint that does not is refused. Set `single_writer = true` only if exactly one process ever writes; Attestix then skips the probe, writes unconditionally and does not lock across hosts.
 
 Object storage suits immutable artefacts (checkpoints, receipts, export bundles) best. For a shared multi-writer record store, use Postgres.
