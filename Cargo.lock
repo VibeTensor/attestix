@@ -188,6 +188,7 @@ dependencies = [
  "attestix-export",
  "attestix-keys",
  "attestix-storage",
+ "attestix-regpack",
  "attestix-vc",
  "pyo3",
 ]
@@ -207,6 +208,20 @@ dependencies = [
  "tokio",
  "tokio-postgres-rustls",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "attestix-regpack"
+version = "0.1.0"
+dependencies = [
+ "attestix-core",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "pyo3",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

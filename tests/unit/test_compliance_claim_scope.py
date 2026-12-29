@@ -44,7 +44,9 @@ def test_draft_and_credential_never_invent_legal_or_standards_assurance(
     claims = credential["credentialSubject"]
     assert claims["eu_ai_act_compliant"] is None
     assert claims["declaration_generated"] is True
-    assert claims["workflow_complete"] is False
+    # 0.7.0: a limited-risk checklist no longer asks for training data or lineage
+    # (Articles 10 and 11 are high-risk duties), so this workflow is complete.
+    assert claims["workflow_complete"] is True
     assert claims["legal_conformity"] == "not_assessed"
     assert credential_service.verify_credential_external(credential)["valid"] is True
     altered = deepcopy(credential)
@@ -62,8 +64,9 @@ def test_report_labels_do_not_turn_legacy_alias_into_legal_assurance():
 def test_org_report_exposes_qualified_workflow_counts(compliance_service, sample_agent_id):
     recorded_declaration(compliance_service, sample_agent_id)
     summary = ReportService().generate_org_report([sample_agent_id])["summary"]
-    assert summary["workflow_incomplete"] == 1
-    assert summary["workflow_complete"] == 0
+    # 0.7.0: complete for a limited-risk profile (see above); still not a legal assessment.
+    assert summary["workflow_incomplete"] == 0
+    assert summary["workflow_complete"] == 1
     assert summary["legal_conformity"] == "not_assessed"
     assert "compliant" in summary["deprecated_fields"]
 

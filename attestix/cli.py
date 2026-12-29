@@ -1509,5 +1509,138 @@ def keys_history(as_json):
                    f"{r['valid_to'] or 'now'}  {r['did']}")
 
 
+# ---------------------------------------------------------------------------
+# attestix packs (regulation packs)
+# ---------------------------------------------------------------------------
+
+
+def _conditions(pairs):
+    """Parse NAME=yes|no options into {name: bool}."""
+    out = {}
+    for pair in pairs:
+        name, _, value = pair.partition("=")
+        if value.lower() not in ("yes", "no", "true", "false"):
+            raise click.BadParameter(f"{pair!r}: use NAME=yes or NAME=no", param_hint="--condition")
+        out[name] = value.lower() in ("yes", "true")
+    return out
+
+
+def _load_pack_or_exit(ref, did=(), allow_unsigned=False):
+    from attestix.packs import PackError, load_pack
+
+    try:
+        return load_pack(ref, dids=did, require_signature=not allow_unsigned)
+    except PackError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@cli.group()
+def packs():
+    """Regulation packs: map regulations and standards to Attestix evidence."""
+
+
+@packs.command(name="list")
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+def packs_list(as_json):
+    """List the built-in packs (each is signed and checked on load)."""
+    from attestix.packs import builtin_ids
+
+    rows = [_load_pack_or_exit(i).summary() for i in builtin_ids()]
+    if as_json:
+        _print_json(rows)
+        return
+    for r in rows:
+        click.echo(f"  {r['id']:<24} {r['version']:<7} {r['items']:>3} items  {r['binding']:<21} {r['title']}")
+
+
+@packs.command(name="show")
+@click.argument("pack")
+@click.option("--item", "item_id", default=None, help="Show one item.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_show(pack, item_id, did, allow_unsigned):
+    """Show a pack (built-in id or path to a pack file) as JSON."""
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    if item_id:
+        try:
+            _print_json(p.item(item_id))
+        except KeyError:
+            _error(f"no item {item_id!r} in {p.id}")
+            sys.exit(1)
+        return
+    _print_json({**p.summary(), "sources": p.data["sources"], "items": [i["id"] for i in p.items]})
+
+
+@packs.command(name="report")
+@click.argument("pack")
+@click.option("--agent", "agent_id", required=True, help="Agent whose records are checked.")
+@click.option("--role", "roles", multiple=True, help="Your role under the pack (repeatable); default: all roles.")
+@click.option("--risk-class", default=None, help="Risk class; default: from the agent's compliance profile.")
+@click.option("--condition", "conditions", multiple=True, help="NAME=yes|no for a pack condition (repeatable).")
+@click.option("--format", "fmt", type=click.Choice(["json", "markdown"]), default="markdown", show_default=True)
+@click.option("--output", default=None, type=click.Path(dir_okay=False, writable=True), help="Write to a file.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_report(pack, agent_id, roles, risk_class, conditions, fmt, output, did, allow_unsigned):
+    """Gap report: which records support evidence for each pack item.
+
+    The report lists recorded evidence only. It is not a legal assessment.
+    """
+    from attestix.packs import gap_report, report_markdown
+
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    report = gap_report(p, agent_id=agent_id, roles=roles or None, risk_class=risk_class,
+                        conditions=_conditions(conditions))
+    text = json.dumps(report, indent=2) + "\n" if fmt == "json" else report_markdown(report)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+        _success(f"wrote {output}")
+    else:
+        click.echo(text, nl=False)
+
+
+@packs.command(name="verify")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--did", multiple=True, help="Trusted signer DID (repeatable); the release key is always trusted.")
+def packs_verify(path, did):
+    """Validate a pack file and check its .sig signature."""
+    p = _load_pack_or_exit(path, did)
+    _success(f"{p.id} {p.version}: valid, signed by {p.signed_by}, sha256 {p.digest}")
+
+
+@packs.command(name="sign")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+def packs_sign(path):
+    """Sign a pack file with this instance's key (writes PATH.sig)."""
+    from attestix.packs import PackError, sign_pack
+    from attestix.signing import InProcessSigner
+
+    signer = InProcessSigner()
+    try:
+        out = sign_pack(Path(path), signer)
+    except PackError as e:
+        _error(str(e))
+        sys.exit(1)
+    _success(f"wrote {out}; verify with: attestix packs verify {path} --did {signer.did}")
+
+
+@packs.command(name="oscal")
+@click.argument("pack")
+@click.option("--output", "output_dir", required=True, type=click.Path(file_okay=False), help="Directory for the OSCAL files.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_oscal(pack, output_dir, did, allow_unsigned):
+    """Write the pack as an OSCAL 1.2 catalog plus one profile per role."""
+    from attestix.packs import to_oscal
+
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, doc in to_oscal(p).items():
+        (out / name).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        click.echo(f"  wrote {out / name}")
+
+
 if __name__ == "__main__":
     cli()

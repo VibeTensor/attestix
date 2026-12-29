@@ -41,8 +41,16 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - Optional ERC-4337 provider (cargo feature `erc4337`, off in the published wheel): EntryPoint v0.7, SimpleAccount, ERC-7677 paymaster, bundler and paymaster URLs as configuration. It writes ordinary EVM contract-mode receipts, so the generic EVM verifier checks them and removing the provider breaks no receipt. Tested on local infrastructure only; no mainnet.
 - EVM contract mode: the attester is the `Anchored` event's sender, not the transaction sender (needed for smart accounts; 0.6 receipts still verify).
 
+### Regulation packs (0.7.0)
+- Regulation packs (`attestix.packs`): versioned, signed JSON files mapping the EU AI Act (with Regulation (EU) 2026/1744), NIST AI RMF 1.0 and the GenAI profile, ISO/IEC 42001 and 27001 (numbers and titles only), the CBUAE AI and ML guidance note, DIFC Regulation 10, the UAE PDPL and India DPDP to the records that support evidence for each item. Schema checks and DSSE signature checks run in the Rust core (`attestix_core.regpack`, attestix-core 0.2.0). See `docs/regulation-packs.md`.
+- `attestix packs list/show/report/verify/sign/oscal`, MCP tools `regulation_packs` and `record_eu_ai_act_evidence`, and OSCAL 1.2.3 catalog and profile export per pack.
+- `eu-ai-act` pack 1.1.0 flags Article 9 and the 12 Annex IV items for legal review (lawyer_review), as the claims most central to high-risk systems.
+- Records for EU AI Act Article 9 (risk management), Article 72 (post-market monitoring plan) and Article 73 (incident procedure, serious incidents with report deadlines and overdue alerts).
+
 ### Changed
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
+- EU AI Act gap checks, obligation lists, Article 43 routes and Annex III labels are read from the signed `eu-ai-act` pack instead of code.
+- Corrections: Annex III points 5(b) and 8(b) exclusions warn instead of forcing a notified body; point 1 may use internal control when harmonised standards are applied in full; Article 49 registration and the conformity, declaration, training-data and lineage checks apply to high-risk profiles only; the draft declaration lists the 8 Annex V items and the recorded system version.
 
 ## [0.6.1] - 2026-12-29
 

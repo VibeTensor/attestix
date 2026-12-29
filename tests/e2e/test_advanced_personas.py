@@ -1158,11 +1158,13 @@ class TestPersona14_CrossBorderDeployer:
             statuses[key] = status
             print(f"  [Persona 14] {key}: {status['completion_pct']}% complete, compliant={status['compliant']}")
 
-        # Limited and minimal should be fully compliant
+        # Limited and minimal: the recorded checklist is complete. Since 0.7.0 it
+        # no longer lists the Article 43 assessment or the Article 47
+        # declaration, which are high-risk duties (EU AI Act pack).
         for key in ["chat_fr", "analytics_nl"]:
-            assert statuses[key]["compliant"] is True, f"{key} should be compliant"
-            assert "conformity_assessment_passed" in statuses[key]["completed"]
-            assert "declaration_of_conformity_issued" in statuses[key]["completed"]
+            assert statuses[key]["workflow_complete"] is True, f"{key} checklist should be complete"
+            assert "conformity_assessment_passed" not in statuses[key]["completed"] + statuses[key]["missing"]
+            assert "declaration_of_conformity_issued" not in statuses[key]["completed"] + statuses[key]["missing"]
 
         # High-risk has additional Article 9-15 obligations (risk management system,
         # post-market monitoring, etc.) that require profile sub-fields not exposed

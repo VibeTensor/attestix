@@ -70,35 +70,31 @@ VALID_ASSESSMENT_RESULTS = {"pass", "conditional", "fail"}
 # which Annex III point the system falls under.
 VALID_ANNEX_III_CATEGORIES = {1, 2, 3, 4, 5, 6, 7, 8}
 
-# Human-readable descriptions of each Annex III point (Regulation (EU) 2024/1689).
-ANNEX_III_DESCRIPTIONS = {
-    1: "Biometrics (remote identification, categorisation, emotion recognition)",
-    2: "Critical infrastructure (management and operation)",
-    3: "Education and vocational training (access, evaluation, assessment)",
-    4: "Employment, workers management, access to self-employment",
-    5: "Access to essential private and public services and benefits",
-    6: "Law enforcement",
-    7: "Migration, asylum and border control management",
-    8: "Administration of justice and democratic processes",
-}
+#: The EU AI Act rules (Annex III labels, Article 43 routes, obligation lists,
+#: gap checks, Annex V items, Article 73 deadlines) live in the signed
+#: regulation pack ``attestix/packs/data/eu-ai-act.json``, not in code.
+EU_AI_ACT_PACK = "eu-ai-act"
 
-# Exception flags (within Points 2-8) that still mandate third-party assessment
-# per Article 43. These are documented carve-outs in the Act where internal
-# control (Annex VI) is NOT sufficient and notified body assessment (Annex VII)
-# is required regardless of the headline Annex III point.
+
+def _eu_pack():
+    from attestix.packs import load_pack
+    return load_pack(EU_AI_ACT_PACK)
+
+
+def annex_iii_description(point: int) -> str:
+    return _eu_pack().table("annex_iii_points")[str(point)]
+
+
+# Flags accepted on a profile. Only the law-enforcement flag concerns routing
+# (it marks an Annex III point 1 use); the other two describe uses that Annex III
+# itself excludes (points 5(b) and 8(b)), so they produce a warning instead.
 VALID_ANNEX_III_EXCEPTIONS = {
-    # Biometric identification used by or on behalf of law enforcement
-    # (Annex III Point 6 sub-use of biometrics).
     "biometric_identification_law_enforcement",
-    # Detection of financial fraud affecting access to essential services
-    # (Annex III Point 5 sub-use).
     "financial_fraud_detection",
-    # Political campaign organization / influencing voter behaviour
-    # (Annex III Point 8 sub-use).
     "political_campaign_organization",
 }
 
-# EU AI Act Annex V required fields for declaration of conformity
+# Profile fields an Annex V declaration cannot be drafted without.
 ANNEX_V_REQUIRED = [
     "provider_name",
     "intended_purpose",
@@ -110,63 +106,45 @@ ANNEX_V_REQUIRED = [
 def _requires_third_party_assessment(
     annex_iii_category: Optional[int],
     annex_iii_exception: Optional[str],
+    harmonised_standards_applied_in_full: bool = False,
 ) -> tuple:
-    """Determine whether a high-risk system requires third-party assessment.
+    """Whether Article 43 routes a high-risk system to a notified body.
 
-    Per EU AI Act Article 43:
-      - Annex III Point 1 (biometrics): third-party (Annex VII) required.
-      - Annex III Points 2 to 8: self-assessment via internal control (Annex VI)
-        is permitted, EXCEPT for three documented carve-outs (biometric
-        identification for law enforcement, financial fraud detection, and
-        political campaign organization) which still require Annex VII.
-      - Unspecified Annex III category: default to requiring third-party
-        (fail-safe).
-
-    Returns a tuple of (required: bool, reason: str). `reason` is a human
-    readable explanation referencing the specific Annex III point.
+    Returns ``(required, reason)``. Routes come from the EU AI Act pack:
+    Annex III points 2 to 8 use internal control (Annex VI, Article 43(2)).
+    Point 1 may use internal control only where the provider records that
+    harmonised standards or common specifications are applied in full
+    (Article 43(1)); otherwise Annex VII. An unknown or missing point fails
+    safe to a notified body.
     """
-    if annex_iii_exception is not None:
-        if annex_iii_exception not in VALID_ANNEX_III_EXCEPTIONS:
-            # Unknown exception flag - fail safe.
-            return (
-                True,
-                "Unknown Annex III exception flag; defaulting to third-party "
-                "assessment (Article 43, fail-safe).",
-            )
-        return (
-            True,
-            f"Annex III exception '{annex_iii_exception}' requires third-party "
-            f"conformity assessment per Article 43 (Annex VII procedure).",
-        )
-
+    routes = _eu_pack().table("conformity_routes")
+    outside = routes["outside_annex_iii"]
+    if annex_iii_exception is not None and annex_iii_exception not in VALID_ANNEX_III_EXCEPTIONS:
+        return (True, "Unknown Annex III exception flag; defaulting to third-party assessment (Article 43, fail-safe).")
+    if annex_iii_exception in outside:
+        # The flag describes a use Annex III excludes; route by the point alone and say so.
+        required, reason = _requires_third_party_assessment(
+            annex_iii_category, None, harmonised_standards_applied_in_full)
+        return (required, f"{reason} Note: {outside[annex_iii_exception]}")
+    if annex_iii_exception == "biometric_identification_law_enforcement":
+        annex_iii_category = 1
     if annex_iii_category is None:
-        return (
-            True,
-            "Annex III category not specified for high-risk system; defaulting "
-            "to third-party assessment per Article 43 (fail-safe).",
-        )
-
+        return (True, "Annex III category not specified for high-risk system; defaulting to third-party "
+                      "assessment per Article 43 (fail-safe).")
     if annex_iii_category == 1:
-        return (
-            True,
-            "Annex III Point 1 (biometrics) requires third-party conformity "
-            "assessment via notified body per Article 43 (Annex VII procedure).",
-        )
-
-    if annex_iii_category in {2, 3, 4, 5, 6, 7, 8}:
-        return (
-            False,
-            f"Annex III Point {annex_iii_category} "
-            f"({ANNEX_III_DESCRIPTIONS[annex_iii_category]}) permits "
-            f"self-assessment via internal control per Article 43 "
-            f"(Annex VI procedure).",
-        )
-
-    return (
-        True,
-        f"Invalid Annex III category {annex_iii_category}; defaulting to "
-        f"third-party assessment per Article 43 (fail-safe).",
-    )
+        reason = f"Annex III Point 1 ({annex_iii_description(1)}): {routes['point_1_reference']}."
+        if annex_iii_exception:
+            reason = (f"Annex III exception '{annex_iii_exception}' is an Annex III point 1 use. {reason} "
+                      f"{routes['law_enforcement_note']}.")
+        if harmonised_standards_applied_in_full:
+            return (False, "Annex III point 1 with harmonised standards or common specifications applied in "
+                           "full (provider-recorded): " + reason)
+        return (True, reason)
+    if annex_iii_category in routes["internal_control_points"]:
+        return (False, f"Annex III point {annex_iii_category} ({annex_iii_description(annex_iii_category)}): "
+                       f"{routes['internal_control_reference']}.")
+    return (True, f"Invalid Annex III category {annex_iii_category}; defaulting to third-party assessment "
+                  f"per Article 43 (fail-safe).")
 
 
 class ComplianceService:
@@ -220,6 +198,7 @@ class ComplianceService:
         authorised_representative: str = "",
         annex_iii_category: Optional[int] = None,
         annex_iii_exception: Optional[str] = None,
+        harmonised_standards_applied_in_full: bool = False,
     ) -> dict:
         """Create an EU AI Act compliance profile for an agent.
 
@@ -235,6 +214,12 @@ class ComplianceService:
                 carve-outs that still require third-party assessment. Valid
                 values: 'biometric_identification_law_enforcement',
                 'financial_fraud_detection', 'political_campaign_organization'.
+                The last two describe uses Annex III excludes (points 5(b) and
+                8(b)); the profile is kept with a warning.
+            harmonised_standards_applied_in_full: Provider-recorded statement
+                that harmonised standards or common specifications are applied
+                in full; lets an Annex III point 1 system use internal control
+                (Article 43(1)). Attestix does not check it.
         """
         try:
             if risk_category not in VALID_RISK_CATEGORIES:
@@ -289,6 +274,7 @@ class ComplianceService:
                 "risk_category": risk_category,
                 "annex_iii_category": annex_iii_category,
                 "annex_iii_exception": annex_iii_exception,
+                "harmonised_standards_applied_in_full": bool(harmonised_standards_applied_in_full),
                 "provider": {
                     "name": provider_name,
                     "did": self._server_did,
@@ -337,6 +323,9 @@ class ComplianceService:
                        "risk_category": risk_category},
             )
 
+            outside = _eu_pack().table("conformity_routes")["outside_annex_iii"]
+            if annex_iii_exception in outside:
+                return {**profile, "warnings": [outside[annex_iii_exception]]}
             return profile
         except Exception as e:
             msg = log_and_format_error(
@@ -353,8 +342,20 @@ class ComplianceService:
         transparency_obligations: Optional[str] = None,
         human_oversight_measures: Optional[str] = None,
         provider_name: Optional[str] = None,
+        system_version: Optional[str] = None,
+        standards_applied: Optional[List[str]] = None,
+        harmonised_standards_applied_in_full: Optional[bool] = None,
+        data_protection_statement: Optional[str] = None,
+        place_of_issue: Optional[str] = None,
+        signatory_name: Optional[str] = None,
+        signatory_function: Optional[str] = None,
     ) -> dict:
-        """Update an existing compliance profile with new information."""
+        """Update an existing compliance profile with new information.
+
+        ``system_version``, ``standards_applied`` and the declaration inputs
+        (Annex V items 5, 6 and 8) are provider statements copied into the
+        draft declaration; Attestix does not check them.
+        """
         try:
             data = load_compliance()
             for p in data["profiles"]:
@@ -368,6 +369,18 @@ class ComplianceService:
                         p["transparency"]["human_oversight_measures"] = human_oversight_measures
                     if provider_name is not None:
                         p["provider"]["name"] = provider_name
+                    if system_version is not None:
+                        p["system_version"] = system_version
+                    if standards_applied is not None:
+                        p["standards_applied"] = list(standards_applied)
+                    if harmonised_standards_applied_in_full is not None:
+                        p["harmonised_standards_applied_in_full"] = bool(harmonised_standards_applied_in_full)
+                    for key, value in (("data_protection_statement", data_protection_statement),
+                                       ("place_of_issue", place_of_issue),
+                                       ("signatory_name", signatory_name),
+                                       ("signatory_function", signatory_function)):
+                        if value is not None:
+                            p.setdefault("declaration_inputs", {})[key] = value
                     p["updated_at"] = datetime.now(timezone.utc).isoformat()
 
                     # Re-sign
@@ -436,7 +449,8 @@ class ComplianceService:
                 annex_cat = profile.get("annex_iii_category")
                 annex_exc = profile.get("annex_iii_exception")
                 required, reason = _requires_third_party_assessment(
-                    annex_cat, annex_exc
+                    annex_cat, annex_exc,
+                    profile.get("harmonised_standards_applied_in_full", False),
                 )
                 if required:
                     return {
@@ -565,6 +579,7 @@ class ComplianceService:
                         required, reason = _requires_third_party_assessment(
                             profile.get("annex_iii_category"),
                             profile.get("annex_iii_exception"),
+                            profile.get("harmonised_standards_applied_in_full", False),
                         )
                         if required:
                             # v0.4.0-rc.4 (P0 #4 finish): raise on the
@@ -631,7 +646,8 @@ class ComplianceService:
                     # 3. AI system identification
                     "3_ai_system_name": profile["ai_system"]["display_name"],
                     "3a_ai_system_id": agent_id,
-                    "3b_ai_system_version": "0.1.0",
+                    # The provider's version (Annex IV 1(a)); was a fixed "0.1.0".
+                    "3b_ai_system_version": profile.get("system_version", ""),
                     # 4. Intended purpose
                     "4_intended_purpose": profile["ai_system"]["intended_purpose"],
                     # 5. Risk classification
@@ -666,6 +682,7 @@ class ComplianceService:
                     "12_declaration_date": now,
                     "12a_signatory_did": profile["provider"]["did"],
                 },
+                "annex_v_items": self._annex_v_items(profile, assess_record, now),
                 "issued_at": now,
                 "issuer_did": self._server_did,
             }
@@ -770,73 +787,22 @@ class ComplianceService:
                 "missing": [],
             }
 
-            # 1. Profile exists (all risk levels)
-            status["completed"].append("compliance_profile_created")
+            # The checks, their order and the risk classes they apply to come
+            # from the EU AI Act pack (items with a legacy status key).
+            from attestix.packs.gap import build_records, check_passes
 
-            # 2. Intended purpose documented (all risk levels)
-            if profile["ai_system"].get("intended_purpose"):
-                status["completed"].append("intended_purpose_documented")
-            else:
-                status["missing"].append("intended_purpose_documented")
-
-            # 3. Transparency obligations (limited + high)
-            if profile["risk_category"] in ("limited", "high"):
-                if profile["transparency"].get("obligations"):
-                    status["completed"].append("transparency_obligations_declared")
-                else:
-                    status["missing"].append("transparency_obligations_declared")
-
-            # 4. Human oversight measures (high-risk only, Article 14)
-            if profile["risk_category"] == "high":
-                if profile["transparency"].get("human_oversight_measures"):
-                    status["completed"].append("human_oversight_measures")
-                else:
-                    status["missing"].append("human_oversight_measures")
-
-            # 5. Conformity assessment (all risk levels)
-            if profile["conformity"]["assessment_completed"]:
-                status["completed"].append("conformity_assessment_passed")
-            else:
-                status["missing"].append("conformity_assessment_passed")
-
-            # 6. Declaration of conformity (all risk levels)
-            if profile["conformity"]["declaration_id"]:
-                status["completed"].append("declaration_of_conformity_issued")
-            else:
-                status["missing"].append("declaration_of_conformity_issued")
-
-            # 7-8. Check provenance (training data + model lineage)
-            from attestix.config import load_provenance
-            prov_data = load_provenance()
-            has_training = any(
-                e["agent_id"] == agent_id and e["entry_type"] == "training_data"
-                for e in prov_data["entries"]
-            )
-            has_lineage = any(
-                e["agent_id"] == agent_id and e["entry_type"] == "model_lineage"
-                for e in prov_data["entries"]
-            )
-
-            if has_training:
-                status["completed"].append("training_data_provenance")
-            else:
-                status["missing"].append("training_data_provenance")
-
-            if has_lineage:
-                status["completed"].append("model_lineage_recorded")
-            else:
-                status["missing"].append("model_lineage_recorded")
-
-            # 9-16. High-risk specific obligations (Articles 9-15)
-            if profile["risk_category"] == "high":
-                high_risk_obligations = self._check_high_risk_obligations(
-                    agent_id, profile, prov_data
-                )
-                for obligation, met in high_risk_obligations.items():
-                    if met:
-                        status["completed"].append(obligation)
-                    else:
-                        status["missing"].append(obligation)
+            pack = _eu_pack()
+            records = build_records(agent_id)
+            met = {}
+            for item in pack.items:
+                key = item.get("legacy", {}).get("status")
+                classes = item["applicability"].get("risk_classes")
+                if key and (not classes or profile["risk_category"] in classes):
+                    met[key] = all(check_passes(c, records) for c in item.get("checks", []))
+            for key in pack.data["legacy"]["status_order"]:
+                if key in met:
+                    status["completed" if met[key] else "missing"].append(key)
+            status["regulation_pack"] = {"id": pack.id, "version": pack.version, "digest": pack.digest}
 
             # This is checklist completeness, not a legal determination.
             status["workflow_complete"] = len(status["missing"]) == 0
@@ -853,60 +819,6 @@ class ComplianceService:
                 agent_id=agent_id,
             )
             return {"error": msg}
-
-    def _check_high_risk_obligations(
-        self, agent_id: str, profile: dict, prov_data: dict
-    ) -> Dict[str, bool]:
-        """Check all 12 high-risk EU AI Act obligations (Articles 9-15).
-
-        Returns a dict of obligation_name -> bool (met or not).
-        """
-        audit_entries = [
-            e for e in prov_data["audit_log"] if e["agent_id"] == agent_id
-        ]
-
-        return {
-            # Article 9: Risk management system
-            "risk_management_system": bool(
-                profile.get("risk_management", {}).get("documented")
-            ),
-            # Article 10: Data governance
-            "data_governance": any(
-                e["agent_id"] == agent_id
-                and e["entry_type"] == "training_data"
-                and e.get("data_governance_measures")
-                for e in prov_data["entries"]
-            ),
-            # Article 11: Technical documentation
-            "technical_documentation": bool(
-                profile["ai_system"].get("intended_purpose")
-                and any(
-                    e["agent_id"] == agent_id and e["entry_type"] == "model_lineage"
-                    for e in prov_data["entries"]
-                )
-            ),
-            # Article 12: Record keeping / automatic logging
-            "record_keeping": len(audit_entries) > 0,
-            # Article 13: Transparency to users
-            "transparency_to_users": bool(
-                profile["transparency"].get("obligations")
-            ),
-            # Article 15: Accuracy, robustness, cybersecurity
-            "accuracy_robustness_cybersecurity": any(
-                e["agent_id"] == agent_id
-                and e["entry_type"] == "model_lineage"
-                and bool(e.get("evaluation_metrics"))
-                for e in prov_data["entries"]
-            ),
-            # Post-market monitoring (Article 72)
-            "post_market_monitoring": bool(
-                profile.get("post_market_monitoring", {}).get("plan_documented")
-            ),
-            # Serious incident reporting (Article 73)
-            "serious_incident_reporting": bool(
-                profile.get("incident_reporting", {}).get("process_documented")
-            ),
-        }
 
     def list_compliance_profiles(
         self,
@@ -942,34 +854,196 @@ class ComplianceService:
             return [{"error": msg}]
 
     def _get_required_obligations(self, risk_category: str) -> List[str]:
-        """Return required obligations based on EU AI Act risk category."""
-        base = ["registration_in_eu_database"]
+        """Obligation names per risk class, from the EU AI Act pack.
 
-        if risk_category == "minimal":
-            return base + ["voluntary_code_of_conduct"]
-
-        if risk_category == "limited":
-            return base + [
-                "transparency_disclosure",
-                "inform_users_of_ai_interaction",
-            ]
-
-        if risk_category == "high":
-            return base + [
-                "conformity_assessment",
-                "quality_management_system",
-                "risk_management_system",
-                "data_governance",
-                "technical_documentation",
-                "record_keeping",
-                "transparency_to_users",
-                "human_oversight",
-                "accuracy_robustness_cybersecurity",
-                "post_market_monitoring",
-                "serious_incident_reporting",
-            ]
-
+        Registration in the EU database (Article 49) is listed for high-risk
+        systems only; it was listed for every class before 0.7.0.
+        """
         if risk_category == "unacceptable":
             return ["PROHIBITED_SYSTEM"]
+        return list(_eu_pack().data["legacy"]["obligations"].get(risk_category, []))
 
-        return base
+    def _annex_v_items(self, profile: dict, assessment: Optional[dict], now: str) -> List[dict]:
+        """The 8 Annex V items, drafted from records or left for the provider."""
+        inputs = profile.get("declaration_inputs", {})
+        provider = profile["provider"]
+        assessment = assessment or {}
+        third_party = assessment.get("assessment_type") == "third_party"
+        values = {
+            "1": f"{profile['ai_system'].get('display_name', '')} ({profile['agent_id']}), version "
+                 f"{profile.get('system_version') or 'not recorded'}",
+            "2": ", ".join(x for x in (provider.get("name"), provider.get("address"),
+                                       provider.get("authorised_representative")) if x),
+            "3": f"This declaration is issued under the sole responsibility of {provider.get('name')}.",
+            "4": "",
+            "5": inputs.get("data_protection_statement", ""),
+            "6": "; ".join(profile.get("standards_applied", [])),
+            "7": (f"{assessment.get('assessor_name')} (notified body; identification number and certificate "
+                  f"to be added)") if third_party else "Not applicable: internal control (Annex VI)",
+            "8": ", ".join(x for x in (inputs.get("place_of_issue"), now[:10], inputs.get("signatory_name"),
+                                       inputs.get("signatory_function")) if x),
+        }
+        out = []
+        for row in _eu_pack().table("annex_v_items"):
+            value = values[row["item"]]
+            complete = bool(value) and row["source"] == "drafted" or (
+                row["item"] in ("5", "6") and bool(value)) or (
+                row["item"] == "8" and all(inputs.get(k) for k in ("place_of_issue", "signatory_name", "signatory_function")))
+            out.append({"item": row["item"], "content": row["content"], "value": value,
+                        "status": "drafted_from_records" if complete else "provider_to_complete"})
+        return out
+
+    # -- Article 9, 72 and 73 evidence records (0.7.0) -------------------------
+    #
+    # Each record is signed and appended to the compliance document's
+    # ``records`` list; nothing is overwritten, so earlier versions stay visible.
+    # They record what the provider states. Attestix does not judge adequacy.
+
+    def _append_record(self, agent_id: str, record_type: str, fields: dict) -> dict:
+        if not self.get_compliance_profile(agent_id):
+            return {"error": f"No compliance profile found for {agent_id}. Create one first."}
+        record = {
+            "record_id": f"rec:{uuid.uuid4().hex[:12]}",
+            "record_type": record_type,
+            "agent_id": agent_id,
+            **fields,
+            "legal_conformity": "not_assessed",
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "recorded_by": self._server_did,
+        }
+        record["signature"] = self._signer.sign(record)
+        data = load_compliance()
+        data.setdefault("records", []).append(record)
+        save_compliance(data)
+        safe_emit(
+            self._emitter, action=f"compliance.record_{record_type}", target_id=record["record_id"],
+            target_collection="compliance", actor=self._server_did, tenant_id=self._tenant_id,
+            after={"record_id": record["record_id"], "agent_id": agent_id, "record_type": record_type},
+        )
+        return record
+
+    @staticmethod
+    def _need(**values) -> Optional[dict]:
+        empty = [k for k, v in values.items() if not v or (isinstance(v, str) and not v.strip())]
+        return {"error": f"{', '.join(empty)} cannot be empty"} if empty else None
+
+    @storage_transactional
+    def record_risk_management(
+        self,
+        agent_id: str,
+        known_risks: List[str],
+        risk_measures: List[str],
+        risk_estimation: str = "",
+        residual_risks: str = "",
+        testing_summary: str = "",
+        vulnerable_groups_considered: str = "",
+        next_review: str = "",
+        document_ref: str = "",
+    ) -> dict:
+        """Record the provider's Article 9 risk-management outcome for an agent."""
+        return self._need(known_risks=known_risks, risk_measures=risk_measures) or self._append_record(
+            agent_id, "risk_management", {
+                "known_risks": list(known_risks), "risk_measures": list(risk_measures),
+                "risk_estimation": risk_estimation, "residual_risks": residual_risks,
+                "testing_summary": testing_summary, "vulnerable_groups_considered": vulnerable_groups_considered,
+                "next_review": next_review, "document_ref": document_ref,
+            })
+
+    @storage_transactional
+    def record_post_market_monitoring_plan(
+        self,
+        agent_id: str,
+        data_sources: List[str],
+        metrics: List[str],
+        review_frequency: str,
+        deployer_feedback_channel: str = "",
+        interaction_with_other_systems: str = "",
+        plan_ref: str = "",
+    ) -> dict:
+        """Record the provider's Article 72 post-market monitoring plan."""
+        return self._need(data_sources=data_sources, metrics=metrics, review_frequency=review_frequency) or \
+            self._append_record(agent_id, "post_market_monitoring_plan", {
+                "data_sources": list(data_sources), "metrics": list(metrics), "review_frequency": review_frequency,
+                "deployer_feedback_channel": deployer_feedback_channel,
+                "interaction_with_other_systems": interaction_with_other_systems, "plan_ref": plan_ref,
+            })
+
+    @storage_transactional
+    def record_incident_procedure(
+        self, agent_id: str, procedure: str, authorities: List[str], responsible_role: str = "",
+    ) -> dict:
+        """Record the Article 73 serious-incident reporting procedure."""
+        return self._need(procedure=procedure, authorities=authorities) or self._append_record(
+            agent_id, "incident_procedure",
+            {"procedure": procedure, "authorities": list(authorities), "responsible_role": responsible_role})
+
+    @storage_transactional
+    def record_serious_incident(
+        self,
+        agent_id: str,
+        description: str,
+        category: str,
+        aware_at: str = "",
+        member_states: Optional[List[str]] = None,
+        causal_link: str = "suspected",
+        provider_informed_at: str = "",
+    ) -> dict:
+        """Record a serious incident (Article 3(49)) and its Article 73 report deadline.
+
+        ``category`` sets the deadline from the pack: death 10 days, widespread
+        infringement or critical infrastructure 2 days, other 15 days, counted
+        from ``aware_at`` (when the provider or deployer became aware; default
+        now). Whether an event is a serious incident is the provider's call.
+        """
+        from datetime import timedelta
+
+        deadlines = _eu_pack().table("serious_incident_deadlines_days")
+        if category not in deadlines:
+            return {"error": f"Invalid category '{category}'. Must be one of: {', '.join(sorted(deadlines))}"}
+        if causal_link not in ("suspected", "established"):
+            return {"error": "causal_link must be 'suspected' or 'established'"}
+        try:
+            aware = datetime.fromisoformat(aware_at) if aware_at else datetime.now(timezone.utc)
+        except ValueError:
+            return {"error": f"aware_at must be an ISO 8601 timestamp, got {aware_at!r}"}
+        if aware.tzinfo is None:
+            return {"error": "aware_at must include a UTC offset"}
+        return self._need(description=description) or self._append_record(agent_id, "serious_incident", {
+            "description": description, "category": category, "aware_at": aware.isoformat(),
+            "report_due_by": (aware + timedelta(days=deadlines[category])).isoformat(),
+            "deadline_basis": f"Article 73: {deadlines[category]} days after awareness ({category})",
+            "member_states": list(member_states or []), "causal_link": causal_link,
+            "provider_informed_at": provider_informed_at,
+            "initial_report_at": "", "complete_report_at": "", "corrective_action": "", "authority_reference": "",
+        })
+
+    @storage_transactional
+    def update_serious_incident(
+        self,
+        incident_id: str,
+        initial_report_at: Optional[str] = None,
+        complete_report_at: Optional[str] = None,
+        corrective_action: Optional[str] = None,
+        authority_reference: Optional[str] = None,
+    ) -> dict:
+        """Record reporting dates and corrective action on an incident; re-signs it."""
+        data = load_compliance()
+        for rec in data.get("records", []):
+            if rec.get("record_id") == incident_id and rec.get("record_type") == "serious_incident":
+                for key, value in (("initial_report_at", initial_report_at), ("complete_report_at", complete_report_at),
+                                   ("corrective_action", corrective_action), ("authority_reference", authority_reference)):
+                    if value is not None:
+                        rec[key] = value
+                rec["updated_at"] = datetime.now(timezone.utc).isoformat()
+                rec["signature"] = self._signer.sign({k: v for k, v in rec.items() if k != "signature"})
+                save_compliance(data)
+                safe_emit(self._emitter, action="compliance.update_serious_incident", target_id=incident_id,
+                          target_collection="compliance", actor=self._server_did, tenant_id=self._tenant_id,
+                          after={"record_id": incident_id, "agent_id": rec["agent_id"]})
+                return rec
+        return {"error": f"No serious incident {incident_id}"}
+
+    def list_records(self, agent_id: str, record_type: Optional[str] = None) -> List[dict]:
+        """Article 9, 72 and 73 records for an agent, oldest first."""
+        return [r for r in load_compliance().get("records", [])
+                if r.get("agent_id") == agent_id and (record_type is None or r.get("record_type") == record_type)]

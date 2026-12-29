@@ -181,6 +181,7 @@ packages = [
     "attestix.integrations.langchain",
     "attestix.integrations.openai_agents",
     "attestix.integrations.crewai",
+    "attestix.packs",
     "attestix.services",
     "attestix.signing",
     "attestix.storage",
@@ -318,6 +319,8 @@ exclude_lines = [
 [tool.setuptools.package-data]
 # Only ship Python source files, never JSON data
 "attestix.blockchain" = ["*.py"]
+# 0.7.0: signed regulation packs are data the package needs at runtime.
+"attestix.packs" = ["data/*.json", "data/*.json.sig"]
 
 [tool.setuptools.exclude-package-data]
 # Runtime data files are generated on first use - never ship them

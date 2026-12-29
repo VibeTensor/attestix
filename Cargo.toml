@@ -8,6 +8,7 @@ members = [
     "crates/attestix-export",
     "crates/attestix-storage",
     "crates/attestix-keys",
+    "crates/attestix-regpack",
     "crates/attestix-py",
     "rust/attestix-vc",
 ]

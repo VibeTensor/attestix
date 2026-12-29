@@ -1,0 +1,455 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "difc-dp-regulation-10",
+  "version": "1.0.0",
+  "title": "DIFC Data Protection Regulations, Regulation 10: Personal Data Processed Through Systems",
+  "kind": "regulation",
+  "binding": "binding",
+  "jurisdiction": "UAE (Dubai International Financial Centre)",
+  "last_reviewed": "2026-12-29",
+  "notice": "Summaries are in our own words; the DIFC text governs. Attestix records support evidence for these items. They do not show that a System meets Regulation 10 and they are not a certification.",
+  "scope_note": "Definitions (10.1), redaction (10.2.2(h)), government-access and Regulation 9 evidence (10.2.2(e)-(f)) and the deeming of roles (10.3.5) are not listed. The pack does not cover the DIFC Data Protection Law itself.",
+  "roles": {
+    "deployer": "Deployer (Regulation 10.1.1(b))",
+    "operator": "Operator (Regulation 10.1.1(d))",
+    "provider": "Provider (Regulation 10.1.1(e))"
+  },
+  "conditions": {
+    "inferential-processing": "The System performs Inferential Processing (Regulation 10.1.1(f)-(g))"
+  },
+  "groups": [
+    {
+      "id": "r10-2",
+      "title": "10.2 Obligations of Deployers and Operators of Systems"
+    },
+    {
+      "id": "r10-3",
+      "title": "10.3 General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+    }
+  ],
+  "sources": [
+    {
+      "id": "difc-dp-regulations-2026-12",
+      "title": "DIFC Data Protection Regulations, Consolidated Version No. 3, in force 22 December 2026",
+      "publisher": "Dubai International Financial Centre",
+      "url": "https://assets.difc.com/v1/media/edge/images/dubaiintern0078-difcexperie96c5-production-3253/media/project/difcexperiences/difc/difcwebsite/documents/laws--regulations/data-protection-regulation.pdf",
+      "version_date": "2026-12-22",
+      "retrieved": "2026-12-29",
+      "sha256": "4e7d905064b3aac0cd15adaa6802f3a3cd6fa9a214e0e6e3fdd915ee37e4a067",
+      "verification": "verified",
+      "verification_method": "Regulation 10 read in full from the official PDF; provision numbers checked by scripts/regpacks/verify_sources.py against the PDF text"
+    }
+  ],
+  "items": [
+    {
+      "id": "difc-reg10-2-1",
+      "title": "Regulation 10.2.1 General principles apply to training and learning",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.1",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "Processing personal data to train or develop a System follows the general processing principles of Article 9 of the DIFC Data Protection Law.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "contains_personal_data",
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records training-data sources and whether they hold personal data; the principles are a legal test.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator",
+          "provider"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-2"
+    },
+    {
+      "id": "difc-reg10-2-2-a",
+      "title": "Regulation 10.2.2(a) Notice at first use",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.2(a)",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "Give users clear notice, at first use, of processing that is not human-initiated or human-directed, including its effect on their rights.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the notice text and can log when it was shown; it does not show it.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-2",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.obligations"
+        }
+      ]
+    },
+    {
+      "id": "difc-reg10-2-2-b",
+      "title": "Regulation 10.2.2(b) Content of notice",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.2(b)",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "The notice describes the human-defined purposes, limits on self-defined purposes, outputs and their use, design principles and safeguards, the frameworks relied on and the privacy-by-design measures.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose",
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores purpose and transparency text; the full notice is the deployer's.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-2",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "difc-reg10-2-2-c",
+      "title": "Regulation 10.2.2(c) Evidence of framework compliance",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.2(c)",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "On request, give evidence that the System follows the frameworks named in the notice and any audit or certification requirements the Commissioner sets.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "chain_hash"
+          ]
+        },
+        {
+          "record": "assessments",
+          "fields": [
+            "result"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix regulation pack reports and signed records can be part of that evidence; they do not certify anything.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": true,
+      "group": "r10-2",
+      "lawyer_note": "What evidence the Commissioner accepts."
+    },
+    {
+      "id": "difc-reg10-2-2-d",
+      "title": "Regulation 10.2.2(d) Evidence of human intervention for unfair or discriminatory impact",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.2(d)",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "On request, show the mechanisms that send possibly unfair or discriminatory processing to a human, and a risk and impact assessment on bias.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        },
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records overrides and the risk-management record; it does not detect discrimination.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-2",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ]
+    },
+    {
+      "id": "difc-reg10-2-2-g",
+      "title": "Regulation 10.2.2(g) Register",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.2(g)",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "On request, keep a register of use cases and their necessity, data-subject access routes, whether decisions are solely automated, recipients and lawful bases, contractual duties and transfer locations.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "delegations",
+          "fields": [
+            "audience"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds identity, purpose, delegation and log records that can fill parts of a register. It does not hold lawful bases, contracts or transfer safeguards.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": true,
+      "group": "r10-2",
+      "checks": [
+        {
+          "record": "identity"
+        },
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ],
+      "lawyer_note": "The lawful basis and transfer fields of the register."
+    },
+    {
+      "id": "difc-reg10-2-3",
+      "title": "Regulation 10.2.3 Allocation of 10.2.2 obligations",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.2.3",
+        "verified": true,
+        "title": "Obligations of Deployers and Operators of Systems"
+      },
+      "obligation": "Deployers and Operators carry the 10.2.2 duties for deployment and operation; Providers carry them for design, training and features the others cannot control.",
+      "evidence": [],
+      "attestix_cannot": "Role allocation is a legal matter; Attestix records only who signed which record.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator",
+          "provider"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": true,
+      "group": "r10-2",
+      "lawyer_note": "Which party is Deployer, Operator or Provider for the System."
+    },
+    {
+      "id": "difc-reg10-3-1",
+      "title": "Regulation 10.3.1 Design concepts",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.3.1",
+        "verified": true,
+        "title": "General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+      },
+      "obligation": "Systems that may affect data subjects are designed to be ethical, fair, transparent, secure, accountable and safe.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Design is the provider's; Attestix records can show accountability (signed logs) only.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator",
+          "provider"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-3"
+    },
+    {
+      "id": "difc-reg10-3-2",
+      "title": "Regulation 10.3.2 Conditions for commercial use of any System",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.3.2",
+        "verified": true,
+        "title": "General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+      },
+      "obligation": "Commercial use only where purposes are human-defined or within human-set limits, the System is safety-tested, and it meets 10.3.1 and any Commissioner audit or certification requirements.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records purpose and test metrics; it does not test safety or certify.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator",
+          "provider"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": true,
+      "group": "r10-3",
+      "lawyer_note": "Whether the conditions are met."
+    },
+    {
+      "id": "difc-reg10-3-3",
+      "title": "Regulation 10.3.3 Conditions for commercial use of Systems performing Inferential Processing",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.3.3",
+        "verified": true,
+        "title": "General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+      },
+      "obligation": "An inferential System is used commercially only if it meets the Commissioner's audit and certification requirements, or processes only for human-defined or approved purposes with an Autonomous Systems Officer appointed.",
+      "evidence": [],
+      "attestix_cannot": "Attestix does not certify Systems or record an ASO appointment.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator",
+          "provider"
+        ],
+        "in_force": "2026-12-22",
+        "conditions": [
+          "inferential-processing"
+        ],
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": true,
+      "group": "r10-3",
+      "lawyer_note": "How (a), (b) and (c) combine, and whether an ASO is needed."
+    },
+    {
+      "id": "difc-reg10-3-4",
+      "title": "Regulation 10.3.4 Where no ASO is required",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.3.4",
+        "verified": true,
+        "title": "General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+      },
+      "obligation": "Without an ASO, assign internal responsibility for compliance oversight and give the names to the Commissioner on request.",
+      "evidence": [],
+      "attestix_cannot": "Attestix records delegations, not internal appointments.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-3"
+    },
+    {
+      "id": "difc-reg10-3-6",
+      "title": "Regulation 10.3.6 Complaints",
+      "citation": {
+        "source": "difc-dp-regulations-2026-12",
+        "ref": "Regulation 10.3.6",
+        "verified": true,
+        "title": "General Requirements for Artificial Intelligence Autonomous and Semi-Autonomous Systems"
+      },
+      "obligation": "Data subjects can complain about the outcome of a System's processing.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix logs rationales that support handling a complaint; it runs no complaints process.",
+      "applicability": {
+        "roles": [
+          "deployer",
+          "operator"
+        ],
+        "in_force": "2026-12-22",
+        "in_force_note": "Date the consolidated version read (No. 3) is in force. The first commencement of Regulation 10 was not checked."
+      },
+      "lawyer_review": false,
+      "group": "r10-3"
+    }
+  ]
+}

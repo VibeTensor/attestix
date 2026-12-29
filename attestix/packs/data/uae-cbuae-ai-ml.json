@@ -1,0 +1,815 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "uae-cbuae-ai-ml",
+  "version": "1.0.0",
+  "title": "CBUAE Guidance Note on Consumer Protection and Responsible Adoption and Use of AI and ML by Licensed Financial Institutions",
+  "kind": "guidance",
+  "binding": "supervisory_guidance",
+  "jurisdiction": "UAE (onshore, CBUAE-licensed financial institutions)",
+  "last_reviewed": "2026-12-29",
+  "notice": "Summaries are in our own words; the CBUAE text governs. Attestix records support evidence for these expectations. They do not show that the institution meets them.",
+  "scope_note": "Version 1.0.0 lists the sections where Attestix records can support evidence or that a financial AI agent needs to plan for. Section 10 (collaboration) and the definitions are not listed.",
+  "roles": {
+    "lfi": "Licensed Financial Institution, including insurers"
+  },
+  "conditions": {
+    "customer-facing": "Customers interact with or are subject to the AI system",
+    "high-impact-decisions": "The system makes high-impact decisions (section 1)",
+    "outsourced-ai": "The AI system or model is built or hosted by a third party"
+  },
+  "groups": [
+    {
+      "id": "s2",
+      "title": "Governance and Accountability"
+    },
+    {
+      "id": "s3",
+      "title": "Fairness/Non-Discrimination and Ethics"
+    },
+    {
+      "id": "s4",
+      "title": "Transparency and Explainability"
+    },
+    {
+      "id": "s5",
+      "title": "Data Quality, Privacy and Security"
+    },
+    {
+      "id": "s6",
+      "title": "Continuous Monitoring and Review"
+    },
+    {
+      "id": "s7",
+      "title": "Human Oversight and Consumer Protection"
+    },
+    {
+      "id": "s8",
+      "title": "Integration with Existing Frameworks"
+    },
+    {
+      "id": "s9",
+      "title": "Outsourcing and Third-Party Risk"
+    }
+  ],
+  "sources": [
+    {
+      "id": "cbuae-ai-ml-guidance-2026",
+      "title": "Guidance Note on the Consumer Protection and Responsible Adoption and Use of Artificial Intelligence and Machine Learning by Licensed Financial Institutions in the U.A.E., issued 11 Feb 2026",
+      "publisher": "Central Bank of the UAE (CBUAE Rulebook)",
+      "url": "https://rulebook.centralbank.ae/en/rulebook/guidance-note-consumer-protection-and-responsible-adoption-and-use-artificial-intelligence",
+      "version_date": "2026-02-11",
+      "retrieved": "2026-12-29",
+      "sha256": "27e2ff23fa520f0ac10674179c57bec0418f902763bb1a29a4d55605eb072767",
+      "verification": "verified",
+      "verification_method": "Full text read on the official CBUAE Rulebook page; section letters and headings checked by scripts/regpacks/verify_sources.py against the saved page (sha256 of the HTML as fetched)"
+    }
+  ],
+  "items": [
+    {
+      "id": "cbuae-2a",
+      "title": "2(a) Governance and Accountability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 2(a)",
+        "verified": true,
+        "title": "Governance and Accountability"
+      },
+      "obligation": "Keep a documented AI and ML governance framework sized to the institution, following the CBUAE Model Management Standards.",
+      "evidence": [],
+      "attestix_cannot": "Governance frameworks are organisational; Attestix holds per-system records only.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s2"
+    },
+    {
+      "id": "cbuae-2b",
+      "title": "2(b) Governance and Accountability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 2(b)",
+        "verified": true,
+        "title": "Governance and Accountability"
+      },
+      "obligation": "The Board and senior management are accountable for AI systems and outcomes, and the institution uses only models it can control.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records who delegated which capability to an agent; accountability sits with the Board.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s2"
+    },
+    {
+      "id": "cbuae-2c",
+      "title": "2(c) Governance and Accountability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 2(c)",
+        "verified": true,
+        "title": "Governance and Accountability"
+      },
+      "obligation": "Report AI performance and risk regularly to senior management and the Board.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix reports and exports can be inputs to Board reporting.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s2"
+    },
+    {
+      "id": "cbuae-2f",
+      "title": "2(f) Governance and Accountability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 2(f)",
+        "verified": true,
+        "title": "Governance and Accountability"
+      },
+      "obligation": "Keep an inventory of all AI models and systems with at least name, purpose and risk rating.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id",
+            "display_name"
+          ]
+        },
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose",
+            "risk_category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix holds agent identities with purpose and the risk class the operator assigns; systems not registered with Attestix are missing.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s2",
+      "checks": [
+        {
+          "record": "identity"
+        },
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-3b",
+      "title": "3(b) Fairness/Non-Discrimination and Ethics",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 3(b)",
+        "verified": true,
+        "title": "Fairness/Non-Discrimination and Ethics"
+      },
+      "obligation": "Use training data that is accurate, relevant and representative of the customers the model serves.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "dataset_name",
+            "data_governance_measures"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records data sources and governance statements; it does not test representativeness.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s3",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cbuae-3c",
+      "title": "3(c) Fairness/Non-Discrimination and Ethics",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 3(c)",
+        "verified": true,
+        "title": "Fairness/Non-Discrimination and Ethics"
+      },
+      "obligation": "Test deployed AI for bias at least yearly and on every upgrade, material change or new model.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics",
+            "recorded_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores reported metrics with dates; it runs no bias tests.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s3"
+    },
+    {
+      "id": "cbuae-4a",
+      "title": "4(a) Transparency and Explainability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 4(a)",
+        "verified": true,
+        "title": "Transparency and Explainability"
+      },
+      "obligation": "Tell customers when AI is used, especially for high-impact decisions or AI conversations, and be able to explain how it decides.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.obligations"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the disclosure text and decision rationales; it does not show notices.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "customer-facing"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s4",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.obligations"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-4c",
+      "title": "4(c) Transparency and Explainability",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 4(c)",
+        "verified": true,
+        "title": "Transparency and Explainability"
+      },
+      "obligation": "Consider letting customers opt out of AI, particularly for high-impact decisions.",
+      "evidence": [],
+      "attestix_cannot": "Attestix can log an opt-out event if sent; it holds no opt-out register.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "high-impact-decisions"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s4"
+    },
+    {
+      "id": "cbuae-5a",
+      "title": "5(a) Data Quality, Privacy and Security",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 5(a)",
+        "verified": true,
+        "title": "Data Quality, Privacy and Security"
+      },
+      "obligation": "Keep AI data accurate, relevant and current, with clear provenance and audit trails.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "source_url"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records data provenance and a hash-chained action log.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s5",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        },
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-5b",
+      "title": "5(b) Data Quality, Privacy and Security",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 5(b)",
+        "verified": true,
+        "title": "Data Quality, Privacy and Security"
+      },
+      "obligation": "AI data meets applicable law, including the UAE PDPL and the UAE Information Assurance Regulation where they apply.",
+      "evidence": [],
+      "attestix_cannot": "Legal applicability is outside Attestix; see the UAE PDPL pack.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": true,
+      "group": "s5",
+      "lawyer_note": "Which data protection law applies to the institution's AI data."
+    },
+    {
+      "id": "cbuae-5d",
+      "title": "5(d) Data Quality, Privacy and Security",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 5(d)",
+        "verified": true,
+        "title": "Data Quality, Privacy and Security"
+      },
+      "obligation": "Build in privacy and security by design, stress-test and validate AI, and plan for resilience and incident response.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records incident procedures and metrics; it does not test the system.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s5"
+    },
+    {
+      "id": "cbuae-6a",
+      "title": "6(a) Continuous Monitoring and Review",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 6(a)",
+        "verified": true,
+        "title": "Continuous Monitoring and Review"
+      },
+      "obligation": "Monitor AI continuously for reliability, relevance and consumer-protection alignment.",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "metrics",
+            "review_frequency"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the monitoring plan and the action log; it does not monitor.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s6",
+      "checks": [
+        {
+          "record": "post_market_monitoring_plan"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-6c",
+      "title": "6(c) Continuous Monitoring and Review",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 6(c)",
+        "verified": true,
+        "title": "Continuous Monitoring and Review"
+      },
+      "obligation": "Know about and test automatic updates to AI tools before they go live.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model",
+            "recorded_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records model lineage entries; it does not test updates.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s6"
+    },
+    {
+      "id": "cbuae-6d",
+      "title": "6(d) Continuous Monitoring and Review",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 6(d)",
+        "verified": true,
+        "title": "Continuous Monitoring and Review"
+      },
+      "obligation": "Have ways to detect, report and fix performance problems, bias and unintended effects.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category",
+            "corrective_action"
+          ]
+        },
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records incidents and corrective action.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s6",
+      "checks": [
+        {
+          "record": "incident_procedure"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-6e",
+      "title": "6(e) Continuous Monitoring and Review",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 6(e)",
+        "verified": true,
+        "title": "Continuous Monitoring and Review"
+      },
+      "obligation": "Stay responsible for outsourced AI and secure audit, information, termination, data, security and performance terms in contracts.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model_provider"
+          ]
+        }
+      ],
+      "attestix_cannot": "Contracts are outside Attestix; lineage shows which third-party models are used.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "outsourced-ai"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s6"
+    },
+    {
+      "id": "cbuae-6f",
+      "title": "6(f) Continuous Monitoring and Review",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 6(f)",
+        "verified": true,
+        "title": "Continuous Monitoring and Review"
+      },
+      "obligation": "Always be able to stop any AI system at once through human intervention.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "revoked"
+          ]
+        },
+        {
+          "record": "delegations",
+          "fields": [
+            "revoked"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can revoke an agent identity and its delegations and logs overrides; stopping the system is the operator's.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s6"
+    },
+    {
+      "id": "cbuae-7a",
+      "title": "7(a) Human Oversight and Consumer Protection",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 7(a)",
+        "verified": true,
+        "title": "Human Oversight and Consumer Protection"
+      },
+      "obligation": "Run AI under meaningful human oversight; fully automated operation only for low-risk, non-material processes.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records oversight measures and each override.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s7",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.human_oversight_measures"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-7c",
+      "title": "7(c) Human Oversight and Consumer Protection",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 7(c)",
+        "verified": true,
+        "title": "Human Oversight and Consumer Protection"
+      },
+      "obligation": "Let consumers ask for human review or an explanation, choose a non-AI route, challenge decisions, correct inputs and complain.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale",
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix logs rationales and overrides, which support a review; it runs no complaint process.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "customer-facing"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s7",
+      "checks": [
+        {
+          "record": "audit_log",
+          "field": "decision_rationale"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-8d",
+      "title": "8(d) Integration with Existing Frameworks",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 8(d)",
+        "verified": true,
+        "title": "Integration with Existing Frameworks"
+      },
+      "obligation": "Risk-rate every AI system, considering data sensitivity, capability, controls, impact and dependency.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "risk_category"
+          ]
+        },
+        {
+          "record": "risk_management",
+          "fields": [
+            "risk_estimation"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the risk class the operator assigns and the risk-management record.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s8",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ]
+    },
+    {
+      "id": "cbuae-9b",
+      "title": "9(b) Outsourcing and Third-Party Risk",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 9(b)",
+        "verified": true,
+        "title": "Outsourcing and Third-Party Risk"
+      },
+      "obligation": "Justify and document the choice of AI vendor, with yearly independent cybersecurity reviews and tests before deployment.",
+      "evidence": [],
+      "attestix_cannot": "Vendor due diligence is outside Attestix.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "outsourced-ai"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s9"
+    },
+    {
+      "id": "cbuae-9c",
+      "title": "9(c) Outsourcing and Third-Party Risk",
+      "citation": {
+        "source": "cbuae-ai-ml-guidance-2026",
+        "ref": "Section 9(c)",
+        "verified": true,
+        "title": "Outsourcing and Third-Party Risk"
+      },
+      "obligation": "Include third-party built or hosted models in the AI inventory, held to the same standards.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model",
+            "base_model_provider"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix lineage records name third-party base models and providers.",
+      "applicability": {
+        "roles": [
+          "lfi"
+        ],
+        "in_force": "2026-02-11",
+        "conditions": [
+          "outsourced-ai"
+        ],
+        "in_force_note": "Supervisory guidance issued 11 Feb 2026; it uses 'should' and supplements CBUAE laws and regulations."
+      },
+      "lawyer_review": false,
+      "group": "s9",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ]
+    }
+  ]
+}

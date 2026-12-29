@@ -17,6 +17,7 @@ attestix-anchor = { path = "../../attestix-anchor", features = ["python"] }
 attestix-export = { path = "../attestix-export", features = ["python"] }
 attestix-storage = { path = "../attestix-storage", features = ["python"] }
 attestix-keys = { path = "../attestix-keys", features = ["python"] }
+attestix-regpack = { path = "../attestix-regpack", features = ["python"] }
 attestix-vc = { path = "../../rust/attestix-vc", features = ["python"] }
 pyo3 = { version = "0.29.3", features = ["extension-module", "abi3-py311"] }
 
