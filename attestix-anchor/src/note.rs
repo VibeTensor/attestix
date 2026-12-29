@@ -10,9 +10,9 @@
 use attestix_core::merkle;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ed25519_dalek::{Signature as EdSig, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature as EdSig, Signer as _, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
-use signed_note::{key_id, Note, NoteError, Signature, StandardVerifier, Verifier, VerifierList};
+use signed_note::{key_id, Note, NoteError, Signature, Verifier, VerifierList};
 use tlog_tiles::{check_record, check_tree, record_hash, Checkpoint, Hash};
 
 use crate::provider::Status;
@@ -80,8 +80,43 @@ impl Verifier for CosignatureVerifier {
         }
         let ts = u64::from_be_bytes(sig[..8].try_into().unwrap());
         EdSig::from_slice(&sig[8..])
-            .is_ok_and(|s| self.vk.verify(&cosigned_message(msg, ts), &s).is_ok())
+            .is_ok_and(|s| self.vk.verify_strict(&cosigned_message(msg, ts), &s).is_ok())
     }
+}
+
+/// Ed25519 log key verifier. signed_note's StandardVerifier checks with
+/// dalek's cofactorless `verify` and takes small-order keys; this one uses
+/// the attestix-core key policy and `verify_strict`.
+pub struct LogVerifier {
+    name: String,
+    id: u32,
+    vk: VerifyingKey,
+}
+
+impl Verifier for LogVerifier {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn key_id(&self) -> u32 {
+        self.id
+    }
+    fn verify(&self, msg: &[u8], sig: &[u8]) -> bool {
+        EdSig::from_slice(sig)
+            .is_ok_and(|s| self.vk.verify_strict(msg, &s).is_ok())
+    }
+}
+
+pub fn log_verifier(v: &str) -> Result<LogVerifier, String> {
+    let (name, id, alg, pk) = parse_vkey(v)?;
+    if alg != ALG_ED25519 {
+        return Err("log key is not an Ed25519 key".into());
+    }
+    Ok(LogVerifier {
+        name,
+        id,
+        vk: attestix_core::verify::ed25519_public_key(&pk)
+            .map_err(|e| format!("log key: {e}"))?,
+    })
 }
 
 pub fn cosignature_verifier(v: &str) -> Result<CosignatureVerifier, String> {
@@ -163,7 +198,7 @@ pub fn check(note: &str, log_vkeys: &[String]) -> Result<Parsed, Fail> {
     let (n, p) = parse(note)?;
     let vs: Vec<Box<dyn Verifier>> = log_vkeys
         .iter()
-        .filter_map(|v| StandardVerifier::new(v).ok())
+        .filter_map(|v| log_verifier(v).ok())
         .filter(|v| v.name() == p.origin)
         .map(|v| Box::new(v) as Box<dyn Verifier>)
         .collect();
