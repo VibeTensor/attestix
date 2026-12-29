@@ -120,7 +120,10 @@ def _requires_third_party_assessment(
     if annex_iii_exception is not None and annex_iii_exception not in VALID_ANNEX_III_EXCEPTIONS:
         return (True, "Unknown Annex III exception flag; defaulting to third-party assessment (Article 43, fail-safe).")
     if annex_iii_exception in outside:
-        return (False, outside[annex_iii_exception])
+        # The flag describes a use Annex III excludes; route by the point alone and say so.
+        required, reason = _requires_third_party_assessment(
+            annex_iii_category, None, harmonised_standards_applied_in_full)
+        return (required, f"{reason} Note: {outside[annex_iii_exception]}")
     if annex_iii_exception == "biometric_identification_law_enforcement":
         annex_iii_category = 1
     if annex_iii_category is None:

@@ -267,6 +267,9 @@ def test_article_43_routes_corrected(services):
                                          annex_iii_exception="financial_fraud_detection")
     assert "5(b) excludes" in prof["warnings"][0]
     assert "error" not in svc.record_conformity_assessment(fraud, "self", "QA", "pass")
+    from attestix.services.compliance_service import _requires_third_party_assessment as route
+    assert route(1, "financial_fraud_detection")[0] is True  # point 1 still decides the route
+    assert route(None, "political_campaign_organization")[0] is True  # no point: fail safe
 
     bio = _agent(ident, "bio")
     svc.create_compliance_profile(bio, "high", "Bio", intended_purpose="Emotion recognition",
