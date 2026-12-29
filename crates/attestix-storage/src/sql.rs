@@ -114,9 +114,18 @@ pub(crate) fn scan(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, a
 }
 
 pub(crate) fn find(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
+    find_id(tx, tenant, collection, key, filter, None)
+}
+
+/// `find` restricted to one record id when the caller knows it (indexed).
+fn find_id(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, filter: &[(String, String)], id: Option<&String>) -> Result<Option<Row>> {
     let mut p = part(tenant, collection)?;
     p.push(t(key));
-    let c = conds(tx.pg(), filter, &mut p)?;
+    let mut c = conds(tx.pg(), filter, &mut p)?;
+    if let Some(id) = id {
+        c.push_str(" AND record_id = ?");
+        p.push(t(id));
+    }
     let sql = format!("SELECT {COLS} FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l'{c} ORDER BY seq LIMIT 1");
     Ok(tx.rows(&sql, &p)?.pop())
 }
@@ -166,8 +175,8 @@ pub(crate) fn mark_version(tx: &mut dyn Tx) -> Result<()> {
 fn check_guard(tx: &mut dyn Tx, tenant: &str, collection: &str, guard: &Guard) -> Result<()> {
     let ok = match guard {
         Guard::Head { key, head: expected } => head(tx, tenant, collection, key)? == *expected,
-        Guard::Row { key, filter, expected } => {
-            let row = find(tx, tenant, collection, key, filter)?;
+        Guard::Row { key, filter, expected, id } => {
+            let row = find_id(tx, tenant, collection, key, filter, id.as_ref())?;
             match (row, expected) {
                 (None, None) => true,
                 (Some(r), Some(e)) => &r.body == e,
@@ -205,8 +214,8 @@ fn insert(tx: &mut dyn Tx, tenant: &str, collection: &str, row: &Row) -> Result<
     Ok(())
 }
 
-fn first_seq(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<i64>> {
-    Ok(find(tx, tenant, collection, key, filter)?.map(|r| r.seq))
+fn first_seq(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, filter: &[(String, String)], id: Option<&String>) -> Result<Option<i64>> {
+    Ok(find_id(tx, tenant, collection, key, filter, id)?.map(|r| r.seq))
 }
 
 fn append(tx: &mut dyn Tx, tenant: &str, collection: &str, key: &str, body: &str, id: Option<&String>) -> Result<()> {
@@ -222,7 +231,7 @@ pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op],
     for op in ops {
         match op {
             Op::Append { key, body, id } => append(tx, tenant, collection, key, body, id.as_ref())?,
-            Op::PutBy { key, filter, body, upsert, id } => match first_seq(tx, tenant, collection, key, filter)? {
+            Op::PutBy { key, filter, body, upsert, id } => match first_seq(tx, tenant, collection, key, filter, id.as_ref())? {
                 Some(seq) => {
                     let mut p = part(tenant, collection)?;
                     p.extend([t(key), P::I(seq)]);
@@ -232,21 +241,28 @@ pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op],
                 None if *upsert => append(tx, tenant, collection, key, body, id.as_ref())?,
                 None => {}
             },
-            Op::DelBy { key, filter, all } => {
+            Op::DelBy { key, filter, all, id } => {
                 let mut p = part(tenant, collection)?;
                 p.push(t(key));
                 if *all {
                     let c = conds(tx.pg(), filter, &mut p)?;
                     tx.exec(&format!("DELETE FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l'{c}"), &p)?;
-                } else if let Some(seq) = first_seq(tx, tenant, collection, key, filter)? {
+                } else if let Some(seq) = first_seq(tx, tenant, collection, key, filter, id.as_ref())? {
                     p.push(P::I(seq));
                     tx.exec(&format!("DELETE FROM attestix_records WHERE {PART} AND list_key = ? AND seq = ?"), &p)?;
                 }
             }
-            Op::Swap { key, old, body } => {
+            Op::Swap { key, old, body, id } => {
                 let mut p = part(tenant, collection)?;
                 p.extend([t(key), t(old)]);
-                let sql = format!("SELECT seq FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l' AND body = ? ORDER BY seq LIMIT 1");
+                let by_id = match id {
+                    Some(id) => {
+                        p.push(t(id));
+                        " AND record_id = ?"
+                    }
+                    None => "",
+                };
+                let sql = format!("SELECT seq FROM attestix_records WHERE {PART} AND list_key = ? AND kind = 'l' AND body = ?{by_id} ORDER BY seq LIMIT 1");
                 let Some(seq) = tx.int(&sql, &p)? else { return Err(Error::Conflict) };
                 let mut p = vec![t(body)];
                 p.extend(part(tenant, collection)?);
@@ -254,7 +270,7 @@ pub(crate) fn apply(tx: &mut dyn Tx, tenant: &str, collection: &str, ops: &[Op],
                 tx.exec(&format!("UPDATE attestix_records SET body = ? WHERE {PART} AND list_key = ? AND seq = ?"), &p)?;
             }
             Op::AddUnique { key, filter, body, id, if_absent } => {
-                if find(tx, tenant, collection, key, filter)?.is_some() {
+                if find_id(tx, tenant, collection, key, filter, id.as_ref())?.is_some() {
                     if *if_absent {
                         continue;
                     }
@@ -316,4 +332,13 @@ mod tests {
     fn numbers_placeholders() {
         assert_eq!(super::numbered("a = ? AND b = ?::text"), "a = $1 AND b = $2::text");
     }
+}
+
+/// Apply several partitions' operations in the caller's one transaction.
+pub(crate) fn apply_many(tx: &mut dyn Tx, batch: &[crate::Batch], set_tenant: &mut dyn FnMut(&mut dyn Tx, &str) -> Result<()>) -> Result<()> {
+    for b in batch {
+        set_tenant(tx, &b.tenant)?;
+        apply(tx, &b.tenant, &b.collection, &b.ops, &b.guards)?;
+    }
+    Ok(())
 }

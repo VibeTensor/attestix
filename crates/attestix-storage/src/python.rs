@@ -10,7 +10,7 @@ use pyo3::types::PyBytes;
 use crate::blob::{Blob, Version, When};
 use crate::pg::Pg;
 use crate::sqlite::Sqlite;
-use crate::{Error, Guard, Op, Repository, Row};
+use crate::{Batch, Error, Guard, Op, Repository, Row};
 
 pyo3::create_exception!(storage, StorageError, pyo3::exceptions::PyRuntimeError);
 
@@ -75,6 +75,15 @@ impl SqlStore {
         let rows = to_rows(rows);
         let expected = expected.map(to_rows);
         self.run(py, |r| match r.replace(tenant, collection, &rows, expected.as_deref()) {
+            Err(Error::Conflict) => Ok(false),
+            other => other.map(|()| true),
+        })
+    }
+    /// Several partitions in one transaction (JSON list of {tenant, collection,
+    /// ops, guards}). False when any guard or compare-and-set lost.
+    fn apply_many(&self, py: Python<'_>, batch_json: &str) -> PyResult<bool> {
+        let batch: Vec<Batch> = serde_json::from_str(batch_json).map_err(|e| StorageError::new_err(format!("invalid batch: {e}")))?;
+        self.run(py, |r| match r.apply_many(&batch) {
             Err(Error::Conflict) => Ok(false),
             other => other.map(|()| true),
         })

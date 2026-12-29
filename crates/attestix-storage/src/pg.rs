@@ -18,7 +18,7 @@ use postgres::types::ToSql;
 use postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
 
 use crate::sql::{self, numbered, Tx, P};
-use crate::{Error, Guard, Op, Repository, Result, Row};
+use crate::{Batch, Error, Guard, Op, Repository, Result, Row};
 
 pub struct Pg {
     client: Client,
@@ -262,6 +262,36 @@ impl Repository for Pg {
         let keys: Vec<String> = ops.iter().map(|o| o.key().to_string()).chain(guards.iter().map(|g| g.key().to_string())).collect();
         let keys = if keys.is_empty() { vec!["-".into()] } else { keys };
         self.scoped(tenant, collection, Some(keys), |tx| sql::apply(tx, tenant, collection, ops, guards))
+    }
+    fn apply_many(&mut self, batch: &[Batch]) -> Result<()> {
+        for b in batch {
+            crate::check_name("tenant", &b.tenant)?;
+        }
+        let mut tx = self.client.transaction().map_err(be)?;
+        // Every lock up front, in one global order (no deadlock between batches).
+        let mut parts: Vec<String> = batch.iter().map(|b| format!("{}\u{1f}{}", b.tenant, b.collection)).collect();
+        let mut keys: Vec<String> = batch.iter().flat_map(|b| {
+            let base = format!("{}\u{1f}{}", b.tenant, b.collection);
+            b.ops.iter().map(|o| o.key().to_string()).chain(b.guards.iter().map(|g| g.key().to_string()))
+                .map(move |k| format!("{base}\u{1f}{k}")).collect::<Vec<_>>()
+        }).collect();
+        parts.sort();
+        parts.dedup();
+        keys.sort();
+        keys.dedup();
+        for b in batch {
+            tx.execute("INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", &[&b.tenant]).map_err(be)?;
+        }
+        for p in &parts {
+            tx.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", &[p]).map_err(be)?;
+        }
+        for k in &keys {
+            tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[k]).map_err(be)?;
+        }
+        sql::apply_many(&mut PTx(&mut tx), batch, &mut |tx, tenant| {
+            tx.exec("SELECT set_config('attestix.tenant', ?, true)", &[sql::t(tenant)]).map(|_| ())
+        })?;
+        tx.commit().map_err(be)
     }
     fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
         self.scoped(tenant, collection, None, |tx| sql::find_last(tx, tenant, collection, key, filter))

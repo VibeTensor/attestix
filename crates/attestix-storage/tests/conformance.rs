@@ -43,7 +43,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
         Op::PutBy { key: "agents".into(), filter: f("agent_id", r#""b""#), body: r#"{"agent_id":"b","v":2}"#.into(), upsert: false, id: None },
         Op::PutBy { key: "agents".into(), filter: f("agent_id", r#""z""#), body: r#"{"agent_id":"z"}"#.into(), upsert: false, id: None },
         Op::PutBy { key: "agents".into(), filter: f("agent_id", r#""d""#), body: r#"{"agent_id":"d"}"#.into(), upsert: true, id: None },
-        Op::DelBy { key: "agents".into(), filter: f("agent_id", r#""a""#), all: false },
+        Op::DelBy { key: "agents".into(), filter: f("agent_id", r#""a""#), all: false, id: None },
         Op::PutKey { key: "scores".into(), sub: "b".into(), body: "1".into() },
         Op::PutKey { key: "scores".into(), sub: "b".into(), body: "2".into() },
         Op::PutKey { key: "scores".into(), sub: "c".into(), body: "3".into() },
@@ -85,7 +85,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     assert_eq!(parts, vec![("t1".into(), "audit".into()), ("t1".into(), "identities".into()), ("t2".into(), "identities".into())]);
 
     // Erase deletes the rows.
-    r.apply("t1", "identities", &[Op::DelBy { key: "agents".into(), filter: vec![], all: true }], &[]).unwrap();
+    r.apply("t1", "identities", &[Op::DelBy { key: "agents".into(), filter: vec![], all: true, id: None }], &[]).unwrap();
     r.after_erase().unwrap();
     assert!(r.load("t1", "identities").unwrap().iter().all(|x| x.key != "agents"));
 
@@ -93,7 +93,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     let up = |id: &str, v: i64| format!(r#"{{"agent_id":"{id}","v":{v}}}"#);
     r.apply("t3", "identities", &[Op::Append { key: "agents".into(), body: up("a", 1), id: Some("a".into()) },
                                   Op::Append { key: "agents".into(), body: up("b", 1), id: Some("b".into()) }], &[]).unwrap();
-    let swap = |old: String, new: String| Op::Swap { key: "agents".into(), old, body: new };
+    let swap = |old: String, new: String| Op::Swap { key: "agents".into(), old, body: new, id: Some("a".into()) };
     r.apply("t3", "identities", &[swap(up("a", 1), up("a", 2))], &[]).unwrap();
     assert_eq!(other.apply("t3", "identities", &[swap(up("a", 1), up("a", 9))], &[]), Err(Error::Conflict), "stale swap must lose");
     let uniq = |if_absent| Op::AddUnique { key: "agents".into(), filter: f("agent_id", r#""a""#), body: up("a", 0), id: Some("a".into()), if_absent };
@@ -102,18 +102,30 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     let scalar = |v: &str| Op::AddUnique { key: "revoked".into(), filter: vec![("".into(), v.into())], body: v.into(), id: Some(v.into()), if_absent: true };
     r.apply("t3", "identities", &[scalar("5"), scalar("5"), scalar("7")], &[]).unwrap();
     assert_eq!(r.lookup("t3", "identities", "revoked", "5").unwrap().len(), 1);
-    let row_guard = |exp: Option<String>| Guard::Row { key: "agents".into(), filter: f("agent_id", r#""b""#), expected: exp };
+    let row_guard = |exp: Option<String>| Guard::Row { key: "agents".into(), filter: f("agent_id", r#""b""#), expected: exp, id: Some("b".into()) };
     let app = Op::Append { key: "agents".into(), body: up("c", 1), id: Some("c".into()) };
     assert_eq!(r.apply("t3", "identities", std::slice::from_ref(&app), &[row_guard(Some(up("b", 0)))]), Err(Error::Conflict));
     assert_eq!(r.apply("t3", "identities", std::slice::from_ref(&app), &[row_guard(None)]), Err(Error::Conflict));
     r.apply("t3", "identities", std::slice::from_ref(&app), &[row_guard(Some(up("b", 1)))]).unwrap();
-    let missing = Guard::Row { key: "agents".into(), filter: f("agent_id", r#""zz""#), expected: None };
+    let missing = Guard::Row { key: "agents".into(), filter: f("agent_id", r#""zz""#), expected: None, id: None };
     r.apply("t3", "identities", &[], &[missing]).unwrap();
     assert_eq!(r.find_last("t3", "identities", "agents", &f("v", "1")).unwrap().unwrap().body, up("c", 1));
     let got = r.lookup("t3", "identities", "agents", "a").unwrap();
     assert_eq!(got.iter().map(|x| x.body.clone()).collect::<Vec<_>>(), vec![up("a", 2)]);
     assert!(r.lookup("t3", "identities", "agents", "nobody").unwrap().is_empty());
     assert_eq!(r.schema_version().unwrap(), 2);
+
+    // Several partitions in one transaction: all or nothing.
+    let b = |coll: &str, body: &str, head: i64| attestix_storage::Batch {
+        tenant: "t4".into(), collection: coll.into(),
+        ops: vec![Op::Append { key: "log".into(), body: body.into(), id: None }],
+        guards: vec![Guard::Head { key: "log".into(), head }],
+    };
+    r.apply_many(&[b("provenance", "1", 0), b("audit", "1", 0)]).unwrap();
+    assert_eq!(r.apply_many(&[b("provenance", "2", 1), b("audit", "2", 0)]), Err(Error::Conflict));
+    assert_eq!(r.load("t4", "provenance").unwrap().len(), 1, "a lost guard in one partition wrote the other");
+    r.apply_many(&[b("provenance", "2", 1), b("audit", "2", 1)]).unwrap();
+    assert_eq!(r.load("t4", "audit").unwrap().len(), 2);
 
     // Locks exclude a second connection until released.
     assert!(r.lock("global", 1000).unwrap());
@@ -123,7 +135,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
     assert!(other.lock("global", 1000).unwrap());
     other.unlock("global").unwrap();
 
-    assert!(matches!(r.apply("t1", "c", &[Op::DelBy { key: "k".into(), filter: f("bad field", "1"), all: true }], &[]), Err(Error::Invalid(_))));
+    assert!(matches!(r.apply("t1", "c", &[Op::DelBy { key: "k".into(), filter: f("bad field", "1"), all: true, id: None }], &[]), Err(Error::Invalid(_))));
     assert!(matches!(r.load("", "c"), Err(Error::Invalid(_))));
 }
 
@@ -335,7 +347,7 @@ fn sqlite_erasure_fails_while_a_reader_pins_the_wal() {
     let reader = rusqlite::Connection::open(&path).unwrap();
     reader.execute_batch("BEGIN").unwrap();
     let _: i64 = reader.query_row("SELECT count(*) FROM attestix_records", [], |x| x.get(0)).unwrap();
-    r.apply("t", "c", &[Op::DelBy { key: "k".into(), filter: vec![], all: true }], &[]).unwrap();
+    r.apply("t", "c", &[Op::DelBy { key: "k".into(), filter: vec![], all: true, id: None }], &[]).unwrap();
     let started = std::time::Instant::now();
     assert!(matches!(r.after_erase(), Err(Error::Backend(m)) if m.contains("WAL")), "busy checkpoint reported success");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));

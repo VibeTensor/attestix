@@ -11,7 +11,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 
 use crate::sql::{self, Tx, P};
-use crate::{Error, Guard, Op, Repository, Result, Row};
+use crate::{Batch, Error, Guard, Op, Repository, Result, Row};
 
 /// File system types that are not local disks.
 const NETWORK_FS: &[&str] = &[
@@ -170,6 +170,9 @@ impl Repository for Sqlite {
     }
     fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()> {
         self.write(|tx| sql::apply(tx, tenant, collection, ops, guards))
+    }
+    fn apply_many(&mut self, batch: &[Batch]) -> Result<()> {
+        self.write(|tx| sql::apply_many(tx, batch, &mut |_, _| Ok(())))
     }
     fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>> {
         self.read(|tx| sql::find_last(tx, tenant, collection, key, filter))

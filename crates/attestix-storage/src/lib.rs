@@ -58,12 +58,21 @@ pub enum Op {
         filter: Vec<(String, String)>,
         #[serde(default)]
         all: bool,
+        /// Restrict to this record id (indexed) when the filter is on the id.
+        #[serde(default)]
+        id: Option<String>,
     },
     /// Set one map entry.
     PutKey { key: String, sub: String, body: String },
     /// Compare-and-swap one record: replace the first list row whose body is
     /// exactly `old` (as read), else `Error::Conflict` (someone changed it).
-    Swap { key: String, old: String, body: String },
+    Swap {
+        key: String,
+        old: String,
+        body: String,
+        #[serde(default)]
+        id: Option<String>,
+    },
     /// Insert unless a list row matches `filter`: then `Error::Conflict`, or
     /// nothing with `if_absent`. A filter field `""` matches the whole body.
     AddUnique {
@@ -89,7 +98,19 @@ pub enum Guard {
         key: String,
         filter: Vec<(String, String)>,
         expected: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
     },
+}
+
+/// One partition's part of a multi-partition atomic write.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Batch {
+    pub tenant: String,
+    pub collection: String,
+    pub ops: Vec<Op>,
+    #[serde(default)]
+    pub guards: Vec<Guard>,
 }
 
 impl Guard {
@@ -145,6 +166,9 @@ pub trait Repository: Send {
     /// Apply `ops` in one transaction after checking every guard, else
     /// `Error::Conflict` and nothing is written.
     fn apply(&mut self, tenant: &str, collection: &str, ops: &[Op], guards: &[Guard]) -> Result<()>;
+    /// Several partitions in one transaction (one commit, one fsync): all
+    /// guards hold and every operation applies, or nothing is written.
+    fn apply_many(&mut self, batch: &[Batch]) -> Result<()>;
     /// The last list row of `key` matching `filter`.
     fn find_last(&mut self, tenant: &str, collection: &str, key: &str, filter: &[(String, String)]) -> Result<Option<Row>>;
     /// Every list row of `key` with this record id (indexed), in order.
