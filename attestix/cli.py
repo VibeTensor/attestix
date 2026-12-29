@@ -1177,12 +1177,12 @@ def authz():
 @authz.command(name="evaluate")
 @click.option("--request", "request_file", required=True, type=click.Path(exists=True, dir_okay=False), help="AuthZEN evaluation request JSON.")
 def authz_evaluate(request_file):
-    """Evaluate and record; exit 0 allow, 1 deny, 2 ask."""
+    """Evaluate and record; exit 0 when the call may run (always in record-only mode), else 1 deny, 2 ask."""
     from attestix.auth.crypto import strict_json_loads
     from attestix.services.policy_service import PolicyService
     resp = get_service(PolicyService).evaluate(strict_json_loads(Path(request_file).read_text()))
     _print_json(resp)
-    sys.exit({"allow": 0, "ask": 2}.get(resp["context"].get("outcome"), 1))
+    sys.exit(0 if resp["decision"] else {"ask": 2}.get(resp["context"].get("outcome"), 1))
 
 
 @authz.command(name="effect")

@@ -1,6 +1,17 @@
 # Pre-action check (allow, deny or ask)
 
-Before a tool or MCP call runs, Attestix evaluates it and answers `allow`, `deny` or `ask` (a person must approve). Every answer is a signed, hash-chained decision record. The call is refused if that record cannot be written. This is a library hook, not a gateway. Every surface calls the same `PolicyService.before_action` and `after_action`: the Python library, the MCP tools, REST, the CLI, LangChain, OpenAI Agents, CrewAI, and the Pro and Guard hosts.
+Before a tool or MCP call runs, Attestix evaluates it and answers `allow`, `deny` or `ask` (a person must approve). Every answer is a signed, hash-chained decision record. This is a library hook, not a gateway. Every surface calls the same `PolicyService.before_action` and `after_action`: the Python library, the MCP tools, REST, the CLI, LangChain, OpenAI Agents, CrewAI, and the Pro and Guard hosts.
+
+## Record-only by default; one setting turns enforcement on
+
+By default the check runs in record-only mode. Every call is evaluated and recorded with its verdict, but nothing is blocked: `Decision.allowed` is true, the AuthZEN `decision` is true, and the verdict sits in `context.outcome` and in the record (`mode: "record_only"`). Enforcement is switched on by one setting, at either level:
+
+| Level | Setting |
+|---|---|
+| Instance | `ATTESTIX_POLICY_MODE=enforce`, or `PolicyService(mode="enforce")` |
+| Policy | `"mode": "enforce"` in a rules file, or `OPAEngine(..., mode="enforce")` and `CedarEngine(..., mode="enforce")` |
+
+Enforcement is on when either level says `enforce`, and a policy cannot switch off an instance's enforcement. When it is on, `deny` and `ask` block and the check fails closed: engine errors, timeouts, unreadable revocation status (with `on_unknown="refuse"`) and a decision record that cannot be written all deny. In record-only mode, a record that cannot be written is reported (`record_write_failed`) but does not block.
 
 ```python
 from attestix.services.policy_engines import RuleEngine
@@ -28,9 +39,9 @@ The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action`
 3. The engine. Any exception, timeout or unknown outcome denies with `engine_error`.
 4. For `ask` with an approval: the approval signature and binding (Rust core).
 5. Under the storage lock: single use of the approval, then the budgets of every hop.
-6. The record is appended. If the write fails, the call is refused with `record_write_failed`.
+6. The record is appended. If the write fails while enforcing, the call is refused with `record_write_failed`.
 
-`on_unknown` (`refuse` by default, or `warn`) decides what happens when the revocation store cannot be read. The record notes `revocation.result` as `fresh`, `revoked`, `unknown` or `not_requested`, together with `checked_at`. `mode="record_only"` records every verdict but tells the caller to go ahead, which is the OPA dry-run pattern, for a pilot. The record says `mode`, and the effect of such a call may follow any verdict.
+`on_unknown` (`refuse` by default, or `warn`) decides what happens when the revocation store cannot be read. The record notes `revocation.result` as `fresh`, `revoked`, `unknown` or `not_requested`, together with `checked_at`. The record says which `mode` applied. In record-only mode the effect of a call may follow any verdict.
 
 ## Engines
 
@@ -55,7 +66,7 @@ The log is JSON Lines (`decisions.jsonl` in the data directory, mode 0600); its 
 | Python | `PolicyService.before_action`, `after_action`, `evaluate`, `verify_log`, `add_revocation`; `tool_request`, `approve` |
 | MCP | `evaluate_action`, `record_action_effect`, `verify_decision_log`, `verify_delegation_chain`, `submit_revocation` |
 | REST | `POST /access/v1/evaluation`, `POST /v1/policy/effects`, `GET /v1/policy/decisions/verify`, `POST /v1/delegation-chains/verify`, `POST /v1/delegation-chains/revocations` |
-| CLI | `attestix authz evaluate` (exit 0 allow, 1 deny, 2 ask), `effect`, `approve`, `verify-log`; `attestix chain keygen`, `delegate`, `revoke`, `verify` |
+| CLI | `attestix authz evaluate` (exit 0 when the call may run, which is always in record-only mode; when enforcing, 1 deny and 2 ask), `effect`, `approve`, `verify-log`; `attestix chain keygen`, `delegate`, `revoke`, `verify` |
 | LangChain | `AttestixCallback(guard=..., delegation=...)` raises `ActionDenied` in `on_tool_start`, before the tool body runs |
 | OpenAI Agents | `AttestixAuditHook(guard=...)`; `function_tool(hook.guarded(fn))` |
 | CrewAI | `AttestixCrewAdapter(guard=...)`; `before_tool_call(context)` returns `False` to block, `after_tool_call(context)` records the effect |

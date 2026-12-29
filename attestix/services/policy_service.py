@@ -63,7 +63,7 @@ class ActionDenied(PermissionError):
 
 @dataclass
 class Decision:
-    allowed: bool          # what the caller must do (True for every verdict in record-only mode)
+    allowed: bool          # what the caller must do (True for every verdict in record-only mode, the default)
     outcome: str           # allow, deny or ask
     reason_code: str
     evaluation_id: Optional[str]
@@ -149,8 +149,13 @@ class PolicyService:
             ``ATTESTIX_TRUST_FILE`` read by ``chain_delegation.load_trust``).
         on_unknown: ``"refuse"`` (default) or ``"warn"`` when revocation status
             cannot be read.
-        mode: ``"enforce"`` (default) or ``"record_only"`` (decisions are recorded
-            and reported, the caller is told to proceed).
+        mode: ``"record_only"`` (the default: every call is evaluated and recorded
+            as a signed decision record, nothing is blocked) or ``"enforce"``
+            (deny and ask block, every failure denies). Default from
+            ``ATTESTIX_POLICY_MODE``. A policy can also switch enforcement on for
+            itself (``"mode": "enforce"`` in a rule file, ``mode=`` on the OPA and
+            Cedar adapters). Enforcement is on when either says so; a policy can
+            never switch off an instance's enforcement.
         require_delegation: deny calls that carry no delegation chain.
         signer: operator signer (``.did`` and ``.sign_bytes``, Ed25519 or P-256);
             default the instance key.
@@ -159,9 +164,10 @@ class PolicyService:
     """
 
     def __init__(self, engine: Optional[PolicyEngine] = None, *, trust: Optional[dict] = None,
-                 on_unknown: str = "refuse", mode: str = "enforce", require_delegation: bool = False,
+                 on_unknown: str = "refuse", mode: Optional[str] = None, require_delegation: bool = False,
                  signer=None, log_path=None, constraint_fields: Optional[dict] = None,
                  approval_ttl: int = 600, log_actions: bool = True, clock: Callable[[], float] = time.time):
+        mode = mode or os.environ.get("ATTESTIX_POLICY_MODE") or "record_only"
         if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
             raise ValueError("on_unknown must be refuse or warn; mode must be enforce or record_only")
         self._engine = engine or engine_from_env()
@@ -248,10 +254,18 @@ class PolicyService:
         """AuthZEN evaluation response for ``request`` (records the decision)."""
         return self.before_action(request).response
 
+    @property
+    def mode(self) -> str:
+        """Effective mode: ``enforce`` when the instance or the policy enforces."""
+        policy_mode = getattr(self._engine, "mode", None)
+        return "enforce" if "enforce" in (self._mode, policy_mode) else "record_only"
+
     def before_action(self, request: dict) -> Decision:
         now = int(self._clock())
         eid = secrets.token_urlsafe(16)
-        body = {"kind": "decision", "id": eid, "call_id": eid, "mode": self._mode, "on_unknown": self._on_unknown,
+        mode = self.mode
+        enforce = mode == "enforce"
+        body = {"kind": "decision", "id": eid, "call_id": eid, "mode": mode, "on_unknown": self._on_unknown,
                 "engine": self._describe(), "input_digest": None, "args_digest": None,
                 "revocation": {"result": "not_requested", "checked_at": None, "max_age": None},
                 "parties": {"agent": None, "principal": None, "operator": self.operator_did}}
@@ -264,18 +278,22 @@ class PolicyService:
                 body.update(result=outcome, reason_code=reason)
                 rec = self._append(records, body)
         except (OSError, ValueError) as exc:
-            # The pending record could not be written: the call must not run.
-            resp = {"decision": False, "context": {"evaluation_id": None, "outcome": "deny",
-                                                   "reason": "record_write_failed", "detail": type(exc).__name__}}
-            return Decision(False, "deny", "record_write_failed", None, resp)
-        ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason,
+            # The pending record could not be written. Enforcing: the call must
+            # not run. Record-only blocks nothing, but says the record is missing.
+            resp = {"decision": not enforce, "context": {"evaluation_id": None, "outcome": "deny", "mode": mode,
+                                                         "reason": "record_write_failed",
+                                                         "detail": type(exc).__name__}}
+            return Decision(not enforce, "deny", "record_write_failed", None, resp, enforce)
+        ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason, "mode": mode,
                "record": {"seq": rec["seq"], "hash": self.record_hash(rec)}}
         if outcome == "ask":
             ctx["reason"] = "approval_required"
             ctx["access_request"] = rec["access_request"]
-        resp = {"decision": outcome == "allow", "context": ctx}
-        allowed = outcome == "allow" or self._mode == "record_only"
-        return Decision(allowed, outcome, reason, eid, resp, self._mode == "enforce", rec)
+        # Record-only: the verdict is in context.outcome and the record; the
+        # decision tells the PEP to proceed, so nothing is blocked.
+        allowed = outcome == "allow" or not enforce
+        resp = {"decision": allowed, "context": ctx}
+        return Decision(allowed, outcome, reason, eid, resp, enforce, rec)
 
     def _describe(self) -> dict:
         try:

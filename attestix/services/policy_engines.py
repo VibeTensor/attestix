@@ -6,6 +6,9 @@ resource, context) and returns ``(outcome, reason_code)`` with outcome
 catches it). Policies are not portable between engines; requests and the
 signed decision records are.
 
+Each engine may carry ``mode``: ``"enforce"`` switches enforcement on for
+that policy even when the instance runs record-only (the default).
+
 1. :class:`RuleEngine` - built in, a small JSON or TOML rule list. Pro tool
    rules (tool name and argument globs) and the MCP Guard are written as
    rules of this engine, so the three cannot drift.
@@ -72,7 +75,8 @@ _OPS = {
 }
 _RULE_KEYS = {"id", "effect", "action", "resource", "subject", "role", "when"}
 _COND_KEYS = {"path", "op", "value"}
-_POLICY_KEYS = {"version", "default", "rules"}
+_POLICY_KEYS = {"version", "default", "rules", "mode"}
+_MODES = (None, "enforce", "record_only")
 
 
 class RuleEngine(PolicyEngine):
@@ -91,6 +95,9 @@ class RuleEngine(PolicyEngine):
             raise ValueError(f"policy: unknown keys {sorted(set(policy) - _POLICY_KEYS)}")
         if not isinstance(policy.get("version"), str) or not policy["version"]:
             raise ValueError("policy: version must be a non-empty string")
+        if policy.get("mode") not in _MODES:
+            raise ValueError("policy: mode must be enforce or record_only")
+        self.mode = policy.get("mode")
         if policy.get("default", "deny") not in ("deny", "ask"):
             raise ValueError("policy: default must be deny or ask")
         rules = policy.get("rules", [])
@@ -158,7 +165,10 @@ class OPAEngine(PolicyEngine):
     ``{"outcome", "reason"}`` or a boolean; anything else, or no result, is
     deny. The URL is operator configuration, not request input."""
 
-    def __init__(self, url: str, path: str, *, timeout: float = 2.0):
+    def __init__(self, url: str, path: str, *, timeout: float = 2.0, mode: str | None = None):
+        if mode not in _MODES:
+            raise ValueError("mode must be enforce or record_only")
+        self.mode = mode
         if not url.startswith(("http://", "https://")):
             raise ValueError("OPA url must be http or https")
         self._url = f"{url.rstrip('/')}/v1/data/{path.strip('/')}?provenance"
@@ -198,8 +208,12 @@ class CedarEngine(PolicyEngine):
     when the main set allows and the ask set also permits, the outcome is ask.
     """
 
-    def __init__(self, policies: str, *, ask_policies: str = "", entities: list | None = None):
+    def __init__(self, policies: str, *, ask_policies: str = "", entities: list | None = None,
+                 mode: str | None = None):
         import cedarpy  # noqa: F401  (fail at construction, not at first call)
+        if mode not in _MODES:
+            raise ValueError("mode must be enforce or record_only")
+        self.mode = mode
         self._policies, self._ask, self._entities = policies, ask_policies, entities or []
         self._digest = _digest({"policies": policies, "ask": ask_policies})
 
