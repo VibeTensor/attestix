@@ -46,6 +46,7 @@ dependencies = [
  "attestix-core",
  "base64 0.22.1",
  "cms",
+ "curve25519-dalek",
  "der 0.7.10",
  "ed25519-dalek",
  "getrandom 0.2.17",

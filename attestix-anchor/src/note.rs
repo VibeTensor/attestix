@@ -388,4 +388,35 @@ mod tests {
             .to_bytes();
         assert!(cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, &honest)).is_ok());
     }
+
+    #[test]
+    fn small_order_r_cosignature_is_refused() {
+        use ed25519_dalek::Verifier as _;
+        use sha2::Sha512;
+        // The small_order_R case of spec/verify/ed25519-policy (speccheck 2)
+        // under an honest key: R = identity, s = k * a, so [s]B - [k]A = R.
+        // Cofactorless verify accepts it; verify_strict refuses the small-order R.
+        let w = SigningKey::from_bytes(&[3u8; 32]);
+        let vk = w.verifying_key();
+        let (text, ts) = (b"example.com/log\n7\nAAAA\n".as_slice(), 1_798_416_000u64);
+        let msg = cosigned_message(text, ts);
+        let mut r = [0u8; 32];
+        r[0] = 1;
+        let h: [u8; 64] = Sha512::new()
+            .chain_update(r)
+            .chain_update(vk.to_bytes())
+            .chain_update(&msg)
+            .finalize()
+            .into();
+        let s = curve25519_dalek::Scalar::from_bytes_mod_order_wide(&h) * w.to_scalar();
+        let sig = EdSig::from_bytes(&[r, s.to_bytes()].concat().try_into().unwrap());
+        assert!(vk.verify(&msg, &sig).is_ok(), "dalek verify accepts it");
+        assert!(vk.verify_strict(&msg, &sig).is_err());
+        let cosig = [ts.to_be_bytes().to_vec(), sig.to_bytes().to_vec()].concat();
+        let wv = vkey("witness.example", ALG_COSIGNATURE_V1, &vk.to_bytes());
+        assert!(
+            !cosignature_verifier(&wv).unwrap().verify(text, &cosig),
+            "small-order R cosignature accepted"
+        );
+    }
 }
