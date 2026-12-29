@@ -6,6 +6,7 @@ members = [
     "attestix-core",
     "attestix-anchor",
     "crates/attestix-export",
+    "crates/attestix-regpack",
     "crates/attestix-py",
     "rust/attestix-vc",
 ]
