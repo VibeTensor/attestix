@@ -28,7 +28,7 @@ from attestix.storage.repository import DEFAULT_TENANT
 
 
 #: Attempts at extending an action log when another writer extends it first.
-_CHAIN_RETRIES = 5
+from attestix.storage.repository import CAS_RETRIES as _CHAIN_RETRIES, backoff  # noqa: E402
 
 VALID_ACTION_TYPES = {"inference", "delegation", "data_access", "external_call"}
 
@@ -210,6 +210,50 @@ class ProvenanceService:
             )
             return {"error": msg}
 
+    def _log_state(self, repo, agent_id: str, row) -> dict:
+        """Where the agent's log stands: ``frontier``, ``size``, ``log_id`` and
+        ``prev_hash``, or ``{"error"...}`` when it fails its checkpoint."""
+        mine = self._signer.public_key()
+
+        def failed(status, detail):
+            return {
+                "error": f"The action log of {agent_id} fails its checkpoint "
+                         f"({status.upper()}: {detail}); nothing was written. "
+                         "Restore the log and its checkpoint from a backup, then run attestix audit.",
+                "checkpoint_status": status,
+            }
+
+        if row and all(k in row for k in ("frontier", "size", "head", "log_id")):
+            checkpoint = row.get("checkpoint")
+            signer = cp.trusted_signer(checkpoint, self._server_did, current_key=mine)
+            head = cp.verify_head(checkpoint, signer, row["log_id"], row["size"], row["frontier"], current_key=mine)
+            if head["status"] != cp.VERIFIED:
+                return failed(head["status"], head["detail"])
+            newest = repo.find_last("provenance_audit_log", {"agent_id": agent_id})
+            if (newest or {}).get("chain_hash") != row["head"]:
+                # The entry and its row are written together, so a newer entry
+                # with an unchanged row is a cut or edited log; a changed row is
+                # another writer that appended between the two reads.
+                if repo.get("provenance_checkpoints", agent_id, id_field="agent_id") != row:
+                    return {"retry": True}
+                return failed("truncated", "the log no longer ends at the entry its checkpoint covers")
+            return {"frontier": row["frontier"], "size": row["size"], "log_id": row["log_id"],
+                    "prev_hash": row["head"]}
+        # No compact range yet (a new log, or one written before 0.7.0): read the
+        # log once, check it against its checkpoint, and build the range.
+        data = repo.peek_document("provenance")
+        agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
+        prior = cp.find(data.get("checkpoints", []), agent_id)
+        stored = cp.verify_checkpoint(prior, cp.trusted_signer(prior, self._server_did, current_key=mine),
+                                      cp.log_id_for(agent_log), agent_log, current_key=mine)
+        if stored["status"] in cp.FAILED:
+            return failed(stored["status"], stored["detail"])
+        frontier: list = []
+        for size, entry in enumerate(agent_log):
+            frontier = cp.extend(frontier, size, entry)
+        return {"frontier": frontier, "size": len(agent_log), "log_id": cp.log_id_for(agent_log),
+                "prev_hash": self._get_last_chain_hash(agent_log, agent_id)}
+
     @storage_transactional
     def log_action(
         self,
@@ -229,26 +273,18 @@ class ProvenanceService:
                 }
 
             for attempt in range(_CHAIN_RETRIES):
-                # Read the live document (no copy). Check the stored checkpoint first:
-                # signing a fresh one over a cut or edited log would make it verify.
+                # O(log n) per append: the agent's checkpoint row carries the log's
+                # compact range; it must still match the signed checkpoint and end
+                # at the log's newest entry, or nothing is signed (a cut or edited
+                # log is never signed into validity).
                 repo = config_module._repo()
-                data = repo.peek_document("provenance")
-                # The head this entry extends: apply_ops refuses (ConflictError)
-                # if another writer extended the log first, so it never forks.
-                _, head = repo.last("provenance_audit_log")
-                agent_log = [e for e in data.get("audit_log", []) if e.get("agent_id") == agent_id]
-                prior_cp = cp.find(data.get("checkpoints", []), agent_id)
-                mine = self._signer.public_key()
-                stored = cp.verify_checkpoint(prior_cp, cp.trusted_signer(prior_cp, self._server_did, current_key=mine),
-                                              cp.log_id_for(agent_log), agent_log, current_key=mine)
-                if stored["status"] in cp.FAILED:
-                    return {
-                        "error": f"The action log of {agent_id} fails its checkpoint "
-                                 f"({stored['status'].upper()}: {stored['detail']}); nothing was written. "
-                                 "Restore the log and its checkpoint from a backup, then run attestix audit.",
-                        "checkpoint_status": stored["status"],
-                    }
-
+                row = repo.get("provenance_checkpoints", agent_id, id_field="agent_id")
+                state = self._log_state(repo, agent_id, row)
+                if "error" in state:
+                    return state
+                if state.get("retry"):
+                    backoff(attempt)
+                    continue
                 log_id = f"audit:{uuid.uuid4().hex[:12]}"
                 now = datetime.now(timezone.utc).isoformat()
 
@@ -281,33 +317,37 @@ class ProvenanceService:
                 else:
                     log_entry.update(text)
 
-                # Hash-chain: link this entry to the previous one for tamper evidence,
-                # and persist only this change as one journal append.
-                prev_hash = self._get_last_chain_hash(agent_log, agent_id)
+                # Hash-chain: link this entry to the previous one for tamper evidence.
+                prev_hash = state["prev_hash"]
                 log_entry["prev_hash"] = prev_hash
                 log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
 
                 signable = {k: v for k, v in log_entry.items() if k != "signature"}
                 log_entry["signature"] = self._signer.sign(signable)
 
-                # Sign a fresh checkpoint over the agent's whole (verified) log, so
-                # cutting the newest entry off is detected (the chain alone cannot).
-                agent_log.append(log_entry)
+                # Extend the compact range by this one leaf and sign the new head,
+                # so cutting the newest entry off is detected (the chain alone cannot).
+                frontier = cp.extend(state["frontier"], state["size"], log_entry)
+                log_name = state["log_id"] or cp.log_id_for([log_entry])
+                new_row = {"agent_id": agent_id,
+                           "checkpoint": cp.sign_head(self._signer, log_name, state["size"] + 1,
+                                                      cp.frontier_root(frontier)),
+                           "log_id": log_name, "size": state["size"] + 1, "frontier": frontier,
+                           "head": log_entry["chain_hash"]}
                 ops = [["append", "audit_log", log_entry]]
                 if sealed is not None:
                     ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
-                ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
-                    "agent_id": agent_id,
-                    "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
-                # Compare-and-set first: if another writer extended the log, nothing
-                # was written (no entry, no event) and the loop chains again.
-                previous = deepcopy(next((r for r in data.get("checkpoints", [])
-                                          if r.get("agent_id") == agent_id), None))
+                ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, new_row])
+                # One atomic write, conditional on this agent's checkpoint row being
+                # exactly as read: another writer on the same agent makes it lose
+                # (retry), writers on other agents never conflict.
                 try:
-                    repo.apply_ops("provenance", ops, guard=("audit_log", head))
+                    repo.apply_ops("provenance", ops, guard={"row": "checkpoints", "match": {"agent_id": agent_id},
+                                                             "expected": row})
                 except ConflictError:
                     if attempt + 1 == _CHAIN_RETRIES:
                         raise
+                    backoff(attempt)
                     continue  # re-read the head and chain again
                 # The action log is itself the audit record: its audit.json event
                 # must exist too, so if the event cannot be written (a full disk can
@@ -326,12 +366,14 @@ class ProvenanceService:
                     except Exception:
                         undo = [["del_by", "audit_log", {"log_id": log_id}],
                                 ["del_by", "payloads", {"log_id": log_id}],
-                                ["put_by", "checkpoints", {"agent_id": agent_id}, previous] if previous
+                                ["put_by", "checkpoints", {"agent_id": agent_id}, row] if row
                                 else ["del_by", "checkpoints", {"agent_id": agent_id}]]
-                        # Only while this entry is still the newest one (guarded).
-                        newest, now = repo.last("provenance_audit_log")
-                        if newest == log_entry:
-                            repo.apply_ops("provenance", undo, guard=("audit_log", now))
+                        # Only while this entry is still the agent's newest one (guarded).
+                        try:
+                            repo.apply_ops("provenance", undo, guard={"row": "checkpoints", "match": {"agent_id": agent_id},
+                                                                      "expected": new_row})
+                        except ConflictError:
+                            pass  # a newer entry follows it: it stays, without its event
                         raise
 
                 return {**log_entry, "payload": payload} if payload is not None else log_entry
@@ -531,8 +573,8 @@ class ProvenanceService:
             data = load_provenance()
             for tick in reversed(data.get("anchor_ticks", [])):
                 if tick["anchor"]["root"] == record["root"]:
-                    tick.setdefault("receipts", []).extend(receipts)
-                    apply_ops("provenance", [["put_by", "anchor_ticks", {"anchor": tick["anchor"]}, tick]])
+                    new = {**tick, "receipts": [*tick.get("receipts", []), *receipts]}
+                    apply_ops("provenance", [["swap", "anchor_ticks", tick, new]])
                     break
 
     def verify_audit_trail(self, agent_id: str, external_checkpoint=None) -> dict:

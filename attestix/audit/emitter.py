@@ -22,7 +22,6 @@ the Repository write commits.
 """
 
 import logging
-import threading
 import uuid
 from typing import Callable, List, Optional, Union
 
@@ -30,7 +29,6 @@ import attestix_core
 
 from attestix.audit import checkpoint as cp
 from attestix.audit.events import ERASURE_ACTION, GENESIS_HASH, AuditEvent, compute_change_digest, verify_chain
-from attestix.config import storage_transaction
 from attestix.storage import Repository, default_repository
 from attestix.storage.repository import DEFAULT_TENANT, ConflictError
 
@@ -41,7 +39,7 @@ AUDIT_COLLECTION = "audit"
 CHECKPOINT_COLLECTION = "audit_checkpoints"
 _INSTANCE_KEY = object()
 #: Attempts at extending a chain when another writer extends it first.
-CHAIN_RETRIES = 8
+from attestix.storage.repository import CAS_RETRIES as CHAIN_RETRIES, backoff  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
@@ -67,20 +65,6 @@ class AuditEventEmitter:
         # (loaded on first use). An injected repository checkpoints only when a
         # signer is given, as it may not have the checkpoint collection.
         self._signer = signer if signer is not None else (_INSTANCE_KEY if repository is None else None)
-        # Serialize chain computation within this process; across processes and
-        # hosts the compare-and-set append keeps the chain linear.
-        self._lock = threading.Lock()
-
-    def _chain_head(self, tenant_id: str):
-        """``(chain_hash of the tenant's last event or GENESIS_HASH, head)``.
-
-        ``head`` goes back to :meth:`Repository.append`, which refuses it once
-        another writer has extended the chain (compare-and-set), so two hosts
-        cannot both chain off the same event. ``last`` reads only the tail
-        (issue #108), never the whole event list.
-        """
-        last, head = self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)
-        return (last or {}).get("chain_hash", GENESIS_HASH), head
 
     def emit(
         self,
@@ -99,39 +83,49 @@ class AuditEventEmitter:
         underlying state change has committed (FR-018): a caller that catches a
         write failure must not call ``emit``.
         """
-        # Only the chain-head read and append hold the storage lock; a slow
-        # external sink must not block every other storage operation.
-        with storage_transaction(), self._lock:
-            for attempt in range(CHAIN_RETRIES):
-                prev_hash, head = self._chain_head(tenant_id)
-                row = None
-                if self._signer is not None:
-                    row = self._repo.get(CHECKPOINT_COLLECTION, tenant_id, tenant_id=tenant_id, id_field="tenant_id")
-                event = AuditEvent.create(
-                    action=action,
-                    target_id=target_id,
-                    target_collection=target_collection,
-                    actor=actor,
-                    tenant_id=tenant_id,
-                    before=before,
-                    after=after,
-                    prev_hash=prev_hash,
-                    # An event that extends a checkpointed chain says so inside its
-                    # hashed body, so deleting the checkpoint reads as MISSING.
-                    event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
-                )
-                # Persist to the local sink (the audit collection) first so the
-                # chain is durable, then forward to any external sink.
-                try:
-                    self._repo.append(AUDIT_COLLECTION, event.to_dict(), tenant_id=tenant_id,
-                                      expected_head=head, id_field="event_id")
-                except ConflictError:
-                    if attempt + 1 == CHAIN_RETRIES:
-                        raise
-                    continue  # another writer extended the chain: re-read the head
-                break
+        # No lock: the event and its checkpoint are one write, conditional on
+        # the tenant's chain head and checkpoint row being as read, so writers
+        # on other tenants never wait and two writers can never fork the chain.
+        for attempt in range(CHAIN_RETRIES):
+            last, head = self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)
+            prev_hash = (last or {}).get("chain_hash", GENESIS_HASH)
+            row = None
             if self._signer is not None:
-                self._checkpoint(tenant_id, event, row)
+                row = self._repo.get(CHECKPOINT_COLLECTION, tenant_id, tenant_id=tenant_id, id_field="tenant_id")
+                # A writer that committed between the two reads leaves the row
+                # ahead of the head read: read again rather than rebuild (O(n)).
+                if row is not None and row.get("head") != prev_hash and attempt + 1 < CHAIN_RETRIES \
+                        and self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)[1] != head:
+                    backoff(attempt)
+                    continue
+            event = AuditEvent.create(
+                action=action,
+                target_id=target_id,
+                target_collection=target_collection,
+                actor=actor,
+                tenant_id=tenant_id,
+                before=before,
+                after=after,
+                prev_hash=prev_hash,
+                # An event that extends a checkpointed chain says so inside its
+                # hashed body, so deleting the checkpoint reads as MISSING.
+                event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
+            )
+            stored = {**event.to_dict(), "tenant_id": tenant_id}
+            ops = [["append", "events", stored, event.event_id]]
+            if self._signer is not None:
+                new_row = self._next_checkpoint(tenant_id, event, row)
+                if new_row is not None:
+                    ops.append(["put_by", "checkpoints", {"tenant_id": tenant_id}, new_row])
+            guards = [("events", head), {"row": "checkpoints", "match": {"tenant_id": tenant_id}, "expected": row}]
+            try:
+                self._repo.apply_ops(AUDIT_COLLECTION, ops, guard=guards, tenant_id=tenant_id)
+            except ConflictError:
+                if attempt + 1 == CHAIN_RETRIES:
+                    raise
+                backoff(attempt)
+                continue  # another writer extended the chain: re-read the head
+            break
         if self._sink is not None:
             self._sink(event)
         return event
@@ -170,47 +164,46 @@ class AuditEventEmitter:
             self._signer = select_signer(purpose="log")
         return self._signer
 
-    def _checkpoint(self, tenant_id: str, event: AuditEvent, row: Optional[dict]) -> None:
-        """Extend the tenant's compact range by ``event`` and sign a new head.
+    def _next_checkpoint(self, tenant_id: str, event: AuditEvent, row: Optional[dict]) -> Optional[dict]:
+        """The tenant's checkpoint row after ``event``: its compact range
+        extended by one leaf and a new signed head (O(log n)).
 
-        The event and its checkpoint are two writes. If the checkpoint write was
-        lost (a crash, a full disk), the stored head is not the new event's
-        parent: the range is rebuilt from the chain, but only when the stored
-        checkpoint still verifies against it, so a cut or edited chain is never
-        signed into validity (its checkpoint is then left as it is).
+        Before extending, the stored range must match the stored signed
+        checkpoint (size, root, log) and end at ``event``'s parent. Otherwise
+        (first checkpoint, a lost or edited row) the range is rebuilt from the
+        chain, but only when the stored checkpoint still verifies against it,
+        so a cut or edited chain is never signed into validity: the event is
+        then written without a new checkpoint (and the error logged).
         """
-        # ponytail: a second write of audit.json per emit; fold into one write if
-        # emit throughput matters more than the checkpoint.
-        create = row is None
-        if row is not None and row.get("head") == event.prev_hash:
-            frontier = attestix_core.merkle_append(
-                [bytes.fromhex(h) for h in row["frontier"]], row["size"], cp.leaves([event.to_dict()])[0])
-            row = {**row, "size": row["size"] + 1}
-        else:
-            # First checkpoint (cover events written before too), or recovery.
-            events = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
-            prior = events[:-1]
-            old = row.get("checkpoint") if row else None
-            me = self._get_signer()
-            report = cp.verify_checkpoint(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
-                                          cp.event_log_id_for(prior), prior, current_key=me.public_key())
-            if report["status"] in cp.FAILED:
-                logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
-                             "the checkpoint is not re-signed", tenant_id, report["status"], report["detail"])
-                return
-            frontier = []
-            for size, leaf in enumerate(cp.leaves(events)):
-                frontier = attestix_core.merkle_append(frontier, size, leaf)
-            row = {**(row or {}), "tenant_id": tenant_id, "log_id": cp.event_log_id_for(events),
-                   "size": len(events)}
-        root = attestix_core.merkle_frontier_root(frontier).hex()
-        row["frontier"] = [h.hex() for h in frontier]
-        row["head"] = event.chain_hash
-        row["checkpoint"] = cp.sign_head(self._get_signer(), row["log_id"], row["size"], root)
-        if create:
-            self._repo.create(CHECKPOINT_COLLECTION, row, tenant_id=tenant_id, id_field="tenant_id")
-        else:
-            self._repo.update(CHECKPOINT_COLLECTION, tenant_id, row, tenant_id=tenant_id, id_field="tenant_id")
+        me = self._get_signer()
+        if row is not None and row.get("head") == event.prev_hash and "frontier" in row:
+            old = row.get("checkpoint")
+            check = cp.verify_head(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
+                                   row.get("log_id"), row.get("size"), row["frontier"], current_key=me.public_key())
+            if check["status"] == cp.VERIFIED:
+                frontier = cp.extend(row["frontier"], row["size"], event.to_dict())
+                new = {**row, "size": row["size"] + 1, "frontier": frontier, "head": event.chain_hash}
+                new["checkpoint"] = cp.sign_head(me, new["log_id"], new["size"], cp.frontier_root(frontier))
+                return new
+            logger.error("audit checkpoint row of tenant %s does not match its signed checkpoint (%s: %s); "
+                         "rebuilding from the chain", tenant_id, check["status"], check["detail"])
+        # First checkpoint (cover events written before too), or recovery: O(n).
+        prior = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
+        old = row.get("checkpoint") if row else None
+        report = cp.verify_checkpoint(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
+                                      cp.event_log_id_for(prior), prior, current_key=me.public_key())
+        if report["status"] in cp.FAILED:
+            logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
+                         "the checkpoint is not re-signed", tenant_id, report["status"], report["detail"])
+            return None
+        events = [*prior, event.to_dict()]
+        frontier: list = []
+        for size, entry in enumerate(events):
+            frontier = cp.extend(frontier, size, entry)
+        new = {**(row or {}), "tenant_id": tenant_id, "log_id": cp.event_log_id_for(events),
+               "size": len(events), "frontier": frontier, "head": event.chain_hash}
+        new["checkpoint"] = cp.sign_head(me, new["log_id"], new["size"], cp.frontier_root(frontier))
+        return new
 
     def latest_checkpoint(self, tenant_id: str = DEFAULT_TENANT) -> Optional[dict]:
         """The stored signed checkpoint of ``tenant_id``'s event chain, if any."""

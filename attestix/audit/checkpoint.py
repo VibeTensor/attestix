@@ -177,3 +177,43 @@ def verify_checkpoint(
     status, size, detail = attestix_core.check_checkpoint(text, public_key, log_id, leaves(entries))
     uncovered = n - size if status == VERIFIED else 0
     return {"status": status, "tree_size": size, "entries": n, "uncovered_entries": uncovered, "detail": detail}
+
+
+def frontier_root(frontier: List[str]) -> str:
+    """Root (hex) of an RFC 9162 compact range stored as hex subtree hashes."""
+    return attestix_core.merkle_frontier_root([bytes.fromhex(h) for h in frontier]).hex()
+
+
+def extend(frontier: List[str], size: int, entry: dict) -> List[str]:
+    """The compact range after appending ``entry`` (O(log n), not O(n))."""
+    return [h.hex() for h in attestix_core.merkle_append([bytes.fromhex(h) for h in frontier], size, _leaf(entry))]
+
+
+def verify_head(checkpoint, signer_did: str, log_id: str, tree_size: int, frontier: List[str],
+                current_key=None, purpose: str = "log") -> dict:
+    """O(log n) check before an append: the stored signed checkpoint verifies
+    and names exactly this log, size and the stored compact range's root.
+
+    Keeps the "never sign over a cut or edited log" rule without reading the
+    log: an edited range no longer matches the signed root, and a cut log no
+    longer ends at the stored head (the caller checks the last entry)."""
+    if checkpoint is None:
+        return {"status": MISSING, "detail": "the log has a compact range but no checkpoint"}
+    text = checkpoint if isinstance(checkpoint, str) else json.dumps(checkpoint)
+    from attestix.signing.history import KeyHistoryError, resolve_did
+
+    try:
+        key = resolve_did(signer_did, at=json.loads(text).get("timestamp"), purpose=purpose, current_key=current_key)
+    except (ValueError, AttributeError, KeyHistoryError) as e:
+        return {"status": "bad_signature", "detail": str(e)}
+    if key is None:
+        return {"status": "bad_signature", "detail": "no key of the signer is valid for this purpose at the checkpoint's time"}
+    try:
+        size, root, signed_log = attestix_core.checkpoint_head(text, public_key_to_bytes(key))
+    except ValueError as e:
+        return {"status": "bad_signature", "detail": str(e)}
+    if signed_log != log_id:
+        return {"status": "wrong_log", "detail": f"checkpoint is for {signed_log}, not {log_id}"}
+    if size != tree_size or root != frontier_root(frontier):
+        return {"status": "mismatch", "detail": "the stored compact range does not match the signed checkpoint"}
+    return {"status": VERIFIED, "detail": ""}
