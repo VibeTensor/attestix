@@ -4,9 +4,9 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.1] - Unreleased
 
-Patch release candidate. Security fixes are described in the advisories published with the release.
+Patch release. Security fixes are described in the advisories published with the release.
 
 ### Security
 - Ed25519: every Python verify path applies one strict policy (the one the Rust core and the VC 2.0 suite already used). Small-order and non-canonical public keys and signatures are refused, and `did_key_to_public_key` refuses small-order and non-canonical did:key values.
