@@ -11,13 +11,16 @@ runs in the Rust core (``attestix_core.vc``).
 
 from attestix.config import storage_transactional
 
+import hashlib
 import json
 import logging
 import secrets
 import time
 import uuid
 import warnings
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -145,22 +148,44 @@ def known_revoked_ids(data: dict) -> set:
     }
 
 
+@lru_cache(maxsize=4096)
+def _assertion_key(issuer: str, method: str, document: Optional[str]):
+    """The issuer's assertion key for this method (pure: cached by its inputs)."""
+    return _vc().assertion_key(issuer, method, document)
+
+
+def _revoked_indexes() -> list:
+    """This instance's revoked status-list indexes, read page by page (no lock)."""
+    repo, out, cursor = config._repo(), [], None
+    while True:
+        page, cursor = repo.scan("status_list_revoked", cursor=cursor, limit=1000)
+        out += page
+        if cursor is None:
+            return out
+
+
+#: (url, proof type, validity, issuer, revoked digest) -> (signed at, list credential).
+_LIST_CACHE: dict = {}
+#: Re-sign a cached own status list after this long, so validUntil stays fresh.
+LIST_CACHE_SECONDS = 300
+
+
 def _store_status(cred_id) -> tuple:
     """(known, revoked) for one credential id, as known_revoked_ids answers it.
 
-    One locked read of the live store, not a deep copy of every credential.
+    Two indexed lookups of only this id (its stored rows and the kept revoked
+    ids), with no storage lock: the file backend answers from its cache while
+    the files are unchanged (a stat call), so a revocation by any process is
+    seen by the next verify; SQL backends read the indexed rows.
     """
-    def read(data):
-        rows = data["credentials"]
-        known = bool(cred_id) and any(c.get("id") == cred_id for c in rows)
-        revoked = isinstance(cred_id, str) and (
-            cred_id in data.get("revoked_ids", []) or any(
-                c.get("id") == cred_id and (status_revoked(c) or c.get("_cloud_revoked") is True)
-                for c in rows
-            )
-        )
-        return known, revoked
-    return config.peek_document("credentials", read)
+    if not isinstance(cred_id, str) or not cred_id:
+        return False, False
+    repo = config._repo()
+    rows = repo.lookup("credentials", cred_id, id_field="id")
+    revoked = bool(repo.lookup("credential_revoked_ids", cred_id, id_field=None)) or any(
+        status_revoked(c) or c.get("_cloud_revoked") is True for c in rows
+    )
+    return bool(rows), revoked
 
 
 def _stored_view(row: dict, revoked_ids: set) -> dict:
@@ -395,33 +420,36 @@ class CredentialService:
     def revoke_credential(self, credential_id: str, reason: str = "") -> dict:
         """Revoke a credential."""
         try:
-            data = load_credentials()
-            for cred in data["credentials"]:
-                if cred.get("id") == credential_id and uses_status_list(cred):
-                    return self._revoke_listed(data, cred, reason)
-                if cred.get("id") == credential_id:
-                    cred["credentialStatus"] = {
-                        "id": f"{credential_id}#status",
-                        "type": "RevocationList2021Status",
-                        "revoked": True,
-                        "revocation_reason": reason,
-                        "revoked_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    config.apply_ops("credentials", [["put_by", "credentials", {"id": credential_id}, cred]])
-                    safe_emit(
-                        self._emitter,
-                        action="credential.revoke",
-                        target_id=credential_id,
-                        target_collection="credentials",
-                        actor=self._server_did,
-                        tenant_id=self._tenant_id,
-                        after={"id": credential_id, "revoked": True},
-                    )
-                    return {
-                        "revoked": True,
-                        "credential_id": credential_id,
-                        "reason": reason,
-                    }
+            rows = config._repo().lookup("credentials", credential_id, id_field="id")
+            if rows and uses_status_list(rows[0]):
+                return self._revoke_listed(rows[0], reason)
+
+            def revoke(cred):
+                cred["credentialStatus"] = {
+                    "id": f"{credential_id}#status",
+                    "type": "RevocationList2021Status",
+                    "revoked": True,
+                    "revocation_reason": reason,
+                    "revoked_at": datetime.now(timezone.utc).isoformat(),
+                }
+                return cred
+
+            # Compare-and-swap of the one record: a concurrent write cannot undo it.
+            if rows and config.update_record("credentials", credential_id, revoke, id_field="id"):
+                safe_emit(
+                    self._emitter,
+                    action="credential.revoke",
+                    target_id=credential_id,
+                    target_collection="credentials",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"id": credential_id, "revoked": True},
+                )
+                return {
+                    "revoked": True,
+                    "credential_id": credential_id,
+                    "reason": reason,
+                }
             return {"error": f"Credential {credential_id} not found"}
         except Exception as e:
             msg = log_and_format_error(
@@ -811,16 +839,26 @@ class CredentialService:
         taken = set(state["allocated"])
         if len(taken) >= STATUS_LIST_BITS:
             raise RuntimeError("The status list is full")
-        index = secrets.randbelow(STATUS_LIST_BITS)
-        while index in taken:
+        from attestix.storage.repository import ConflictError
+
+        from attestix.storage.repository import CAS_RETRIES
+
+        for _ in range(CAS_RETRIES):
             index = secrets.randbelow(STATUS_LIST_BITS)
-        ops = [["append", "allocated", index]]
-        # Every list URL this instance has written into a credential, so changing
-        # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
-        if self.status_list_url not in state.get("urls", []):
-            ops.append(["append", "urls", self.status_list_url])
-        config.apply_ops("status_list", ops)
-        return index
+            while index in taken:
+                index = secrets.randbelow(STATUS_LIST_BITS)
+            # add_unique: two issuers drawing the same index at once cannot both
+            # get it (one credential's revocation would revoke the other).
+            ops = [["add_unique", "allocated", {"": index}, index]]
+            # Every list URL this instance has written into a credential, so changing
+            # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
+            ops.append(["add_unique", "urls", {"": self.status_list_url}, self.status_list_url, True])
+            try:
+                config.apply_ops("status_list", ops)
+                return index
+            except ConflictError:
+                taken.add(index)
+        raise RuntimeError("could not allocate a status list index")
 
     def status_list_urls(self) -> List[str]:
         """The current list URL and every earlier one named by a credential here."""
@@ -864,9 +902,16 @@ class CredentialService:
         """
         if proof_type not in VC2_PROOF_TYPES:
             raise ValueError(f"Unsupported proof_type {proof_type!r}")
-        revoked = load_status_list().get("revoked", [])
+        revoked = sorted(set(_revoked_indexes()))
         now = datetime.now(timezone.utc).replace(microsecond=0)
         url = url or self.status_list_url
+        # The signed list depends only on the revoked set: reuse it until that
+        # changes (any revocation, by any process, changes the key) or it ages.
+        slot = (url, proof_type, valid_for, self._server_did,
+                hashlib.sha256(json.dumps(revoked).encode()).hexdigest())
+        hit = _LIST_CACHE.get(slot)
+        if hit is not None and (now - hit[0]).total_seconds() < min(LIST_CACHE_SECONDS, valid_for.total_seconds() / 2):
+            return deepcopy(hit[1])
         document = {
             "@context": self._context(proof_type),
             "id": url,
@@ -878,12 +923,16 @@ class CredentialService:
                 "id": f"{url}#list",
                 "type": "BitstringStatusList",
                 "statusPurpose": "revocation",
-                "encodedList": _vc().encode_status_list(sorted(set(revoked)), STATUS_LIST_BITS),
+                "encodedList": _vc().encode_status_list(revoked, STATUS_LIST_BITS),
             },
         }
-        return self._attach_proof(document, proof_type, now)
+        signed = self._attach_proof(document, proof_type, now)
+        if len(_LIST_CACHE) > 64:
+            _LIST_CACHE.clear()
+        _LIST_CACHE[slot] = (now, signed)
+        return deepcopy(signed)
 
-    def _revoke_listed(self, data: dict, cred: dict, reason: str) -> dict:
+    def _revoke_listed(self, cred: dict, reason: str) -> dict:
         credential_id = cred["id"]
         entry = cred["credentialStatus"]
         # Our own credential (signed by this instance's key) stays revocable
@@ -891,12 +940,10 @@ class CredentialService:
         if (entry.get("statusListCredential") != self.status_list_url
                 and self._issuer_did(cred) != self._server_did):
             return {"error": f"Credential {credential_id} is on a list this instance does not keep"}
-        state = load_status_list()
         index = int(entry["statusListIndex"])
-        if index not in state["revoked"]:
-            config.apply_ops("status_list", [["append", "revoked", index]])
-        if credential_id not in data.get("revoked_ids", []):
-            config.apply_ops("credentials", [["append", "revoked_ids", credential_id]])
+        # Insert-if-absent: idempotent and safe against a concurrent revocation.
+        config.apply_ops("status_list", [["add_unique", "revoked", {"": index}, index, True]])
+        config.apply_ops("credentials", [["add_unique", "revoked_ids", {"": credential_id}, credential_id, True]])
         safe_emit(
             self._emitter,
             action="credential.revoke",
@@ -918,7 +965,7 @@ class CredentialService:
         proof = credential.get("proof")
         try:
             document = did_documents.get(issuer)
-            key = vc.assertion_key(
+            key = _assertion_key(
                 issuer, proof.get("verificationMethod", ""),
                 None if document is None else _json(document),
             )

@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-from attestix.config import SIGNING_KEY_FILE, _atomic_write_json, storage_transaction
+from attestix.config import SIGNING_KEY_FILE, _atomic_write_json, data_dir_lock
 from attestix.errors import ErrorCategory, log_and_format_error
 
 logger = logging.getLogger(__name__)
@@ -196,7 +196,14 @@ def did_key_fragment(did: str) -> str:
 
 @lru_cache(maxsize=256)  # a pure decode of the string, not a trust decision
 def did_key_to_public_key(did: str):
-    """Extract the Ed25519 or P-256 public key from a did:key identifier."""
+    """Extract the Ed25519 or P-256 public key from a did:key identifier.
+
+    Cached: a did:key names its key, so the decoded key never changes."""
+    return _did_key_to_public_key(did)
+
+
+@lru_cache(maxsize=4096)
+def _did_key_to_public_key(did: str):
     if not did.startswith("did:key:z"):
         raise ValueError(f"Invalid did:key format: {did}")
 
@@ -274,7 +281,7 @@ def load_or_create_signing_key(
 
     if create and not key_path.exists():
         # Two processes starting together must agree on one identity.
-        with storage_transaction():
+        with data_dir_lock():
             if not key_path.exists():
                 return _create_signing_key(key_path, fernet_key)
 
@@ -383,7 +390,7 @@ def encrypt_signing_key_file(key_file: Optional[Path] = None) -> bool:
     fernet_key = _get_key_encryption_key()
     if not fernet_key:
         raise SigningKeyLoadError("Set ATTESTIX_KEY_PASSWORD first")
-    with storage_transaction():
+    with data_dir_lock():
         private_key, _ = load_or_create_signing_key(key_path, create=False)
         data = json.loads(key_path.read_text(encoding="utf-8"))
         if "private_key_encrypted" in data:
