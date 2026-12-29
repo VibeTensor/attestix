@@ -31,6 +31,7 @@ principal, the tool call and the decision. Errors anywhere deny.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import time
@@ -45,6 +46,16 @@ import attestix_core
 from attestix import config
 from attestix.services import chain_delegation as cd
 from attestix.services.policy_engines import OUTCOMES, PolicyEngine, engine_from_env
+
+logger = logging.getLogger("attestix.policy")
+# Process-wide counters (no metrics backend in the OSS package): read them with
+# metrics() or GET /v1/policy/metrics and scrape or alert on them.
+METRICS = defaultdict(int)
+
+
+def metrics() -> dict:
+    return dict(METRICS)
+
 
 RECORD_TYP = "attestix-decision/v1"
 GENESIS = "sha256:" + "0" * 64
@@ -163,13 +174,21 @@ class PolicyService:
             and ``purpose`` in the constraint check.
         log_actions: write an action log entry v2 per effect: ``True``/``"sync"``
             (default), ``"background"`` (one worker thread, off the caller's path;
-            ``flush_entries()`` waits for it), or ``False``.
+            ``flush_entries()`` waits for it; entries still queued are lost if
+            the process crashes, while the signed effect record is already on
+            disk), or ``False``.
+        allow_unrecorded: opt-out, off by default (also
+            ``ATTESTIX_POLICY_ALLOW_UNRECORDED=1``). A decision record that cannot
+            be written refuses the call in every mode, because the evidence must
+            have no silent gaps. With this set, record-only mode lets the call run
+            unrecorded (still logged and counted). Enforcing ignores it.
     """
 
     def __init__(self, engine: Optional[PolicyEngine] = None, *, trust: Optional[dict] = None,
                  on_unknown: str = "refuse", mode: Optional[str] = None, require_delegation: bool = False,
                  signer=None, log_path=None, constraint_fields: Optional[dict] = None,
-                 approval_ttl: int = 600, log_actions=True, clock: Callable[[], float] = time.time):
+                 approval_ttl: int = 600, log_actions=True, allow_unrecorded: Optional[bool] = None,
+                 clock: Callable[[], float] = time.time):
         mode = mode or os.environ.get("ATTESTIX_POLICY_MODE") or "record_only"
         if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
             raise ValueError("on_unknown must be refuse or warn; mode must be enforce or record_only")
@@ -188,6 +207,9 @@ class PolicyService:
         self._approval_ttl, self._log_actions, self._clock = approval_ttl, log_actions, clock
         if log_actions not in (True, False, "sync", "background"):
             raise ValueError("log_actions must be True, False, 'sync' or 'background'")
+        if allow_unrecorded is None:
+            allow_unrecorded = os.environ.get("ATTESTIX_POLICY_ALLOW_UNRECORDED") == "1"
+        self._allow_unrecorded = bool(allow_unrecorded)
         self._index: Optional[_Index] = None
         self._queue = None
 
@@ -329,12 +351,21 @@ class PolicyService:
             self._flush()
         except (OSError, ValueError) as exc:
             self._index = None  # disk state unknown: read the log again next time
-            # The pending record could not be written. Enforcing: the call must
-            # not run. Record-only blocks nothing, but says the record is missing.
-            resp = {"decision": not enforce, "context": {"evaluation_id": None, "outcome": "deny", "mode": mode,
-                                                         "reason": "record_write_failed",
-                                                         "detail": type(exc).__name__}}
-            return Decision(not enforce, "deny", "record_write_failed", None, resp, enforce)
+            # The decision record could not be written. Record-only means policy
+            # verdicts never block, not that evidence may have gaps: refuse,
+            # unless the operator opted into availability for record-only mode.
+            run_anyway = not enforce and self._allow_unrecorded
+            detail = f"decision log {self.log_path.name} could not be written: {type(exc).__name__}: " \
+                     f"{getattr(exc, 'strerror', None) or exc}"
+            METRICS["record_write_failed"] += 1
+            if run_anyway:
+                METRICS["unrecorded_calls_allowed"] += 1
+            logger.error("pre-action check: %s (mode=%s, call %s)", detail, mode,
+                         "allowed unrecorded" if run_anyway else "refused")
+            resp = {"decision": run_anyway, "context": {
+                "evaluation_id": None, "outcome": "deny", "mode": mode, "reason": "record_write_failed",
+                "detail": detail, "unrecorded": run_anyway}}
+            return Decision(run_anyway, "deny", "record_write_failed", None, resp, enforce)
         ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason, "mode": mode,
                "record": {"seq": rec["seq"], "hash": self.record_hash(rec)}}
         if outcome == "ask":

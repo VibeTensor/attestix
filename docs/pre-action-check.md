@@ -11,7 +11,9 @@ By default the check runs in record-only mode. Every call is evaluated and recor
 | Instance | `ATTESTIX_POLICY_MODE=enforce`, or `PolicyService(mode="enforce")` |
 | Policy | `"mode": "enforce"` in a rules file, or `OPAEngine(..., mode="enforce")` and `CedarEngine(..., mode="enforce")` |
 
-Enforcement is on when either level says `enforce`, and a policy cannot switch off an instance's enforcement. When it is on, `deny` and `ask` block and the check fails closed: engine errors, timeouts, unreadable revocation status (with `on_unknown="refuse"`) and a decision record that cannot be written all deny. In record-only mode, a record that cannot be written is reported (`record_write_failed`) but does not block.
+Enforcement is on when either level says `enforce`, and a policy cannot switch off an instance's enforcement. When it is on, `deny` and `ask` block and the check fails closed: engine errors, timeouts and unreadable revocation status (with `on_unknown="refuse"`) all deny.
+
+A decision record that cannot be written refuses the call in both modes. Record-only means policy verdicts never block; it does not mean the evidence may have gaps. The response has `reason: "record_write_failed"` and a `detail` that names the decision log and the storage error. An error is logged on `attestix.policy`, and the `record_write_failed` counter goes up (`policy_service.metrics()`, `GET /v1/policy/metrics`). If you prefer availability, `allow_unrecorded=True` or `ATTESTIX_POLICY_ALLOW_UNRECORDED=1` (off by default) lets a record-only call run unrecorded. It is still logged and counted (`unrecorded_calls_allowed`, `context.unrecorded: true`). Enforcing mode ignores the setting.
 
 ```python
 from attestix.services.policy_engines import RuleEngine
@@ -39,7 +41,7 @@ The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action`
 3. The engine. Any exception, timeout or unknown outcome denies with `engine_error`.
 4. For `ask` with an approval: the approval signature and binding (Rust core).
 5. Under the storage lock: single use of the approval, then the budgets of every hop.
-6. The record is appended. If the write fails while enforcing, the call is refused with `record_write_failed`.
+6. The record is appended and fsynced. If that fails, the call is refused with `record_write_failed` (see the opt-out above).
 
 `on_unknown` (`refuse` by default, or `warn`) decides what happens when the revocation store cannot be read. The record notes `revocation.result` as `fresh`, `revoked`, `unknown` or `not_requested`, together with `checked_at`. The record says which `mode` applied. In record-only mode the effect of a call may follow any verdict.
 
@@ -83,7 +85,7 @@ Measured on the Azure VM, 29 December 2026 (`benchmarks/policy_overhead.py`, Pyt
 3. In an interleaved run on the loaded host, fsync after the lock beat fsync inside it in all three rounds (72.6 against 40.3, 67.2 against 57.0, 150.5 against 73.9 req/s).
 4. No rate met p99 at or under 50 ms on that host.
 
-The action log entry v2 written by `after_action` costs about 17 ms, because `log_action` re-checks the agent's whole log; the incremental checkpoint is plan item 2.9. `log_actions="background"` writes it on a worker thread (`flush_entries()` waits for it). The signed effect record stays synchronous, so the evidence does not depend on the worker.
+The action log entry v2 written by `after_action` costs about 17 ms, because `log_action` re-checks the agent's whole log; the incremental checkpoint is plan item 2.9. The default is synchronous. `log_actions="background"` (opt-in) writes it on a worker thread, and `flush_entries()` waits for it. Durability trade-off: entries still queued when the process crashes are lost, and only a normal exit flushes them. The signed effect record in the decision log is written before `after_action` returns, so the decision log stays complete; only the mirrored action log entries can be missing. A crash test covers this.
 
 ## Limits
 

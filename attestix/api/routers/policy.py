@@ -47,6 +47,13 @@ def record_effect(body: EffectRequest, svc: PolicyService = Depends(get_policy_s
         raise HTTPException(status_code=409, detail=str(e))
 
 
+@router.get("/v1/policy/metrics")
+def policy_metrics():
+    """Process counters, such as record_write_failed and unrecorded_calls_allowed."""
+    from attestix.services.policy_service import metrics
+    return metrics()
+
+
 @router.get("/v1/policy/decisions/verify")
 def verify_decisions(svc: PolicyService = Depends(get_policy_service)):
     return svc.verify_log()
