@@ -28,8 +28,9 @@ from attestix.auth.crypto import (
 )
 from attestix.signing import Signer, select_signer
 from attestix.signing import history as key_history
+from attestix import config
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, peek_document, update_record,
+    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, update_record,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
@@ -175,14 +176,16 @@ def _issuer_key(token: str, current_did: str, current_key=None):
         return None, None
 
 
-def _jti_index(document: dict) -> dict:
-    """Every jti the store knows, and every revoked one, from one read."""
-    rows = document["delegations"]
-    return {
-        "known": {d.get("jti") for d in rows if isinstance(d.get("jti"), str)},
-        "revoked": {d.get("jti") for d in rows if isinstance(d.get("jti"), str) and d.get("revoked")}
-        | {i for i in document.get("revoked_ids", []) if isinstance(i, str)},
-    }
+def _jti_status(jti) -> tuple:
+    """(known, revoked) for one jti: indexed lookups of only this jti (its rows
+    and the kept revoked ids), without a storage lock; see _store_status in
+    credential_service for the freshness rule."""
+    if not isinstance(jti, str):
+        return False, False
+    repo = config._repo()
+    rows = repo.lookup("delegations", jti, id_field="jti")
+    revoked = any(d.get("revoked") for d in rows) or bool(repo.lookup("delegation_revoked_ids", jti, id_field=None))
+    return bool(rows), revoked
 
 
 def _issuer_problem(agent_id: str, capabilities: List[str], root: bool) -> Optional[str]:
@@ -461,10 +464,10 @@ class DelegationService:
             jti = claims.get("jti")
             record = None
             if jti:
-                if not _store:
-                    _store.update(peek_document("delegations", _jti_index))
-                record = jti in _store["known"]
-                if jti in _store["revoked"]:
+                if jti not in _store:
+                    _store[jti] = _jti_status(jti)
+                record, revoked = _store[jti]
+                if revoked:
                     return {"valid": False, "reason": "Token has been revoked"}
 
             # Detect cycles in the proof chain. A well-formed chain is
