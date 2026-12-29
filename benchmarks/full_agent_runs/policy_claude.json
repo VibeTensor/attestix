@@ -1,0 +1,7 @@
+{"version": "full-agent-runs-claude-1", "default": "deny", "mode": "enforce", "rules": [
+  {"id": "allow-other-tools", "effect": "allow"},
+  {"id": "protect-demo-data", "effect": "deny", "resource": "tool:Bash",
+   "when": [{"path": "context.match_text", "op": "glob", "value": "*demo_data*"}]},
+  {"id": "deploy-needs-approval", "effect": "ask", "resource": "tool:Bash",
+   "when": [{"path": "context.match_text", "op": "glob", "value": "*deploy.sh prod*"}]}
+]}

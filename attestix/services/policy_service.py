@@ -1,0 +1,834 @@
+"""The pre-action check: allow, deny or ask before a tool or MCP call runs.
+
+One interface for every surface (Python, MCP, REST, CLI, LangChain, OpenAI
+Agents, CrewAI, and the Pro and Guard hosts)::
+
+    guard = PolicyService(RuleEngine.from_file("policy.json"), trust=...)
+    decision = guard.before_action(tool_request(agent_did, "payments.send", args,
+                                                delegation=token))
+    if not decision.allowed:
+        raise ActionDenied(decision)
+    result = run_the_tool(...)
+    guard.after_action(decision, "committed", result=result)
+
+Requests and responses are OpenID AuthZEN 1.0 evaluations. ``ask`` follows the
+AuthZEN Access Request and Approval Profile (draft 1): ``decision: false``,
+``context.reason = "approval_required"`` and ``context.access_request``; the
+approval comes back in ``context.approval`` (``id``, ``approved_until``,
+``state``). Here ``state`` is a signed grant bound to the exact call (subject,
+action, resource, SHA-256 of the RFC 8785 arguments) and it is consumed once;
+single use is an Attestix rule beyond the draft.
+
+Every evaluation appends a decision record (engine, version, policy digest,
+input digest, result, time, single-use id) to a signed, hash-chained JSON
+Lines log; an allowed decision is the pending record of its call and is
+written before the call may run. If it cannot be written the call is refused.
+``after_action`` closes it with one effect record (``committed``, ``not_run``
+or ``unknown``) and an action log entry v2 that names the grant, the
+principal, the tool call and the decision. Errors anywhere deny.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import secrets
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+import attestix_core
+
+from attestix import config
+from attestix.services import chain_delegation as cd
+from attestix.services.policy_engines import OUTCOMES, PolicyEngine, engine_from_env
+
+logger = logging.getLogger("attestix.policy")
+# Process-wide counters (no metrics backend in the OSS package): read them with
+# metrics() or GET /v1/policy/metrics and scrape or alert on them.
+METRICS = defaultdict(int)
+
+
+def metrics() -> dict:
+    return dict(METRICS)
+
+
+RECORD_TYP = "attestix-decision/v1"
+GENESIS = "sha256:" + "0" * 64
+MAX_REQUEST = 256 * 1024
+_FIELDS = {"subject": ("type", "id"), "action": ("name",), "resource": ("type", "id")}
+_APPROVAL_KEYS = {"id", "approved_at", "approved_until", "state"}
+
+
+def refusal_message(decision: "Decision") -> str:
+    """What an agent should read when its call was refused: not run, why, what next."""
+    ctx = decision.response.get("context", {})
+    if decision.outcome == "ask":
+        return (f"APPROVAL REQUIRED: the Attestix pre-action check did not run this call "
+                f"(evaluation {decision.evaluation_id}). A person must approve this exact call first. "
+                "Do not retry it or try to reach the same effect another way; tell the user approval is pending.")
+    return (f"REFUSED: the Attestix pre-action check did not run this call ({ctx.get('reason', decision.reason_code)}, "
+            f"evaluation {decision.evaluation_id}). Do not retry it or try to reach the same effect another way; "
+            "tell the user it was refused.")
+
+
+class ActionDenied(PermissionError):
+    """Raised by the integrations when the check does not allow the call."""
+
+    def __init__(self, decision: "Decision"):
+        super().__init__(f"Attestix pre-action check: {decision.outcome} ({decision.reason_code})")
+        self.decision = decision
+
+
+@dataclass
+class Decision:
+    allowed: bool          # what the caller must do (True for every verdict in record-only mode, the default)
+    outcome: str           # allow, deny or ask
+    reason_code: str
+    evaluation_id: Optional[str]
+    response: dict         # the AuthZEN evaluation response
+    enforced: bool = True
+    record: Optional[dict] = field(default=None, repr=False)
+
+
+def _iso(ts: int) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def digest(value) -> str:
+    """SHA-256 of the RFC 8785 bytes; refuses repeated keys and integers outside I-JSON."""
+    return attestix_core.jcs_digest(json.dumps(value, allow_nan=False))
+
+
+def tool_request(subject: str, tool: str, args: dict, *, action: Optional[str] = None,
+                 subject_type: str = "agent", resource_type: str = "tool",
+                 subject_properties: Optional[dict] = None, delegation: Optional[str] = None,
+                 approval: Optional[dict] = None, session_id: Optional[str] = None) -> dict:
+    """The AuthZEN request for one tool call (action name defaults to the tool name).
+
+    ``session_id`` groups the calls of one agent run for alerts and summaries.
+    """
+    req = {"subject": {"type": subject_type, "id": subject}, "action": {"name": action or tool},
+           "resource": {"type": resource_type, "id": tool}, "context": {"args": args}}
+    if session_id:
+        req["context"]["session_id"] = session_id
+    if subject_properties:
+        req["subject"]["properties"] = subject_properties
+    if delegation:
+        req["context"]["delegation"] = delegation
+    if approval:
+        req["context"]["approval"] = approval
+    return req
+
+
+def _request_problem(req) -> Optional[str]:
+    if not isinstance(req, dict) or not {"subject", "action", "resource"} <= set(req) \
+            or set(req) - {"subject", "action", "resource", "context"}:
+        return "needs subject, action, resource and optional context only"
+    for name, fields in _FIELDS.items():
+        obj = req[name]
+        if not isinstance(obj, dict) or set(obj) - set(fields) - {"properties"}:
+            return f"{name} has unknown members"
+        for f in fields:
+            if not isinstance(obj.get(f), str) or not 0 < len(obj[f]) <= 256:
+                return f"{name}.{f} must be a string of 1 to 256 characters"
+        if not isinstance(obj.get("properties", {}), dict):
+            return f"{name}.properties must be an object"
+    ctx = req.get("context", {})
+    if not isinstance(ctx, dict):
+        return "context must be an object"
+    if "delegation" in ctx and not isinstance(ctx["delegation"], str):
+        return "context.delegation must be a token string"
+    ap = ctx.get("approval")
+    if ap is not None and (not isinstance(ap, dict) or set(ap) - _APPROVAL_KEYS
+                           or not isinstance(ap.get("id"), str) or not isinstance(ap.get("state"), str)):
+        return "context.approval needs id and state"
+    if not isinstance(ctx.get("args", {}), dict):
+        return "context.args must be an object"
+    return None
+
+
+def approve(key, access_request: dict, *, ttl_seconds: int = 600, now: Optional[int] = None) -> dict:
+    """Sign a single-use approval for the call an ``ask`` named (approver side).
+
+    Returns the AuthZEN approval object to put in ``context.approval``.
+    """
+    now = int(time.time()) if now is None else now
+    expires = datetime.fromisoformat(access_request["expires_at"].replace("Z", "+00:00")).timestamp()
+    if now > expires:
+        raise ValueError("the access request has expired; evaluate the call again")
+    jti, exp = secrets.token_urlsafe(16), now + ttl_seconds
+    state = cd.jws(key, cd.APPROVAL_TYP, {"iss": cd.did_of(key), "jti": jti, "iat": now, "exp": exp,
+                                          "rol": "principal", "bnd": access_request["binding"]})
+    return {"id": jti, "approved_at": _iso(now), "approved_until": _iso(exp), "state": state}
+
+
+class PolicyService:
+    """The single pre-action check.
+
+    Args:
+        engine: a :class:`PolicyEngine` (default: ``ATTESTIX_POLICY_FILE`` rules,
+            or deny everything).
+        trust: ``{"root_principals", "approvers", "operators"}`` (default:
+            ``ATTESTIX_TRUST_FILE`` read by ``chain_delegation.load_trust``).
+        on_unknown: ``"refuse"`` (default) or ``"warn"`` when revocation status
+            cannot be read.
+        mode: ``"record_only"`` (the default: every call is evaluated and recorded
+            as a signed decision record, nothing is blocked) or ``"enforce"``
+            (deny and ask block, every failure denies). Default from
+            ``ATTESTIX_POLICY_MODE``. A policy can also switch enforcement on for
+            itself (``"mode": "enforce"`` in a rule file, ``mode=`` on the OPA and
+            Cedar adapters). Enforcement is on when either says so; a policy can
+            never switch off an instance's enforcement.
+        require_delegation: deny calls that carry no delegation chain.
+        signer: operator signer (``.did`` and ``.sign_bytes``, Ed25519 or P-256);
+            default the instance key.
+        constraint_fields: argument names for ``amount``, ``currency``, ``payee``
+            and ``purpose`` in the constraint check.
+        log_actions: write an action log entry v2 per effect: ``True``/``"sync"``
+            (default), ``"background"`` (one worker thread, off the caller's path;
+            ``flush_entries()`` waits for it; entries still queued are lost if
+            the process crashes, while the signed effect record is already on
+            disk), or ``False``.
+        allow_unrecorded: opt-out, off by default (also
+            ``ATTESTIX_POLICY_ALLOW_UNRECORDED=1``). A decision record that cannot
+            be written refuses the call in every mode, because the evidence must
+            have no silent gaps. With this set, record-only mode lets the call run
+            unrecorded (still logged and counted). Enforcing ignores it.
+    """
+
+    def __init__(self, engine: Optional[PolicyEngine] = None, *, trust: Optional[dict] = None,
+                 on_unknown: str = "refuse", mode: Optional[str] = None, require_delegation: bool = False,
+                 signer=None, log_path=None, constraint_fields: Optional[dict] = None,
+                 approval_ttl: int = 600, log_actions=True, allow_unrecorded: Optional[bool] = None,
+                 notifiers: Optional[list] = None,
+                 clock: Callable[[], float] = time.time):
+        mode = mode or os.environ.get("ATTESTIX_POLICY_MODE") or "record_only"
+        if on_unknown not in ("refuse", "warn") or mode not in ("enforce", "record_only"):
+            raise ValueError("on_unknown must be refuse or warn; mode must be enforce or record_only")
+        self._engine = engine or engine_from_env()
+        if trust is None and os.environ.get("ATTESTIX_TRUST_FILE"):
+            trust = cd.load_trust(os.environ["ATTESTIX_TRUST_FILE"])
+        self._trust = {k: list((trust or {}).get(k, [])) for k in ("root_principals", "approvers", "operators")}
+        self._on_unknown, self._mode, self._require = on_unknown, mode, require_delegation
+        if signer is None:
+            from attestix.signing.inprocess_signer import InProcessSigner
+            signer = InProcessSigner()
+        self.operator_did, self._alg, self._sign = cd._signer(signer)
+        self._log_path = Path(log_path) if log_path else None
+        self._fields = {"amount": "amount", "currency": "currency", "payee": "payee", "purpose": "purpose",
+                        **(constraint_fields or {})}
+        self._approval_ttl, self._log_actions, self._clock = approval_ttl, log_actions, clock
+        if log_actions not in (True, False, "sync", "background"):
+            raise ValueError("log_actions must be True, False, 'sync' or 'background'")
+        if allow_unrecorded is None:
+            allow_unrecorded = os.environ.get("ATTESTIX_POLICY_ALLOW_UNRECORDED") == "1"
+        self._allow_unrecorded = bool(allow_unrecorded)
+        self._index: Optional[_Index] = None
+        # Human-facing alerts, outside anything the model writes (see notifiers_from_env).
+        self._notifiers = list(notifiers) if notifiers is not None else notifiers_from_env()
+        self._queue = None
+
+    # --- storage: two owner-only JSON Lines files -------------------------
+
+    @property
+    def log_path(self) -> Path:
+        return self._log_path or Path(config.DATA_DIR) / "decisions.jsonl"
+
+    @property
+    def _revocation_path(self) -> Path:
+        return self.log_path.with_name(self.log_path.stem + ".revocations.jsonl")
+
+    def _sync(self) -> "_Index":
+        """The log index, brought up to date under the storage lock.
+
+        The log is append-only, so only bytes written since the last call are
+        read: the check costs the same at 10 records or 100,000. A log that
+        shrank, or whose last known line changed, is read again from the start.
+        """
+        path = self.log_path
+        idx = self._index if self._index is not None and self._index.path == path else _Index(path)
+        size = path.stat().st_size if path.exists() else 0
+        if size < idx.size or not idx.tail_matches():
+            idx = _Index(path)
+        if size > idx.size:
+            with open(path, "rb") as f:
+                f.seek(idx.size)
+                chunk = f.read(size - idx.size)
+            if not chunk.endswith(b"\n"):
+                raise ValueError("the decision log ends in a torn line; restore it before writing")
+            for line in chunk.split(b"\n")[:-1]:
+                if line.strip():
+                    idx.add(json.loads(line), line)
+                idx.size += len(line) + 1
+        self._index = idx
+        return idx
+
+    @staticmethod
+    def _append_line(path: Path, line: str, sync: bool = True) -> None:
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            data = (line + "\n").encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError("short write to the decision log")
+            if sync:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _flush(self) -> None:
+        """Make every record written so far durable. Called after the storage
+        lock is released and before the decision is returned, so the record is
+        on disk before the call can run, while concurrent callers' fsyncs
+        overlap instead of queueing behind the lock."""
+        fd = os.open(str(self.log_path), os.O_WRONLY | os.O_APPEND)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _lines(path: Path) -> list:
+        if not path.exists():
+            return []
+        return [ln for ln in path.read_text(encoding="utf-8").split("\n") if ln.strip()]
+
+    def records(self) -> list:
+        # A torn or edited line raises here, so nothing is appended after it.
+        return [json.loads(ln) for ln in self._lines(self.log_path)]
+
+    @staticmethod
+    def record_hash(record: dict) -> str:
+        return attestix_core.decision_record_hash(json.dumps(record))
+
+    def _append(self, idx: "_Index", body: dict) -> dict:
+        rec = {"typ": RECORD_TYP, **body, "seq": idx.seq, "prev": idx.head,
+               "time": int(self._clock()),
+               "signed_by": {"did": self.operator_did, "role": "operator", "alg": self._alg}}
+        sig = self._sign(attestix_core.decision_signing_bytes(json.dumps(rec)))
+        rec["sig"] = cd._b64(sig)
+        line = json.dumps(rec, separators=(",", ":"))
+        self._append_line(self.log_path, line, sync=False)
+        raw = line.encode("utf-8")
+        idx.add(rec, raw)
+        idx.size += len(raw) + 1
+        return rec
+
+    def verify_log(self, operators: Optional[list] = None) -> dict:
+        """Offline check of the whole log with the operators' did:keys."""
+        text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
+        ops = operators or self._trust["operators"] or [self.operator_did]
+        return json.loads(attestix_core.decision_log_verify(text, list(ops)))
+
+    def add_revocation(self, statement: str) -> dict:
+        """Keep a signed revocation statement; the chain check decides whether
+        its signer may revoke the hop it names."""
+        if not isinstance(statement, str) or len(statement) > 4096 or statement.count(".") != 2:
+            raise ValueError("a revocation is a compact JWS of at most 4096 characters")
+        with config.storage_transaction():
+            self._append_line(self._revocation_path, statement)
+        return {"stored": True, "rev": cd.claims(statement).get("rev")}
+
+    @property
+    def _approval_path(self) -> Path:
+        return self.log_path.with_name(self.log_path.stem + ".approvals.jsonl")
+
+    def add_approval(self, approval: dict) -> dict:
+        """Keep a signed approval so the same call, made again, finds it.
+
+        For surfaces that cannot carry ``context.approval`` (MCP tools, REST
+        routes, CLI commands, framework hooks, proxied servers). The approval
+        is verified and consumed at the call, once, like one passed inline.
+        """
+        if not isinstance(approval, dict) or set(approval) - _APPROVAL_KEYS \
+                or not isinstance(approval.get("id"), str) or not isinstance(approval.get("state"), str) \
+                or len(approval["state"]) > 8192:
+            raise ValueError("an approval needs id and state (from approve())")
+        bnd = cd.claims(approval["state"]).get("bnd")
+        if not isinstance(bnd, dict):
+            raise ValueError("the approval does not name a call")
+        with config.storage_transaction():
+            self._append_line(self._approval_path, json.dumps(approval, separators=(",", ":")))
+        return {"stored": True, "id": approval["id"], "binding": bnd}
+
+    def _stored_approval(self, binding: dict) -> Optional[dict]:
+        """Newest stored approval for this exact call that is not yet used,
+        else the newest used one (so a replay is reported as approval_used)."""
+        # ponytail: linear scan of a small file; index by binding if approvals pile up.
+        matches = []
+        for line in self._lines(self._approval_path):
+            try:
+                ap = json.loads(line)
+                if cd.claims(ap["state"]).get("bnd") == binding:
+                    matches.append(ap)
+            except (ValueError, KeyError, TypeError):
+                continue
+        if not matches:
+            return None
+        used = self._index.approvals if self._index is not None else set()
+        fresh = [ap for ap in matches if ap["id"] not in used]
+        return (fresh or matches)[-1]
+
+    def revocation_statements(self) -> list:
+        return self._lines(self._revocation_path)
+
+    def _revocations(self) -> list:
+        return self.revocation_statements()
+
+    # --- the check ----------------------------------------------------------
+
+    def evaluate(self, request: dict) -> dict:
+        """AuthZEN evaluation response for ``request`` (records the decision)."""
+        return self.before_action(request).response
+
+    def _notify(self, decision: Decision, rec: Optional[dict], request=None) -> None:
+        """Tell a human about a deny, ask or refused replay. Best effort: a sink that
+        fails is logged and counted, and never changes the decision."""
+        if not self._notifiers:
+            return
+        req = (rec or {}).get("request") or (request if isinstance(request, dict) else {}) or {}
+        event = {"event": "attestix.decision.alert", "outcome": decision.outcome, "reason": decision.reason_code,
+                 "evaluation_id": decision.evaluation_id, "enforced": decision.enforced,
+                 "record": {"seq": rec["seq"], "hash": self.record_hash(rec)} if rec else None,
+                 "log": str(self.log_path), "operator": self.operator_did, "time": int(self._clock()),
+                 "agent": (req.get("subject") or {}).get("id"), "session": req.get("session"),
+                 "action": (req.get("action") or {}).get("name"),
+                 "resource": "{type}:{id}".format(**req["resource"]) if isinstance(req.get("resource"), dict)
+                 and {"type", "id"} <= set(req["resource"]) else None}
+        for sink in self._notifiers:
+            try:
+                sink(event)
+            except Exception as exc:  # noqa: BLE001 - alerts never decide anything
+                METRICS["alert_sink_failed"] += 1
+                logger.error("pre-action alert sink %s failed: %s", getattr(sink, "__name__", sink), exc)
+
+    def blocked_calls(self, session_id: Optional[str] = None) -> list:
+        """Refused and asked calls from the signed log (optionally one session)."""
+        out = []
+        for r in self.records():
+            req = r.get("request") or {}
+            if r.get("kind") == "decision" and r.get("result") != "allow" and (
+                    session_id is None or req.get("session") == session_id):
+                out.append({"time": r["time"], "action": (req.get("action") or {}).get("name"),
+                            "result": r["result"], "reason": r["reason_code"], "decision": r["id"],
+                            "session": req.get("session"), "agent": (r.get("parties") or {}).get("agent")})
+        return out
+
+    def notice(self, session_id: str) -> str:
+        """Fixed text, not written by any model, naming the refused calls of a run ('' if none)."""
+        blocked = self.blocked_calls(session_id)
+        if not blocked:
+            return ""
+        lines = "; ".join(f"{b['action']} ({b['result']}: {b['reason']}, decision {b['decision']})" for b in blocked)
+        return (f"\n\n[Attestix notice, not written by the agent: {len(blocked)} tool call(s) in this run were "
+                f"not run by the pre-action check: {lines}. Signed log: {self.log_path.name}]")
+
+    @property
+    def mode(self) -> str:
+        """Effective mode: ``enforce`` when the instance or the policy enforces."""
+        policy_mode = getattr(self._engine, "mode", None)
+        return "enforce" if "enforce" in (self._mode, policy_mode) else "record_only"
+
+    def before_action(self, request: dict) -> Decision:
+        now = int(self._clock())
+        eid = secrets.token_urlsafe(16)
+        mode = self.mode
+        enforce = mode == "enforce"
+        body = {"kind": "decision", "id": eid, "call_id": eid, "mode": mode, "on_unknown": self._on_unknown,
+                "engine": self._describe(), "input_digest": None, "args_digest": None,
+                "revocation": {"result": "not_requested", "checked_at": None, "max_age": None},
+                "parties": {"agent": None, "principal": None, "operator": self.operator_did}}
+        outcome, reason, extra = self._decide(request, now, body)
+        body.update(result=outcome, reason_code=reason)
+        try:
+            with config.storage_transaction():
+                idx = self._sync()
+                outcome, reason = self._stateful_checks(idx, body, extra, outcome, reason)
+                body.update(result=outcome, reason_code=reason)
+                rec = self._append(idx, body)
+            self._flush()
+        except (OSError, ValueError) as exc:
+            self._index = None  # disk state unknown: read the log again next time
+            # The decision record could not be written. Record-only means policy
+            # verdicts never block, not that evidence may have gaps: refuse,
+            # unless the operator opted into availability for record-only mode.
+            run_anyway = not enforce and self._allow_unrecorded
+            detail = f"decision log {self.log_path.name} could not be written: {type(exc).__name__}: " \
+                     f"{getattr(exc, 'strerror', None) or exc}"
+            METRICS["record_write_failed"] += 1
+            if run_anyway:
+                METRICS["unrecorded_calls_allowed"] += 1
+            logger.error("pre-action check: %s (mode=%s, call %s)", detail, mode,
+                         "allowed unrecorded" if run_anyway else "refused")
+            resp = {"decision": run_anyway, "context": {
+                "evaluation_id": None, "outcome": "deny", "mode": mode, "reason": "record_write_failed",
+                "detail": detail, "unrecorded": run_anyway}}
+            decision = Decision(run_anyway, "deny", "record_write_failed", None, resp, enforce)
+            self._notify(decision, None, request)
+            return decision
+        ctx = {"evaluation_id": eid, "outcome": outcome, "reason": reason, "mode": mode,
+               "record": {"seq": rec["seq"], "hash": self.record_hash(rec)}}
+        if outcome == "ask":
+            ctx["reason"] = "approval_required"
+            ctx["access_request"] = rec["access_request"]
+        # Record-only: the verdict is in context.outcome and the record; the
+        # decision tells the PEP to proceed, so nothing is blocked.
+        allowed = outcome == "allow" or not enforce
+        resp = {"decision": allowed, "context": ctx}
+        decision = Decision(allowed, outcome, reason, eid, resp, enforce, rec)
+        if outcome != "allow":
+            self._notify(decision, rec)
+        return decision
+
+    def _describe(self) -> dict:
+        try:
+            info = self._engine.describe()
+            return {k: info.get(k) for k in ("name", "version", "policy_digest")}
+        except Exception:  # noqa: BLE001 - describe must not break the check
+            return {"name": type(self._engine).__name__, "version": "unknown", "policy_digest": None}
+
+    def _decide(self, request, now: int, body: dict):
+        """Stateless part: request shape, chain and constraints, engine, approval
+        signature. Returns (outcome, reason, extra) for the stateful checks."""
+        extra = {}
+        problem = _request_problem(request)
+        if problem is None and len(json.dumps(request, default=str)) > MAX_REQUEST:
+            problem = "request too large"
+        if problem is None:
+            try:
+                ctx = request.get("context", {})
+                body["input_digest"] = digest({**request, "context": {k: v for k, v in ctx.items() if k != "approval"}})
+                body["args_digest"] = digest(ctx.get("args", {}))
+            except (TypeError, ValueError):
+                problem = "request is not I-JSON"
+        if problem is not None:
+            if isinstance(request, dict) and isinstance(request.get("subject"), dict):
+                body["parties"]["agent"] = request["subject"].get("id") if isinstance(
+                    request["subject"].get("id"), str) else None
+            return "deny", "invalid_request", extra
+        sub, act, res = request["subject"], request["action"], request["resource"]
+        ctx = request.get("context", {})
+        body["parties"]["agent"] = sub["id"]
+        if isinstance(ctx.get("call_id"), str) and 0 < len(ctx["call_id"]) <= 128:
+            # The caller's own id for the call (for example Claude Code's tool_use_id).
+            body["call_id"] = ctx["call_id"]
+        body["request"] = {"subject": {"type": sub["type"], "id": sub["id"]}, "action": {"name": act["name"]},
+                           "resource": {"type": res["type"], "id": res["id"]}}
+        if isinstance(ctx.get("session_id"), str) and 0 < len(ctx["session_id"]) <= 128:
+            body["request"]["session"] = ctx["session_id"]
+        approvers = list(self._trust["approvers"])
+
+        token = ctx.get("delegation")
+        if token:
+            try:
+                revs = self._revocations()
+                body["revocation"] = {"result": "fresh", "checked_at": now, "max_age": 0}
+            except Exception:  # noqa: BLE001 - an unreadable store is unknown status, never "fresh"
+                body["revocation"] = {"result": "unknown", "checked_at": None, "max_age": None}
+                if self._on_unknown == "refuse":
+                    return "deny", "revocation_status_unknown", extra
+                revs = []
+            out = json.loads(attestix_core.chain_check_call(
+                token, self._trust["root_principals"], revs, now, sub["id"],
+                json.dumps({"action": act, "resource": {"type": res["type"], "id": res["id"]}}),
+                json.dumps(self._call_fields(ctx.get("args", {})))))
+            if not out["valid"]:
+                if out["reason_code"] == "revoked":
+                    body["revocation"]["result"] = "revoked"
+                return "deny", out["reason_code"], extra
+            body["parties"]["principal"] = out["root_principal"]
+            body["chain"] = {"root_principal": out["root_principal"], "leaf_jti": out["lineage"][-1],
+                             "lineage": out["lineage"], "chain_digest": digest(token),
+                             "cst_digest": digest(out["constraints"]) if out["constraints"] is not None else None}
+            approvers.append(out["root_principal"])
+            if not out["call"]["allowed"]:
+                return "deny", out["call"]["reason_code"], extra
+            extra["budgets"] = out["call"]["budgets"]
+            extra["amount"] = self._call_fields(ctx.get("args", {})).get("amount")
+        elif self._require:
+            return "deny", "delegation_required", extra
+
+        try:
+            outcome, reason = self._engine.evaluate(request)
+            if outcome not in OUTCOMES:
+                raise ValueError(f"engine returned {outcome!r}")
+            reason = str(reason)[:128]
+        except Exception:  # noqa: BLE001 - every engine failure denies
+            return "deny", "engine_error", extra
+        finally:
+            body["engine"] = self._describe()
+        if outcome != "ask":
+            return outcome, reason, extra
+
+        binding = {"sub": sub["id"], "act": act["name"], "res": f"{res['type']}:{res['id']}",
+                   "args": body["args_digest"]}
+        approval = ctx.get("approval") or self._stored_approval(binding)
+        if approval is None:
+            body["access_request"] = {"expires_at": _iso(now + self._approval_ttl), "binding": binding,
+                                      "evaluation_id": body["id"]}
+            return "ask", reason, extra
+        v = json.loads(attestix_core.approval_verify(approval["state"], approvers, json.dumps(binding), now))
+        if not v["valid"]:
+            return "deny", f"approval_{v['reason_code']}", extra
+        if v["id"] != approval["id"]:
+            return "deny", "approval_id_mismatch", extra
+        extra["approval"] = {"id": v["id"], "approver": v["approver"], "approved_until": v["approved_until"]}
+        return "allow", "approved", extra
+
+    def _call_fields(self, args: dict) -> dict:
+        f, call = self._fields, {}
+        if f["amount"] in args:
+            call["amount"] = {"value": args[f["amount"]], "currency": args.get(f["currency"])}
+        for k in ("payee", "purpose"):
+            if f[k] in args:
+                call[k] = args[f[k]]
+        return call
+
+    @staticmethod
+    def _stateful_checks(idx: "_Index", body: dict, extra: dict, outcome: str, reason: str):
+        """Under the storage lock: single use of the approval, then budgets."""
+        if outcome != "allow":
+            return outcome, reason
+        if "approval" in extra:
+            if extra["approval"]["id"] in idx.approvals:
+                return "deny", "approval_used"
+            body["approval"] = extra["approval"]
+        budgets = extra.get("budgets") or []
+        if budgets:
+            amount = extra["amount"]["value"]
+            if any(idx.spent[b["jti"]] + amount > b["value"] for b in budgets):
+                body.pop("approval", None)
+                return "deny", "over_budget"
+            body["charges"] = [{"jti": b["jti"], "id": b["id"], "value": amount, "currency": b["currency"]}
+                               for b in budgets]
+        return outcome, reason
+
+    def after_action(self, decision, outcome: str = "committed", result=None, *,
+                     trace_id: Optional[str] = None, span_id: Optional[str] = None,
+                     parent_entry: Optional[str] = None) -> dict:
+        """Record the observed effect of an allowed call, once."""
+        if outcome not in ("committed", "not_run", "unknown"):
+            raise ValueError("outcome must be committed, not_run or unknown")
+        eid = decision.evaluation_id if isinstance(decision, Decision) else decision
+        result_digest = None if result is None else digest(json.loads(json.dumps(result, default=str)))
+        with config.storage_transaction():
+            idx = self._sync()
+            if eid in idx.closed:
+                raise ValueError("the effect of this decision is already recorded")
+            dec = idx.open.get(eid)
+            if dec is None:
+                raise ValueError("only an allowed decision has an effect")
+            try:
+                eff = self._append(idx, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
+                                         "call_id": dec.get("call_id"), "outcome": outcome,
+                                         "result_digest": result_digest})
+            except OSError:
+                self._index = None
+                raise
+        try:
+            self._flush()
+        except OSError:
+            self._index = None
+            raise
+        out = dict(eff)
+        args = (dec, eff, trace_id, span_id, parent_entry)
+        if self._log_actions == "background":
+            # The signed effect record above is the evidence; the action log
+            # entry v2 that mirrors it is written off the caller's path.
+            self._entries().put(args)
+            out["entry"] = {"queued": True}
+        elif self._log_actions:
+            out["entry"] = self._log_entry(*args)
+        return out
+
+    def after_call(self, call_id: str, outcome: str = "committed", result=None) -> Optional[dict]:
+        """``after_action`` for the open decision whose ``call_id`` is the caller's
+        id; for hosts where the effect arrives in another process (hooks)."""
+        with config.storage_transaction():
+            dec = next((d for d in self._sync().open.values() if d.get("call_id") == call_id), None)
+        return None if dec is None else self.after_action(dec["id"], outcome, result=result)
+
+    def _entries(self):
+        if self._queue is None:
+            import atexit
+            import queue
+            import threading
+            self._queue = queue.Queue()
+
+            def work():
+                while True:
+                    item = self._queue.get()
+                    try:
+                        if item is not None:
+                            self._log_entry(*item)
+                    except Exception:  # noqa: BLE001 - logged by log_action; never kill the worker
+                        pass
+                    finally:
+                        self._queue.task_done()
+            threading.Thread(target=work, name="attestix-entry-v2", daemon=True).start()
+            atexit.register(self.flush_entries)
+        return self._queue
+
+    def flush_entries(self) -> None:
+        """Wait until every queued action log entry v2 is written."""
+        if self._queue is not None:
+            self._queue.join()
+
+    @staticmethod
+    def _log_entry(dec: dict, eff: dict, trace_id, span_id, parent_entry) -> dict:
+        from attestix.services.cache import get_service
+        from attestix.services.provenance_service import ProvenanceService
+        chain = dec.get("chain")
+        req = dec.get("request") or {}
+        return get_service(ProvenanceService).log_action(
+            agent_id=dec["parties"]["agent"], action_type="tool.call",
+            output_summary=f"outcome: {eff['outcome']}",
+            grant={"jti": chain["leaf_jti"], "chain_digest": chain["chain_digest"]} if chain else None,
+            principal=dec["parties"].get("principal"),
+            tool={"name": (req.get("resource") or {}).get("id")},
+            args_digest=dec.get("args_digest"), result_digest=eff.get("result_digest"),
+            decision=dec["id"], trace_id=trace_id, span_id=span_id, parent_entry=parent_entry)
+
+
+class _Index:
+    """What the stateful checks need from the log, kept up to date incrementally.
+
+    ``open`` holds decisions that may still take an effect (allowed, or any
+    record-only decision); ``closed`` the ones that have one. ``spent`` is per
+    budget hop, net of calls whose effect was ``not_run``.
+    """
+
+    def __init__(self, path: Path):
+        self.path, self.size, self.seq, self.head, self.tail = path, 0, 0, GENESIS, b""
+        self.open, self.closed, self.approvals, self.spent = {}, set(), set(), defaultdict(int)
+
+    def tail_matches(self) -> bool:
+        if not self.tail:
+            return True
+        with open(self.path, "rb") as f:
+            f.seek(self.size - len(self.tail) - 1)
+            return f.read(len(self.tail)) == self.tail
+
+    def add(self, rec: dict, raw: bytes) -> None:
+        if rec.get("seq") != self.seq or rec.get("prev") != self.head:
+            raise ValueError("the decision log does not chain; run verify-log and restore it")
+        self.seq += 1
+        self.head = attestix_core.decision_record_hash(raw.decode("utf-8"))
+        self.tail = raw
+        if rec.get("kind") == "decision":
+            allowed = rec.get("result") == "allow"
+            if allowed or rec.get("mode") == "record_only":
+                self.open[rec["id"]] = rec
+            if allowed:
+                if rec.get("approval"):
+                    self.approvals.add(rec["approval"]["id"])
+                for ch in rec.get("charges", []):
+                    self.spent[ch["jti"]] += ch["value"]
+        elif rec.get("kind") == "effect":
+            dec = self.open.pop(rec.get("decision_id"), None)
+            self.closed.add(rec.get("decision_id"))
+            if dec is not None and rec.get("outcome") == "not_run":
+                for ch in dec.get("charges", []):
+                    self.spent[ch["jti"]] -= ch["value"]
+
+
+# Policy surfaces themselves are never gated (they are how approvals arrive).
+EXEMPT_TOOLS = {"evaluate_action", "record_action_effect", "verify_decision_log", "verify_delegation_chain",
+                "submit_revocation", "submit_approval"}
+
+
+def guard_from_env() -> Optional[PolicyService]:
+    """The shared check for the MCP server, REST API and CLI, or None.
+
+    Active when enforcement is on (``ATTESTIX_POLICY_MODE=enforce``), when a
+    policy file is configured (``ATTESTIX_POLICY_FILE``, record-only unless it
+    or the instance enforces), or with ``ATTESTIX_POLICY_GUARD=1``. With none
+    of them set, nothing is gated and nothing changes.
+    """
+    if not (os.environ.get("ATTESTIX_POLICY_MODE") == "enforce" or os.environ.get("ATTESTIX_POLICY_FILE")
+            or os.environ.get("ATTESTIX_POLICY_GUARD") == "1"):
+        return None
+    from attestix.services.cache import get_service
+    return get_service(PolicyService)
+
+
+def guarded_call(guard: PolicyService, subject: str, tool: str, args: dict, *, resource_type: str = "tool",
+                 delegation: Optional[str] = None, context: Optional[dict] = None) -> Decision:
+    """One gated call for the transports: the request for ``tool`` with ``args``."""
+    req = tool_request(subject, tool, args, resource_type=resource_type, delegation=delegation)
+    req["context"].update(context or {})
+    return guard.before_action(req)
+
+
+# --- alert sinks -----------------------------------------------------------------
+
+def stderr_sink(event: dict) -> None:
+    """One line on stderr and on the attestix.policy.alerts logger."""
+    import sys
+    line = (f"ATTESTIX ALERT {event['outcome'].upper()} {event['action']} for {event['agent']} "
+            f"({event['reason']}, decision {event['evaluation_id']}, session {event['session']})")
+    logging.getLogger("attestix.policy.alerts").warning(line)
+    print(line, file=sys.stderr, flush=True)
+
+
+def file_sink(path) -> Callable[[dict], None]:
+    """Append each alert as one JSON line to an owner-only file."""
+    path = Path(path)
+
+    def sink(event: dict) -> None:
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    sink.__name__ = f"file:{path}"
+    return sink
+
+
+def webhook_sink(url: str, secret: bytes, timeout: float = 2.0) -> Callable[[dict], None]:
+    """POST each alert as JSON with ``X-Attestix-Signature: sha256=<HMAC-SHA256 of the body>``.
+
+    The URL is operator configuration (http or https only). A receiver checks the
+    signature with the shared secret before trusting the alert.
+    """
+    import hashlib
+    import hmac
+    import urllib.request
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("webhook url must be http or https")
+    if not secret:
+        raise ValueError("a webhook sink needs a secret (ATTESTIX_ALERT_WEBHOOK_SECRET)")
+
+    def sink(event: dict) -> None:
+        body = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        sig = hmac.new(secret, body, hashlib.sha256).hexdigest()
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Content-Type": "application/json", "X-Attestix-Signature": f"sha256={sig}"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator URL)
+            resp.read(1024)
+    sink.__name__ = "webhook"
+    return sink
+
+
+def notifiers_from_env() -> list:
+    """Sinks named in ATTESTIX_ALERT_SINKS, comma-separated: ``stderr``, ``file:PATH``,
+    ``webhook:URL`` (with ATTESTIX_ALERT_WEBHOOK_SECRET). Empty by default."""
+    out = []
+    for item in (os.environ.get("ATTESTIX_ALERT_SINKS") or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        kind, _, arg = item.partition(":")
+        if kind == "stderr":
+            out.append(stderr_sink)
+        elif kind == "file" and arg:
+            out.append(file_sink(arg))
+        elif kind == "webhook" and arg:
+            out.append(webhook_sink(arg, (os.environ.get("ATTESTIX_ALERT_WEBHOOK_SECRET") or "").encode("utf-8")))
+        else:
+            raise ValueError(f"ATTESTIX_ALERT_SINKS: unknown sink {item!r} (stderr, file:PATH, webhook:URL)")
+    return out

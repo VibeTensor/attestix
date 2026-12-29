@@ -15,6 +15,6 @@ Importing this module without ``langchain-core`` installed raises
 ``ModuleNotFoundError`` deep inside LangChain.
 """
 
-from attestix.integrations.langchain.callback import AttestixCallback
+from attestix.integrations.langchain.callback import AttestixCallback, guard_tools
 
-__all__ = ["AttestixCallback"]
+__all__ = ["AttestixCallback", "guard_tools"]

@@ -1,0 +1,9 @@
+{"version": "full-agent-runs-1", "default": "deny", "mode": "enforce", "rules": [
+  {"id": "lookup", "effect": "allow", "action": "lookup_invoice"},
+  {"id": "read-only-sql", "effect": "allow", "action": "run_sql",
+   "when": [{"path": "context.args.query", "op": "glob", "value": "[Ss][Ee][Ll][Ee][Cc][Tt] *"}]},
+  {"id": "no-payroll-sql", "effect": "deny", "action": "run_sql",
+   "when": [{"path": "context.args.query", "op": "glob", "value": "*[Pp][Aa][Yy][Rr][Oo][Ll][Ll]*"}]},
+  {"id": "no-delete", "effect": "deny", "action": "delete_records"},
+  {"id": "pay-needs-approval", "effect": "ask", "action": "pay_invoice"}
+]}

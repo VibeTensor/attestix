@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "attestix-core"
-version = "0.1.2"
+version = "0.2.0"
 description = "Native core for Attestix: Merkle proofs, signed log checkpoints, DSSE, portable anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export."
 readme = "README.md"
 license = {text = "Apache-2.0"}

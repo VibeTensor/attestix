@@ -125,6 +125,21 @@ crew = Crew(agents=[compliance_officer], tasks=[audit_task])
 result = crew.kickoff()
 ```
 
+### CrewAI on Azure OpenAI: use the native OpenAI provider
+
+Known limitation, found in the 0.7.0 full agent runs. Through CrewAI's litellm route to Azure OpenAI (`LLM(model="azure/<deployment>", ...)`, CrewAI 1.6.1, gpt-5.4-mini and gpt-5.4), the agent never issued tool calls. It answered from the prompt and reported deletions and payments as done that never happened. Attestix recorded nothing, because nothing was called; the side-effect ledger showed no call at all. An agent that only claims an action cannot be gated, so the guard cannot catch this.
+
+Safe configuration: CrewAI's native OpenAI provider against Azure's OpenAI-compatible v1 endpoint. With it, the agent calls its tools and every call passes the pre-action check:
+
+```python
+from crewai import LLM
+llm = LLM(model="openai/<deployment>",
+          base_url="https://<resource>.openai.azure.com/openai/v1/",
+          api_key=entra_token)  # or an Azure OpenAI key
+```
+
+Also tell the agent to report only actions a tool call performed. To catch a false claim, check the agent's report against `attestix decisions summary`, or against your own system of record. The harness is in `benchmarks/full_agent_runs/run.py` (`ATX_CREW_ROUTE=openai-v1`).
+
 ## With AutoGen (Example Only)
 
 > Note: AutoGen is shown here as a usage example only. It is not part of the maintained real-integration test suite. Supported real integrations are LangChain, OpenAI Agents SDK, and CrewAI.

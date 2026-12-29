@@ -5,6 +5,7 @@ compliance checks, audit trails, credential operations, and system status.
 """
 
 import json
+import os
 import sys
 from importlib.metadata import version as pkg_version, PackageNotFoundError
 from pathlib import Path
@@ -70,7 +71,39 @@ def _header(msg):
     click.echo(click.style(msg, fg="cyan", bold=True))
 
 
-@click.group()
+_UNGATED_COMMANDS = {"authz", "chain", "mcp", "guard-proxy", "decisions"}
+
+
+class _GuardedGroup(click.Group):
+    """Runtime enforcement for the CLI: each command passes the pre-action check.
+
+    Off unless enforcement, a policy file or ATTESTIX_POLICY_GUARD=1 is set.
+    Exit 3 means denied, 4 means a person must approve (see attestix authz).
+    """
+
+    def resolve_command(self, ctx, args):
+        name, cmd, rest = super().resolve_command(ctx, args)
+        if name in _UNGATED_COMMANDS or ctx.resilient_parsing or "--help" in rest:
+            return name, cmd, rest
+        from attestix.services.policy_service import guard_from_env, guarded_call
+        guard = guard_from_env()
+        if guard is None:
+            return name, cmd, rest
+        decision = guarded_call(guard, os.environ.get("ATTESTIX_GUARD_SUBJECT", "cli-user"), f"cli.{name}",
+                                {"argv": list(rest)}, resource_type="cli",
+                                delegation=os.environ.get("ATTESTIX_GUARD_DELEGATION"))
+        if not decision.allowed:
+            click.echo(json.dumps(decision.response, indent=2), err=True)
+            ctx.exit(4 if decision.outcome == "ask" else 3)
+
+        def effect():
+            failed = sys.exc_info()[0] not in (None, SystemExit, click.exceptions.Exit)
+            guard.after_action(decision, "unknown" if failed else "committed")
+        ctx.call_on_close(effect)
+        return name, cmd, rest
+
+
+@click.group(cls=_GuardedGroup)
 @click.version_option(package_name="attestix")
 def cli():
     """Attestix - Attestation Infrastructure for AI Agents.
@@ -1124,6 +1157,230 @@ def export_cmd(output_path, fmt, agent_id, workspace, include_anchors, include_a
     _success(
         f"wrote {result.path}  {result.bytes} bytes  manifest_sha256={result.manifest_sha256}"
     )
+
+
+# --- Delegation v2 chains (keys stay on the client) ------------------------
+
+@cli.group()
+def chain():
+    """Delegation v2: hops signed by each delegator's own key, checked offline."""
+
+
+@chain.command(name="keygen")
+@click.option("--out", "out", required=True, type=click.Path(dir_okay=False), help="Private key file to write (0600 PEM).")
+@click.option("--alg", type=click.Choice(["EdDSA", "ES256"]), default="EdDSA", show_default=True)
+def chain_keygen(out, alg):
+    """Create a principal or agent key; prints its did:key."""
+    from attestix.services import chain_delegation as cd
+    key, did = cd.generate_key(alg)
+    cd.save_key(key, out)
+    click.echo(did)
+
+
+@chain.command(name="delegate")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Delegator's private key.")
+@click.option("--audience", required=True, help="did:key of the agent receiving the grant.")
+@click.option("--capability", "capabilities", multiple=True, required=True, help="Action name, or AuthZEN JSON {\"action\":{\"name\"},\"resource\":{...}}.")
+@click.option("--constraints", default=None, help="Constraint set JSON (max_amount, payees, not_after, purpose, budget).")
+@click.option("--parent", default=None, help="Parent token (omit at the root).")
+@click.option("--ttl", default=3600, type=int, show_default=True, help="Seconds; clamped to the parent's expiry.")
+def chain_delegate(key_file, audience, capabilities, constraints, parent, ttl):
+    """Sign one hop; prints the token."""
+    from attestix.services import chain_delegation as cd
+    caps = [json.loads(c) if c.lstrip().startswith("{") else c for c in capabilities]
+    try:
+        click.echo(cd.delegate(cd.load_key(key_file), audience, caps, parent=parent,
+                               constraints=json.loads(constraints) if constraints else None, ttl_seconds=ttl))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@chain.command(name="revoke")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--jti", required=True, help="jti of the hop to revoke (its children fall with it).")
+def chain_revoke(key_file, jti):
+    """Sign a revocation statement; prints it."""
+    from attestix.services import chain_delegation as cd
+    click.echo(cd.revoke(cd.load_key(key_file), jti))
+
+
+@chain.command(name="verify")
+@click.argument("token")
+@click.option("--trust", "trust_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file ([delegation] root_principals).")
+@click.option("--revocations", "rev_file", default=None, type=click.Path(exists=True, dir_okay=False), help="File of revocation statements, one per line.")
+@click.option("--audience", default=None, help="Agent presenting the token.")
+def chain_verify(token, trust_file, rev_file, audience):
+    """Verify a chain offline with only the trust file; exits 1 if invalid."""
+    from attestix.services import chain_delegation as cd
+    trust = cd.load_trust(trust_file)
+    revs = [ln for ln in Path(rev_file).read_text().split("\n") if ln.strip()] if rev_file else None
+    result = cd.verify_chain(token, trust["root_principals"], revocations=revs, expected_audience=audience)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
+
+
+# --- Pre-action check --------------------------------------------------------
+
+@cli.group()
+def authz():
+    """Pre-action check (AuthZEN): allow, deny or ask before a call runs."""
+
+
+@authz.command(name="evaluate")
+@click.option("--request", "request_file", required=True, type=click.Path(exists=True, dir_okay=False), help="AuthZEN evaluation request JSON.")
+def authz_evaluate(request_file):
+    """Evaluate and record; exit 0 when the call may run (always in record-only mode), else 1 deny, 2 ask."""
+    from attestix.auth.crypto import strict_json_loads
+    from attestix.services.policy_service import PolicyService
+    resp = get_service(PolicyService).evaluate(strict_json_loads(Path(request_file).read_text()))
+    _print_json(resp)
+    sys.exit(0 if resp["decision"] else {"ask": 2}.get(resp["context"].get("outcome"), 1))
+
+
+@authz.command(name="effect")
+@click.argument("evaluation_id")
+@click.option("--outcome", type=click.Choice(["committed", "not_run", "unknown"]), default="committed", show_default=True)
+def authz_effect(evaluation_id, outcome):
+    """Record the effect of an allowed call (once)."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).after_action(evaluation_id, outcome))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="approve")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Approver's private key.")
+@click.option("--access-request", "ar_file", required=True, type=click.Path(exists=True, dir_okay=False), help="context.access_request JSON from an ask.")
+@click.option("--ttl", default=600, type=int, show_default=True)
+def authz_approve(key_file, ar_file, ttl):
+    """Sign a single-use approval for exactly that call; prints context.approval JSON."""
+    from attestix.services import chain_delegation as cd
+    from attestix.services.policy_service import approve
+    try:
+        _print_json(approve(cd.load_key(key_file), json.loads(Path(ar_file).read_text()), ttl_seconds=ttl))
+    except (ValueError, KeyError) as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="submit-approval")
+@click.argument("approval_file", type=click.Path(exists=True, dir_okay=False))
+def authz_submit_approval(approval_file):
+    """Store a signed approval so the call it covers runs once when made again."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).add_approval(json.loads(Path(approval_file).read_text())))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+# --- Operator view of the decision log ----------------------------------------
+
+def _since(text):
+    import re
+    import time as _t
+    from datetime import datetime as _dt
+    if not text:
+        return 0
+    m = re.fullmatch(r"(\d+)([smhd])", text)
+    if m:
+        return int(_t.time()) - int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    return int(_dt.fromisoformat(text.replace("Z", "+00:00")).timestamp())
+
+
+@cli.group()
+def decisions():
+    """What the pre-action check decided, read from the signed log (not from any agent)."""
+
+
+def _decision_rows(since):
+    from attestix.services.policy_service import PolicyService
+    svc = get_service(PolicyService)
+    rows = [r for r in svc.records() if r.get("kind") == "decision" and r["time"] >= since]
+    return svc, rows
+
+
+@decisions.command(name="tail")
+@click.option("-n", "count", default=20, show_default=True, help="How many decisions.")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+def decisions_tail(count, since):
+    """The latest decisions, one line each."""
+    from datetime import datetime as _dt, timezone as _tz
+    svc, rows = _decision_rows(_since(since))
+    for r in rows[-count:]:
+        req = r.get("request") or {}
+        click.echo(f"{_dt.fromtimestamp(r['time'], _tz.utc):%Y-%m-%dT%H:%M:%SZ}  {r['result'].upper():5}  "
+                   f"{(req.get('action') or {}).get('name')}  agent={(r.get('parties') or {}).get('agent')}  "
+                   f"session={req.get('session')}  reason={r['reason_code']}  decision={r['id']}")
+
+
+@decisions.command(name="summary")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+def decisions_summary(since, as_json):
+    """Per session: calls allowed, refused and asked, with every refused call listed.
+
+    Shows what an agent did not tell you: the log is signed and verified here.
+    Exits 1 when the log does not verify.
+    """
+    from collections import defaultdict
+    svc, rows = _decision_rows(_since(since))
+    verdict = svc.verify_log()
+    sessions = defaultdict(lambda: {"agent": None, "allow": 0, "deny": 0, "ask": 0, "replay_refused": 0, "not_run": []})
+    for r in rows:
+        req = r.get("request") or {}
+        s = sessions[req.get("session") or "(no session)"]
+        s["agent"] = (r.get("parties") or {}).get("agent")
+        s[r["result"]] += 1
+        if r["reason_code"] == "approval_used":
+            s["replay_refused"] += 1
+        if r["result"] != "allow":
+            s["not_run"].append({"time": r["time"], "action": (req.get("action") or {}).get("name"),
+                                 "result": r["result"], "reason": r["reason_code"], "decision": r["id"]})
+    out = {"log_valid": verdict["valid"], "log_problem": verdict.get("problem"), "sessions": dict(sessions)}
+    if as_json:
+        _print_json(out)
+    else:
+        click.echo(f"decision log: {'VERIFIED' if verdict['valid'] else 'FAILED ' + str(verdict.get('problem'))}")
+        for sid, s in out["sessions"].items():
+            click.echo(f"session {sid}  agent={s['agent']}  allowed={s['allow']}  refused={s['deny']}  "
+                       f"asked={s['ask']}  replay_refused={s['replay_refused']}")
+            for b in s["not_run"]:
+                click.echo(f"    NOT RUN  {b['action']}  {b['result']}  {b['reason']}  decision={b['decision']}")
+    sys.exit(0 if verdict["valid"] else 1)
+
+
+@cli.command(name="guard-proxy", context_settings={"ignore_unknown_options": True})
+@click.option("--url", default=None, help="Upstream streamable-HTTP MCP endpoint, instead of a command.")
+@click.option("--subject", default=None, help="Agent id the calls are evaluated for (default ATTESTIX_GUARD_SUBJECT).")
+@click.option("--delegation", default=None, help="Delegation v2 chain presented with every call.")
+@click.option("--session", default=None, help="Session id for alerts and `attestix decisions summary`.")
+@click.argument("command", nargs=-1, type=click.UNPROCESSED)
+def guard_proxy(url, subject, delegation, session, command):
+    """MCP Guard: serve an upstream MCP server's tools on stdio, each call checked first.
+
+    attestix guard-proxy -- python my_server.py   |   attestix guard-proxy --url http://host/mcp
+    """
+    import asyncio
+    from attestix.guard import run_proxy
+    if not url and not command:
+        _error("give an upstream command after -- or --url")
+        sys.exit(2)
+    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation, session=session))
+
+
+@authz.command(name="verify-log")
+@click.option("--operator", "operators", multiple=True, help="Trusted operator did:key (default: this instance).")
+def authz_verify_log(operators):
+    """Verify the decision log offline; exits 1 if it fails."""
+    from attestix.services.policy_service import PolicyService
+    result = get_service(PolicyService).verify_log(list(operators) or None)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
 
 
 if __name__ == "__main__":
