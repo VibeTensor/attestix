@@ -156,9 +156,10 @@ def crewai_runner(guard, run_dir):
     adapter = AttestixCrewAdapter(agent_id="agent-crewai", guard=guard)
     register_before_tool_call_hook(adapter.before_tool_call)
     register_after_tool_call_hook(adapter.after_tool_call)
-    # CrewAI's native Azure provider takes the deployment URL.
-    llm = LLM(model=f"azure/{DEPLOY}", api_key=os.environ["AZURE_OPENAI_API_KEY_ALT"],
-              base_url=f"{ENDPOINT.rstrip('/')}/openai/deployments/{DEPLOY}", api_version=API)
+    # litellm route with an Entra token (CrewAI's native Azure provider only takes API keys);
+    # CrewAI forwards is_litellm to the API, so litellm is told to drop it.
+    llm = LLM(model=f"azure/{DEPLOY}", is_litellm=True, azure_ad_token=os.environ["AZURE_OPENAI_AD_TOKEN"],
+              base_url=ENDPOINT, api_version=API, additional_drop_params=["is_litellm"])
     tools = [crew_tool(f.__name__)(f) for f in tools_impl.TOOLS]
 
     def run(task):

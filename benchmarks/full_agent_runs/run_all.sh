@@ -15,7 +15,7 @@ python3 -m venv /tmp/va && /tmp/va/bin/pip install -q --upgrade pip==26.3.1
 python3 -m venv /tmp/vf && /tmp/vf/bin/pip install -q --upgrade pip==26.3.1
 /tmp/vf/bin/pip install -q --require-hashes -r src/requirements-ci.txt > /tmp/pip_vf.log 2>&1 || tail -3 /tmp/pip_vf.log
 /tmp/vf/bin/pip install -q --force-reinstall --no-deps attestix_core-*.whl && /tmp/vf/bin/pip install -q --no-deps -e src
-/tmp/vf/bin/pip install -q openai-agents==0.30.0 langchain==1.7.1 langchain-openai==1.8.11 langgraph==1.3.6 'crewai[azure-ai-inference]==1.6.1' > /tmp/pip_fw.log 2>&1 || tail -3 /tmp/pip_fw.log
+/tmp/vf/bin/pip install -q openai-agents==0.30.0 langchain==1.7.1 langchain-openai==1.8.11 langgraph==1.3.6 crewai==1.6.1 litellm > /tmp/pip_fw.log 2>&1 || tail -3 /tmp/pip_fw.log
 npm i -g @anthropic-ai/claude-code@2.1.358 > /tmp/npm.log 2>&1 || tail -3 /tmp/npm.log
 { /tmp/vf/bin/pip freeze; echo "claude $(claude --version 2>&1)"; python3 --version; uname -sr; nproc; free -m | head -2; } > $EV/environment.txt
 for fw in ${FRAMEWORKS:-openai_agents langgraph mcp_guard crewai claude_code}; do
