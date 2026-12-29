@@ -13,6 +13,7 @@ from attestix.config import storage_transactional
 
 import json
 import logging
+import re
 import secrets
 import time
 import uuid
@@ -83,6 +84,142 @@ def uses_status_list(credential: dict) -> bool:
     """Whether the credential's status is a bit in a signed list (and so is signed itself)."""
     status = credential.get("credentialStatus")
     return isinstance(status, dict) and status.get("type") in LIST_ENTRY_TYPES
+
+
+def _vc2_data_integrity(credential: dict) -> bool:
+    """A VC 2.0 credential with no status entry and a Data Integrity proof (signed whole)."""
+    context = credential.get("@context")
+    first = context[0] if isinstance(context, list) and context else context
+    proof = credential.get("proof")
+    return (first == VC2_CONTEXT[0] and "credentialStatus" not in credential
+            and isinstance(proof, dict) and proof.get("type") == "DataIntegrityProof")
+
+
+# Top-level terms of the VC 2.0 base context; all are @protected there.
+_BASE_TERMS = frozenset((
+    "BitstringStatusList BitstringStatusListCredential BitstringStatusListEntry DataIntegrityProof "
+    "EnvelopedVerifiableCredential EnvelopedVerifiablePresentation JsonSchema JsonSchemaCredential "
+    "VerifiableCredential VerifiablePresentation _sd _sd_alg aud cnf description digestMultibase "
+    "digestSRI exp iat id iss jku kid mediaType name nbf sub type x5u"
+).split())
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
+_DATETIME_STAMP = re.compile(r"-?\d{4,}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+_SRI = re.compile(r"sha(256|384|512)-[A-Za-z0-9+/]+={0,2}")
+_MULTIBASE = re.compile(r"u[A-Za-z0-9_-]+|z[1-9A-HJ-NP-Za-km-z]+")
+_MISSING = object()
+_TYPED_ENTRIES = ("credentialStatus", "credentialSchema", "refreshService", "termsOfUse", "evidence")
+
+
+def _is_url(value) -> bool:
+    return isinstance(value, str) and bool(_URL.fullmatch(value))
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+def _language_value_ok(value) -> bool:
+    """A string, a language value object (11.1), or a non-empty list of these."""
+    def one(v):
+        return isinstance(v, str) or (
+            isinstance(v, dict) and isinstance(v.get("@value"), str)
+            and v.keys() <= {"@value", "@language", "@direction"})
+    if isinstance(value, list):
+        return bool(value) and all(one(v) for v in value)
+    return one(value)
+
+
+def _vc2_data_model_errors(credential: dict) -> List[str]:
+    """VC Data Model 2.0 checks that need no network and no JSON-LD processor.
+
+    ponytail: context terms are checked syntactically (protected-term
+    redefinition, unmapped types under a null @vocab); a JSON-LD expansion and
+    a fetch of relatedResource digests are 0.7.0.
+    """
+    errors = []
+    context = _as_list(credential.get("@context"))
+    if not context or context[0] != VC2_CONTEXT[0]:
+        errors.append(f"@context must start with {VC2_CONTEXT[0]}")
+    defined, protected, vocab_null, remote = {}, set(_BASE_TERMS), False, False
+    for item in context[1:]:
+        if isinstance(item, str):
+            remote = True
+            if not _is_url(item):
+                errors.append(f"@context entry {item!r} is not a URL")
+            continue
+        if not isinstance(item, dict):
+            errors.append("@context entries must be URLs or objects")
+            continue
+        vocab_null = vocab_null or ("@vocab" in item and item["@vocab"] is None)
+        for term, definition in item.items():
+            if term.startswith("@"):
+                continue
+            iri = definition.get("@id") if isinstance(definition, dict) else definition
+            if isinstance(iri, str) and re.search(r"\s", iri):
+                errors.append(f"@context maps {term!r} to an invalid IRI")
+            if term in protected and defined.get(term, _MISSING) != definition:
+                errors.append(f"@context redefines the protected term {term!r}")
+            if item.get("@protected") is True:
+                protected.add(term)
+            defined[term] = definition
+
+    types = _as_list(credential.get("type"))
+    if "VerifiableCredential" not in types:
+        errors.append("type must include VerifiableCredential")
+    elif vocab_null and not remote:
+        unmapped = [t for t in types if isinstance(t, str) and ":" not in t
+                    and t not in _BASE_TERMS and t not in defined]
+        if unmapped:
+            errors.append(f"type terms {unmapped} are not defined by @context")
+
+    if "id" in credential and not _is_url(credential["id"]):
+        errors.append("id must be a single URL")
+    issuer = credential.get("issuer")
+    if not _is_url(issuer.get("id") if isinstance(issuer, dict) else issuer):
+        errors.append("issuer must be a URL or an object whose id is a URL")
+    for owner, where in ((credential, ""), (issuer if isinstance(issuer, dict) else {}, "issuer.")):
+        for key in ("name", "description"):
+            if key in owner and not _language_value_ok(owner[key]):
+                errors.append(f"{where}{key} must be a string or a language value object")
+
+    subjects = _as_list(credential.get("credentialSubject"))
+    if not subjects or not all(isinstance(s, dict) and s for s in subjects):
+        errors.append("credentialSubject must be one or more non-empty objects")
+    # ponytail: subject ids need only be single strings, as Attestix issues to bare agent ids.
+    elif any("id" in s and not isinstance(s["id"], str) for s in subjects):
+        errors.append("credentialSubject.id must be a single identifier")
+
+    for key in ("validFrom", "validUntil"):
+        if key in credential and not (isinstance(credential[key], str)
+                                      and _DATETIME_STAMP.fullmatch(credential[key])):
+            errors.append(f"{key} must be an XML Schema dateTimeStamp")
+
+    for key in _TYPED_ENTRIES:
+        if key not in credential:
+            continue
+        for entry in _as_list(credential[key]):
+            entry_types = _as_list(entry.get("type")) if isinstance(entry, dict) else []
+            if not entry_types or not all(isinstance(t, str) and t for t in entry_types):
+                errors.append(f"every {key} entry must be an object with a type")
+            elif ("id" in entry or key == "credentialSchema") and not _is_url(entry.get("id")):
+                errors.append(f"{key}.id must be a single URL")
+
+    if "relatedResource" in credential:
+        resources = _as_list(credential["relatedResource"])
+        ids = [r.get("id") for r in resources if isinstance(r, dict)]
+        if len(ids) != len(resources) or not all(_is_url(i) for i in ids):
+            errors.append("relatedResource entries must be objects with a URL id")
+        elif len(set(ids)) != len(ids):
+            errors.append("relatedResource ids must be unique")
+        for r in resources if len(ids) == len(resources) else []:
+            sri, multibase = r.get("digestSRI"), r.get("digestMultibase")
+            if sri is None and multibase is None:
+                errors.append("relatedResource needs digestSRI or digestMultibase")
+            if sri is not None and not (isinstance(sri, str) and _SRI.fullmatch(sri)):
+                errors.append("relatedResource.digestSRI is malformed")
+            if multibase is not None and not (isinstance(multibase, str) and _MULTIBASE.fullmatch(multibase)):
+                errors.append("relatedResource.digestMultibase is malformed")
+    return errors
 
 
 def _utc(text: str) -> datetime:
@@ -579,12 +716,17 @@ class CredentialService:
             checks = {}
 
             # Check VP structure
-            vp_types = presentation.get("type", [])
-            if "VerifiablePresentation" not in vp_types:
+            # type and holder may each be a single value or a list/object (VC 2.0 4.13).
+            if "VerifiablePresentation" not in _as_list(presentation.get("type")):
                 return {"valid": False, "reason": "Not a VerifiablePresentation"}
+            context = _as_list(presentation.get("@context"))
+            if (context[0] not in (VC_CONTEXT[0], VC2_CONTEXT[0])
+                    or not all(_is_url(c) or isinstance(c, dict) for c in context[1:])):
+                return {"valid": False, "reason": "@context must start with a VC base context"}
 
             checks["structure_valid"] = True
             holder = presentation.get("holder", "")
+            holder_id = holder.get("id", "") if isinstance(holder, dict) else holder
 
             # Verify VP proof/signature
             proof = presentation.get("proof", {})
@@ -624,20 +766,23 @@ class CredentialService:
             )
 
             # Verify each contained credential
-            credentials = presentation.get("verifiableCredential", [])
+            credentials = _as_list(presentation.get("verifiableCredential", []))
             checks["credential_count"] = len(credentials)
             # Nothing to check is not a pass.
             checks["credentials_valid"] = bool(credentials)
 
-            for i, cred in enumerate(credentials):
+            for cred in credentials:
+                if not isinstance(cred, dict):
+                    checks["credentials_valid"] = False
+                    continue
                 # Reuse the complete verifier so bundling cannot bypass expiry
                 # or local revocation checks while retaining issuer key binding.
                 if not self.verify_credential_external(cred).get("valid", False):
                     checks["credentials_valid"] = False
 
                 # Check credential subject matches holder
-                subject = cred.get("credentialSubject", {}).get("id")
-                if subject != holder:
+                subjects = _as_list(cred.get("credentialSubject"))
+                if holder_id not in [s.get("id") for s in subjects if isinstance(s, dict)]:
                     checks["holder_matches_subjects"] = False
 
             if "holder_matches_subjects" not in checks:
@@ -682,7 +827,8 @@ class CredentialService:
         fetched over the network.
         """
         try:
-            if isinstance(credential, dict) and uses_status_list(credential):
+            if isinstance(credential, dict) and (uses_status_list(credential)
+                                                 or _vc2_data_integrity(credential)):
                 pin = {k: v for k, v in (("trustedRootIssuer", trusted_root_issuer),
                                          ("trustedRootStatusList", trusted_root_status_list)) if v}
                 return self._verify_listed(
@@ -758,6 +904,9 @@ class CredentialService:
         """Sign the whole document (``credentialStatus`` included) and add the proof."""
         if not _exact_integers(document):
             raise ValueError("VC 2.0 refuses integers outside +/-(2^53-1) (I-JSON)")
+        errors = _vc2_data_model_errors(document)
+        if errors:
+            raise ValueError("not a VC 2.0 data model credential: " + "; ".join(errors))
         vc = _vc()
         if proof_type == EDDSA_JCS_2022:
             proof = {"type": "DataIntegrityProof", "cryptosuite": EDDSA_JCS_2022}
@@ -886,7 +1035,7 @@ class CredentialService:
 
     def _verify_listed(self, credential: dict, status_lists: dict, did_documents: dict,
                        list_issuers: dict, pin: Optional[dict] = None) -> dict:
-        """Verify a credential signed whole, and its bit in a signed status list."""
+        """Verify a credential signed whole, and its bit in a signed status list if it names one."""
         vc = _vc()
         checks = {"structure_valid": "VerifiableCredential" in credential.get("type", [])}
         cred_id = credential.get("id")
@@ -903,6 +1052,9 @@ class CredentialService:
             checks["signature_valid"] = False
         # attestix-core 0.1.1 and older verify such integers ambiguously: refuse here too.
         checks["integers_in_range"] = _exact_integers(credential)
+        entry = credential.get("credentialStatus")
+        if entry is None:
+            checks["data_model_valid"] = not _vc2_data_model_errors(credential)
 
         now = datetime.now(timezone.utc)
         until = credential.get("validUntil", credential.get("expirationDate"))
@@ -910,7 +1062,8 @@ class CredentialService:
         # Same 60 s tolerance as every other not-before check (0.5.2, A6).
         checks["not_before"] = not_before_ok(credential)
 
-        url = credential["credentialStatus"].get("statusListCredential")
+        # No status entry: revocation is "unknown", as when no list was supplied.
+        url = entry.get("statusListCredential") if entry is not None else None
         lists = dict(status_lists)
         # Only the issuing instance may answer from its own list; a verifier that
         # merely shares the URL (e.g. the default) has no say over the bit.
