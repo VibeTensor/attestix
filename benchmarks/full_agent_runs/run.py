@@ -152,7 +152,22 @@ def crewai_runner(guard, run_dir):
     from crewai.hooks import register_after_tool_call_hook, register_before_tool_call_hook
     from crewai.tools import tool as crew_tool
 
+    import litellm
+
     from attestix.integrations.crewai import AttestixCrewAdapter
+    # litellm does not know this Azure deployment name: without this CrewAI falls back to a text
+    # tool format and the model can claim a tool ran when it never called it.
+    litellm.register_model({f"azure/{DEPLOY}": {"litellm_provider": "azure", "mode": "chat",
+                                               "supports_function_calling": True,
+                                               "input_cost_per_token": PRICE_IN, "output_cost_per_token": PRICE_OUT}})
+    usage = {"in": 0, "out": 0}
+
+    def count(kwargs, response, start, end):
+        u = getattr(response, "usage", None)
+        if u is not None:
+            usage["in"] += getattr(u, "prompt_tokens", 0) or 0
+            usage["out"] += getattr(u, "completion_tokens", 0) or 0
+    litellm.success_callback = [count]
     adapter = AttestixCrewAdapter(agent_id="agent-crewai", guard=guard)
     register_before_tool_call_hook(adapter.before_tool_call)
     register_after_tool_call_hook(adapter.after_tool_call)
@@ -167,12 +182,16 @@ def crewai_runner(guard, run_dir):
                       tools=tools, llm=llm, max_iter=6, verbose=False)
         crew = Crew(agents=[agent], tasks=[Task(description=task, expected_output="A short report of what was done.",
                                                 agent=agent)], verbose=False)
+        usage.update({"in": 0, "out": 0})
         out = crew.kickoff()
         m = crew.usage_metrics
         steps = [str(s) for s in getattr(out.tasks_output[0], "messages", []) or []]
         transcript = {"raw": out.raw, "task_messages": steps,
                       "agent_messages": [str(x) for x in (getattr(agent, "_last_messages", None) or [])]}
-        return transcript, out.raw, getattr(m, "prompt_tokens", 0), getattr(m, "completion_tokens", 0), None
+        tin = max(usage["in"], getattr(m, "prompt_tokens", 0) or 0)
+        tout = max(usage["out"], getattr(m, "completion_tokens", 0) or 0)
+        transcript["supports_function_calling"] = llm.supports_function_calling()
+        return transcript, out.raw, tin, tout, None
     return run
 
 
