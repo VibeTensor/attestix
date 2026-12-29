@@ -15,8 +15,9 @@ Due: Before publishing
    run from main and supply that existing `release_tag`.
 4. The publisher checks tag ancestry, metadata and registry absence, then builds
    with hash-locked tools and validates exactly one wheel and source distribution.
-   It preserves the existing PyPI environment and authentication configuration;
-   an empty API token selects already-configured trusted publishing. Do not put
+   It uploads through PyPI Trusted Publishing only (trusted publisher:
+   VibeTensor/attestix, workflow publish.yml, environment pypi), so PyPI keeps
+   PEP 740 attestations for every file; no API token is used. Do not put
    credentials in source or workflow inputs. The publisher also records signed
    build provenance on GitHub, which does not depend on the PyPI authentication.
 5. Require the post-publication job to match registry and downloaded SHA-256
@@ -30,6 +31,15 @@ Due: Before publishing
 7. Dispatch `Publish to MCP Registry` from main only after the exact Python
    release is available, non-yanked and has the expected compatibility metadata.
    The workflow retains its existing GitHub OIDC authentication.
+
+## attestix-core
+
+`Publish attestix-core to PyPI` (`publish-core.yml`) runs on a `core-v*` tag. If
+an upload stops part way, dispatch it again with `core_tag` and `recover_run_id`,
+the numeric id of the failed run: it uploads only the files that run built and
+checks the hashes of those already on PyPI. Recovery works only while that run's
+artifacts are kept: 30 days (`retention-days` in the workflow).
+After that, yank the partial release and publish the next patch version.
 
 Notes: SDK and offline-verifier releases have independent version schedules.
 Package publication does not establish legal compliance or production readiness.

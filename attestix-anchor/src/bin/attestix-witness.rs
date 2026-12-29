@@ -30,14 +30,16 @@ fn main() {
             let (Some(path), Some(name)) = (args.get(1), args.get(2)) else { die("usage: keygen KEYFILE NAME") };
             let mut seed = [0u8; 32];
             getrandom::getrandom(&mut seed).unwrap_or_else(|_| die("no OS randomness"));
-            let svc = WitnessService::new(seed, name, vec![], "/dev/null", "/dev/null").unwrap_or_else(|e| die(&e));
+            // No state file is read: on Linux /dev/null reads as empty, which a
+            // serving witness must refuse as corrupt.
+            let vkey = WitnessService::verifier_key(seed, name).unwrap_or_else(|e| die(&e));
             let mut o = std::fs::OpenOptions::new();
             o.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
             let mut f = o.open(path).unwrap_or_else(|_| die("cannot create key file (exists?)"));
             std::io::Write::write_all(&mut f, hex::encode(seed).as_bytes()).unwrap_or_else(|_| die("cannot write key file"));
-            println!("{}", svc.vkey());
+            println!("{vkey}");
         }
         Some("serve") => {
             let need = |k: &str| opt(k).unwrap_or_else(|| die(&format!("{k} is required")));

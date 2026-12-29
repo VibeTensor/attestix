@@ -29,7 +29,7 @@ from typing import Callable, List, Optional, Union
 import attestix_core
 
 from attestix.audit import checkpoint as cp
-from attestix.audit.events import GENESIS_HASH, AuditEvent, verify_chain
+from attestix.audit.events import ERASURE_ACTION, GENESIS_HASH, AuditEvent, compute_change_digest, verify_chain
 from attestix.config import storage_transaction
 from attestix.storage import Repository, default_repository
 from attestix.storage.repository import DEFAULT_TENANT
@@ -230,12 +230,19 @@ class AuditEventEmitter:
         tenant_id: str = DEFAULT_TENANT,
         external_checkpoint: Optional[Union[dict, str]] = None,
         signer_did: Optional[str] = None,
+        require_bound_erasure: bool = False,
     ) -> dict:
         """Verify the tenant's event chain and its signed checkpoint.
 
         ``external_checkpoint`` (dict or JSON text) is a copy kept off this host;
         it catches a chain cut back together with its stored checkpoint. Chains
         written before checkpoints existed report status ``none``.
+
+        An erased event (links only) is bound when a later erasure record, covered
+        by the verified checkpoint, pins its id. ``erased_unbound`` counts the rest
+        (stubs written by 0.6.0, or made by hand); ``require_bound_erasure`` makes
+        them a problem. Erased events on a chain without a checkpoint are a
+        problem: the checkpoint may have been removed.
         """
         # Verify what is on disk, not a cached copy (an out-of-band edit must show).
         getattr(self._repo, "invalidate", lambda _c: None)(AUDIT_COLLECTION)
@@ -251,5 +258,22 @@ class AuditEventEmitter:
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"
                 problems.append(f"{label} {report['status'].upper()}: {report['detail']}")
+        stubs = [r for r in records if r.get("erased")]
+        signed = (result["checkpoint"].get("tree_size") or 0) if result["checkpoint"]["status"] == "verified" else 0
+        bound = set()
+        for i, r in enumerate(records):
+            if r.get("erased") or r.get("action") != ERASURE_ACTION:
+                continue
+            ids = sorted(s.get("event_id") for s in stubs if s.get("erased_by") == r.get("target_id"))
+            if compute_change_digest(None, {"erased": ids}) != r.get("change_digest"):
+                problems.append(f"Erasure record {r.get('event_id')} does not match the events it erased")
+            elif i < signed:
+                bound.add(r.get("target_id"))
+        unbound = sum(1 for s in stubs if s.get("erased_by") not in bound)
+        if stubs and result["checkpoint"]["status"] == "none":
+            problems.append(f"Checkpoint NONE on a chain with {len(stubs)} erased events: "
+                            "a removed checkpoint cannot be ruled out")
+        elif unbound and require_bound_erasure:
+            problems.append(f"{unbound} erased events are not bound to an erasure record")
         return {"valid": not problems, "events_checked": len(records),
-                "erased_events": chain.erased_events, "problems": problems, **result}
+                "erased_events": chain.erased_events, "erased_unbound": unbound, "problems": problems, **result}

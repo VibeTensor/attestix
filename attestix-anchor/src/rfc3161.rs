@@ -522,4 +522,89 @@ mod tests {
         let r = check_token(b"\x30\x00", &[0; 32], &[1], None);
         assert!(matches!(r, Err((Status::Invalid, _))));
     }
+
+    // Fixed token from the repo's own test TSA, so these run without infra:
+    // tests/infra/gen_certs.py, then request(fixture_root(), NONCE) POSTed to
+    // tests/infra/tsa_server.py /good, token taken with `openssl ts -reply
+    // -token_out`; the root is that run's ca.crt. The chain is checked at the
+    // token's genTime, not now, so the fixture does not expire.
+    const TOKEN: &[u8] = include_bytes!("../tests/fixtures/rfc3161_token.der");
+    const ROOT_PEM: &str = include_str!("../tests/fixtures/rfc3161_root.pem");
+    const NONCE: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
+    fn fixture_root() -> [u8; 32] {
+        sha2::Sha256::digest(b"attestix rfc3161 fixture").into()
+    }
+
+    fn check(token: &[u8], root: &[u8; 32]) -> Result<Checked, Fail> {
+        check_token(token, root, &NONCE, Some(&pem_certs(ROOT_PEM).unwrap()))
+    }
+
+    fn refused(token: &[u8], root: &[u8; 32], why: &str) {
+        match check(token, root) {
+            Err((Status::Invalid, m)) => assert!(m.contains(why), "{m}"),
+            Err((s, m)) => panic!("{s:?} {m}, want Invalid: {why}"),
+            Ok(_) => panic!("accepted, want refusal: {why}"),
+        }
+    }
+
+    /// TOKEN with `f` applied to the first occurrence of `part`.
+    fn tampered(part: &[u8], f: impl FnOnce(&mut [u8])) -> Vec<u8> {
+        let mut t = TOKEN.to_vec();
+        let i = t.windows(part.len()).position(|w| w == part).unwrap();
+        f(&mut t[i..i + part.len()]);
+        t
+    }
+
+    fn signed_data() -> SignedData {
+        ContentInfo::from_der(TOKEN)
+            .unwrap()
+            .content
+            .decode_as()
+            .unwrap()
+    }
+
+    #[test]
+    fn fixture_token_verifies() {
+        let c = check(TOKEN, &fixture_root()).map_err(|(_, m)| m).unwrap();
+        assert_eq!(c.policy, "1.2.3.4.1");
+        assert!(
+            c.subject.contains("Attestix Test TSA (tsa)"),
+            "{}",
+            c.subject
+        );
+    }
+
+    #[test]
+    fn fixture_token_refuses_other_digest() {
+        let mut other = fixture_root();
+        other[0] ^= 1;
+        refused(TOKEN, &other, "imprint is not this root");
+    }
+
+    #[test]
+    fn fixture_token_refuses_changed_tstinfo() {
+        // One genTime digit changed inside the eContent; signed attrs (messageDigest) kept.
+        let sd = signed_data();
+        let e = sd.encap_content_info.econtent.unwrap();
+        let tst = TstInfo::from_der(e.decode_as::<OctetString>().unwrap().as_bytes()).unwrap();
+        let gen = tst.gen_time.to_der().unwrap();
+        let t = tampered(&gen, |b| b[b.len() - 2] ^= 1);
+        refused(&t, &fixture_root(), "messageDigest does not match");
+    }
+
+    #[test]
+    fn fixture_token_refuses_bad_signature() {
+        let sd = signed_data();
+        let sig = sd
+            .signer_infos
+            .0
+            .iter()
+            .next()
+            .unwrap()
+            .signature
+            .as_bytes();
+        let t = tampered(sig, |b| *b.last_mut().unwrap() ^= 1);
+        refused(&t, &fixture_root(), "signature does not verify");
+    }
 }

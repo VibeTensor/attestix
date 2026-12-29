@@ -47,6 +47,8 @@ PUBLIC_FIELDS = ("log_id", "action_type", "human_override", "timestamp", "commit
                  "prev_hash", "chain_hash", "checkpoint_required", "logged_by")
 DISCLOSURE_TYPE = "attestix.disclosure/v1"
 EXPORT_TYPE = "attestix.redacted-log/v1"
+#: verify_redacted_export verdict for a complete, in-order export: row fields are not bound.
+COUNT_AND_ORDER = "count_and_order"
 ANCHOR_TYPE = "attestix.anchor/v1"
 _PAD = 512  # sealed payloads are padded to this, so their size says little
 
@@ -281,15 +283,28 @@ def redacted_export(entries: List[dict], checkpoint: Optional[dict], policy: Pri
 
 
 def verify_redacted_export(export: dict, signer_did: str) -> str:
-    """Checkpoint status of the exported leaves (``verified`` when complete and in order)."""
+    """Checkpoint status of the exported leaves: ``count_and_order`` when the
+    export is the whole checkpointed log, in order, never ``verified``.
+
+    Row fields (``action_type``, ``human_override``, ``timestamp``) are not
+    bound: ``chain_hash`` covers the whole entry, the export keeps only some
+    fields and coarsens timestamps, so a row cannot be recomputed. Prove one
+    row's contents with :func:`disclose`. ``missing`` when rows carry
+    ``checkpoint_required`` but the checkpoint is gone (the marker is itself an
+    unbound row field, so stripping it too still reads ``none``).
+    """
+    from attestix.audit.checkpoint import MISSING, NO_CHECKPOINT, VERIFIED, _required
+
     c = export.get("checkpoint")
     if c is None:
-        return "none"
+        return MISSING if _required(export.get("entries", [])) else NO_CHECKPOINT
     if [e.get("chain_hash") for e in export["entries"]] != export["leaves"]:
         return "mismatch"
     status, _, _ = attestix_core.check_checkpoint(
         json.dumps(c), _pk(signer_did), c.get("log_id", ""), [bytes.fromhex(h) for h in export["leaves"]])
-    return status
+    # ponytail: binding rows needs a per-row commitment to the omitted fields
+    # in the chained body (a log format change); until then, count and order only.
+    return COUNT_AND_ORDER if status == VERIFIED else status
 
 
 # --- anchoring --------------------------------------------------------------

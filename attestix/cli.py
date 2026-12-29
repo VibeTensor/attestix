@@ -270,20 +270,26 @@ def compliance(agent_id, create_profile, risk_category, provider_name, intended_
 @click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere (detects truncation even if the stored checkpoint was removed).")
 @click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
 @click.option("--export-redacted", "redacted_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write a redacted export (structure, commitments, chain hashes, checkpoint; no free text).")
-@click.option("--trust", "trust_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file for anchor receipts (default: [verify] trust_file in anchoring.toml).")
+@click.option("--trust", "trust_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file for anchor receipts; its [verify] table (policy, at_least, require, interval) sets the verify policy, and the data dir's [verify] is then ignored (default: [verify] trust_file in anchoring.toml).")
+@click.option("--policy", "policy_name", default=None, type=click.Choice(["any", "all"]), help="Verify policy: one verified receipt is enough (any) or all must verify (all).")
+@click.option("--at-least", "at_least", default=None, type=click.IntRange(min=0), help="At least N receipts must verify.")
+@click.option("--require", "require", multiple=True, help="Provider type or instance name that must verify (repeatable).")
+@click.option("--interval", "interval", default=None, help="Expected anchor interval (1h, 30m, 1d); anchoring older than twice this is STALE.")
 @click.option("--offline", is_flag=True, help="Verify anchor receipts without network access (EVM receipts report UNAVAILABLE).")
-@click.option("--require-anchor", is_flag=True, help="Exit 3 unless anchoring is VERIFIED under the verify policy.")
+@click.option("--require-anchor", is_flag=True, help="Exit 3 unless the newest anchor tick is VERIFIED under the verify policy.")
 @click.option("--strict", is_flag=True, help="Fail (exit 1) on any INVALID anchor receipt, even if another verifies.")
 @click.option("--json", "as_json", is_flag=True, help="Print the integrity and anchoring reports as JSON.")
-def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file, trust_file, offline, require_anchor, strict, as_json):
+def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_file, trust_file, policy_name, at_least,
+          require, interval, offline, require_anchor, strict, as_json):
     """Show audit trail for an agent.
 
     Displays the tamper-evident, hash-chained action log recorded
     under EU AI Act Article 12 automatic logging requirements, and checks
     it against its signed checkpoint, so removed newest entries are
     reported. A rollback of the log together with its stored checkpoint
-    still verifies; only a checkpoint kept off this host (--checkpoint) or
-    an anchor detects it.
+    still verifies; a checkpoint kept off this host (--checkpoint) shows it.
+    --require-anchor needs the newest anchor tick to have a receipt that
+    verifies under the verify policy.
     """
     svc = get_service(ProvenanceService)
     entries = svc.get_audit_trail(agent_id, action_type=action_type, limit=limit)
@@ -294,10 +300,18 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
     report = svc.verify_audit_trail(agent_id, external_checkpoint=external)
 
-    anchoring_report = _anchoring_report(svc, agent_id, trust_file, offline, strict)
+    overrides = {"policy": policy_name, "at_least": at_least, "require": list(require) or None, "interval": interval}
+    anchoring_report = _anchoring_report(svc, agent_id, trust_file, offline, strict, overrides)
     if as_json:
-        click.echo(json.dumps({"integrity": report, "anchoring": anchoring_report}, indent=2))
-        sys.exit(_audit_exit(report, anchoring_report, require_anchor, strict))
+        out = {"integrity": report, "anchoring": anchoring_report}
+        code = _audit_exit(report, anchoring_report, require_anchor, strict)
+        if (export_file or redacted_file) and report["valid"]:
+            # Same files as the text output; stdout stays one JSON document.
+            out["exports"] = _audit_exports(svc, agent_id, export_file, redacted_file)
+            if out["exports"].get("error"):
+                code = code or 1
+        click.echo(json.dumps(out, indent=2))
+        sys.exit(code)
 
     if not entries and report["valid"] and report["checkpoint"]["status"] == "none" and external is None:
         _warn(f"No audit entries found for {agent_id}")
@@ -348,46 +362,69 @@ def audit(agent_id, action_type, limit, checkpoint_file, export_file, redacted_f
     for i, line in enumerate(format_report(anchoring_report)):
         (_success if i == 0 and anchoring_report["state"] == "VERIFIED" else click.echo)(line)
 
-    if export_file:
-        latest = svc.latest_checkpoint(agent_id)
-        if latest is None:
-            _error("No checkpoint to export: this log has none yet.")
-        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+    exports = _audit_exports(svc, agent_id, export_file, redacted_file)
+    if exports.get("error"):
+        _error(exports["error"])
+    if exports.get("checkpoint"):
         click.echo(f"  Checkpoint written to {export_file}")
-    if redacted_file:
-        Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
+    if exports.get("redacted"):
         click.echo(f"  Redacted export written to {redacted_file}")
     code = _audit_exit(report, anchoring_report, require_anchor, strict)
     if code:
         sys.exit(code)
 
 
-def _anchoring_report(svc, agent_id, trust_file, offline, strict):
+def _audit_exports(svc, agent_id, export_file, redacted_file) -> dict:
+    """Write the requested export files; report what was written, or the error."""
+    done = {}
+    if export_file:
+        latest = svc.latest_checkpoint(agent_id)
+        if latest is None:
+            return {**done, "error": "No checkpoint to export: this log has none yet."}
+        Path(export_file).write_text(json.dumps(latest, indent=2), encoding="utf-8")
+        done["checkpoint"] = export_file
+    if redacted_file:
+        Path(redacted_file).write_text(json.dumps(svc.export_redacted(agent_id), indent=2), encoding="utf-8")
+        done["redacted"] = redacted_file
+    return done
+
+
+def _anchoring_report(svc, agent_id, trust_file, offline, strict, overrides=None):
     from attestix.audit import anchoring
 
+    # With --trust the verifier owns the policy: the data dir's [verify] is never read.
+    flags = {k: v for k, v in (overrides or {}).items() if v is not None}
     try:
         cfg = anchoring.load_config()
-        trust_path = trust_file or cfg.get("verify", {}).get("trust_file")
-        if trust_path and not trust_file:
-            trust_path = Path(cfg.get("_dir", ".")) / trust_path
-        trust = anchoring.load_trust(trust_path) if trust_path else {}
+        if trust_file:
+            trust = anchoring.load_trust(trust_file)
+            verify_cfg, interval, where = trust.get("verify", {}), "1h", f"trust file {trust_file}"
+        else:
+            verify_cfg = cfg.get("verify", {})
+            trust_path = verify_cfg.get("trust_file")
+            trust = anchoring.load_trust(Path(cfg.get("_dir", ".")) / trust_path) if trust_path else {}
+            interval = cfg.get("anchoring", {}).get("interval", "1h")
+            where = f"writer config {anchoring.config_path()} (not verifier-owned; pass --trust)"
+        verify_cfg = {**verify_cfg, **flags}
+        interval_s = anchoring.parse_interval(verify_cfg.get("interval", interval))
     except Exception as e:
         _error(f"Anchoring config or trust file: {e}")
-    verify_cfg = cfg.get("verify", {})
     policy = {k: verify_cfg[k] for k in ("policy", "at_least", "require") if k in verify_cfg}
     policy["strict"] = strict
-    return anchoring.audit_report(
-        load_provenance(), agent_id, svc._server_did, trust, offline, policy,
-        anchoring.parse_interval(cfg.get("anchoring", {}).get("interval", "1h")),
+    report = anchoring.audit_report(
+        load_provenance(), agent_id, svc._server_did, trust, offline, policy, interval_s,
         configured=bool(cfg.get("anchoring", {}).get("providers")),
         log_key=anchoring.log_vkey(svc._signer, cfg) if anchoring.native_available() else None)
+    report["policy_source"] = ", ".join([f"--{k.replace('_', '-')}" for k in flags] + [where])
+    return report
 
 
 def _audit_exit(report, anchoring_report, require_anchor, strict):
-    """1: integrity failure, or --strict with an invalid receipt; 3: --require-anchor unmet."""
+    """1: integrity failure, or --strict with an invalid receipt; 3: --require-anchor unmet
+    (anchoring not VERIFIED, or the newest tick not covered by a verifying receipt)."""
     if not report["valid"] or (strict and anchoring_report["state"] == "INVALID"):
         return 1
-    if require_anchor and anchoring_report["state"] != "VERIFIED":
+    if require_anchor and (anchoring_report["state"] != "VERIFIED" or not anchoring_report["newest_tick_verified"]):
         return 3
     return 0
 
@@ -395,19 +432,24 @@ def _audit_exit(report, anchoring_report, require_anchor, strict):
 @cli.command(name="audit-events")
 @click.option("--checkpoint", "checkpoint_file", default=None, type=click.Path(exists=True, dir_okay=False), help="Also verify against a checkpoint copy kept elsewhere.")
 @click.option("--export-checkpoint", "export_file", default=None, type=click.Path(dir_okay=False, writable=True), help="Write the latest signed checkpoint to this file, to keep a copy off this host.")
-def audit_events(checkpoint_file, export_file):
+@click.option("--strict", is_flag=True, help="Fail when an erased event is not bound to an erasure record.")
+def audit_events(checkpoint_file, export_file, strict):
     """Verify the structured audit event chain (audit.json) and its signed checkpoint."""
     from attestix.audit import AuditEventEmitter
 
     emitter = AuditEventEmitter()
     external = Path(checkpoint_file).read_text(encoding="utf-8") if checkpoint_file else None
-    report = emitter.verify(external_checkpoint=external)
+    report = emitter.verify(external_checkpoint=external, require_bound_erasure=strict)
     for problem in report["problems"]:
         click.echo(click.style(f"  {problem}", fg="red"))
     if not report["valid"]:
         click.echo(click.style("Audit event chain: BROKEN", fg="red"), err=True)
         sys.exit(1)
-    _success(f"Audit event chain: VERIFIED ({report['events_checked']} events)")
+    erased = f", {report['erased_events']} erased" if report["erased_events"] else ""
+    _success(f"Audit event chain: VERIFIED ({report['events_checked']} events{erased})")
+    if report["erased_unbound"]:
+        _warn(f"{report['erased_unbound']} erased events are not bound to an erasure record "
+              "(erased by 0.6.0, or edited by hand); --strict fails on them")
     for key, label in (("checkpoint", "Checkpoint"), ("external_checkpoint", "External checkpoint")):
         cp_report = report.get(key)
         if cp_report is None:

@@ -10,9 +10,9 @@
 use attestix_core::merkle;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ed25519_dalek::{Signature as EdSig, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature as EdSig, Signer as _, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
-use signed_note::{key_id, Note, NoteError, Signature, StandardVerifier, Verifier, VerifierList};
+use signed_note::{key_id, Note, NoteError, Signature, Verifier, VerifierList};
 use tlog_tiles::{check_record, check_tree, record_hash, Checkpoint, Hash};
 
 use crate::provider::Status;
@@ -79,9 +79,45 @@ impl Verifier for CosignatureVerifier {
             return false;
         }
         let ts = u64::from_be_bytes(sig[..8].try_into().unwrap());
-        EdSig::from_slice(&sig[8..])
-            .is_ok_and(|s| self.vk.verify(&cosigned_message(msg, ts), &s).is_ok())
+        EdSig::from_slice(&sig[8..]).is_ok_and(|s| {
+            self.vk
+                .verify_strict(&cosigned_message(msg, ts), &s)
+                .is_ok()
+        })
     }
+}
+
+/// Ed25519 log key verifier. signed_note's StandardVerifier checks with
+/// dalek's cofactorless `verify` and takes small-order keys; this one uses
+/// the attestix-core key policy and `verify_strict`.
+pub struct LogVerifier {
+    name: String,
+    id: u32,
+    vk: VerifyingKey,
+}
+
+impl Verifier for LogVerifier {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn key_id(&self) -> u32 {
+        self.id
+    }
+    fn verify(&self, msg: &[u8], sig: &[u8]) -> bool {
+        EdSig::from_slice(sig).is_ok_and(|s| self.vk.verify_strict(msg, &s).is_ok())
+    }
+}
+
+pub fn log_verifier(v: &str) -> Result<LogVerifier, String> {
+    let (name, id, alg, pk) = parse_vkey(v)?;
+    if alg != ALG_ED25519 {
+        return Err("log key is not an Ed25519 key".into());
+    }
+    Ok(LogVerifier {
+        name,
+        id,
+        vk: attestix_core::verify::ed25519_public_key(&pk).map_err(|e| format!("log key: {e}"))?,
+    })
 }
 
 pub fn cosignature_verifier(v: &str) -> Result<CosignatureVerifier, String> {
@@ -92,7 +128,8 @@ pub fn cosignature_verifier(v: &str) -> Result<CosignatureVerifier, String> {
     Ok(CosignatureVerifier {
         name,
         id,
-        vk: VerifyingKey::from_bytes(&pk).map_err(|_| "bad witness key")?,
+        vk: attestix_core::verify::ed25519_public_key(&pk)
+            .map_err(|e| format!("witness key: {e}"))?,
     })
 }
 
@@ -162,7 +199,7 @@ pub fn check(note: &str, log_vkeys: &[String]) -> Result<Parsed, Fail> {
     let (n, p) = parse(note)?;
     let vs: Vec<Box<dyn Verifier>> = log_vkeys
         .iter()
-        .filter_map(|v| StandardVerifier::new(v).ok())
+        .filter_map(|v| log_verifier(v).ok())
         .filter(|v| v.name() == p.origin)
         .map(|v| Box::new(v) as Box<dyn Verifier>)
         .collect();
@@ -344,5 +381,100 @@ mod tests {
         }
         assert!(parse_vkey("a+00000000+AQ==").is_err());
         assert!(parse_vkey(&format!("{wv}x")).is_err());
+    }
+
+    #[test]
+    fn weak_witness_keys_are_refused() {
+        let set: serde_json::Value = serde_json::from_str(include_str!(
+            "../../spec/verify/ed25519-policy/vectors.json"
+        ))
+        .unwrap();
+        let mut bad: Vec<[u8; 32]> = set["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["category"].as_str(),
+                    Some("small_order_A" | "small_order_A_and_R" | "non_canonical_A")
+                )
+            })
+            .map(|v| {
+                hex::decode(v["input"]["pubkey_hex"].as_str().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap()
+            })
+            .collect();
+        // y = p + 3: on the curve, not small-order, not the canonical encoding.
+        let mut y = [0xff; 32];
+        (y[0], y[31]) = (0xf0, 0x7f);
+        bad.push(y);
+        let accepted: Vec<String> = bad
+            .iter()
+            .filter(|pk| cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, pk)).is_ok())
+            .map(hex::encode)
+            .collect();
+        assert!(
+            accepted.is_empty(),
+            "weak witness keys accepted: {accepted:?}"
+        );
+        let honest = SigningKey::from_bytes(&[3u8; 32])
+            .verifying_key()
+            .to_bytes();
+        assert!(cosignature_verifier(&vkey("w.example", ALG_COSIGNATURE_V1, &honest)).is_ok());
+    }
+
+    /// The small_order_R case of spec/verify/ed25519-policy (speccheck 2)
+    /// under an honest key: R = identity, s = k * a, so [s]B - [k]A = R.
+    /// Cofactorless verify accepts it; verify_strict refuses the small-order R.
+    fn small_order_r_sig(key: &SigningKey, msg: &[u8]) -> EdSig {
+        use ed25519_dalek::Verifier as _;
+        use sha2::Sha512;
+        let vk = key.verifying_key();
+        let mut r = [0u8; 32];
+        r[0] = 1;
+        let h: [u8; 64] = Sha512::new()
+            .chain_update(r)
+            .chain_update(vk.to_bytes())
+            .chain_update(msg)
+            .finalize()
+            .into();
+        let s = curve25519_dalek::Scalar::from_bytes_mod_order_wide(&h) * key.to_scalar();
+        let sig = EdSig::from_bytes(&[r, s.to_bytes()].concat().try_into().unwrap());
+        assert!(vk.verify(msg, &sig).is_ok(), "dalek verify accepts it");
+        assert!(vk.verify_strict(msg, &sig).is_err());
+        sig
+    }
+
+    #[test]
+    fn small_order_r_cosignature_is_refused() {
+        let w = SigningKey::from_bytes(&[3u8; 32]);
+        let (text, ts) = (b"example.com/log\n7\nAAAA\n".as_slice(), 1_798_416_000u64);
+        let sig = small_order_r_sig(&w, &cosigned_message(text, ts));
+        let cosig = [ts.to_be_bytes().to_vec(), sig.to_bytes().to_vec()].concat();
+        let wv = vkey(
+            "witness.example",
+            ALG_COSIGNATURE_V1,
+            &w.verifying_key().to_bytes(),
+        );
+        assert!(
+            !cosignature_verifier(&wv).unwrap().verify(text, &cosig),
+            "small-order R cosignature accepted"
+        );
+    }
+
+    #[test]
+    fn small_order_r_log_signature_is_refused() {
+        let log = SigningKey::from_bytes(&[1u8; 32]);
+        let pk = log.verifying_key().to_bytes();
+        let b = body("example.com/log", 7, [7; 32]).unwrap();
+        let note = signed(&b, &pk, &small_order_r_sig(&log, &b).to_bytes()).unwrap();
+        let lv = vkey("example.com/log", ALG_ED25519, &pk);
+        assert_eq!(
+            check(&note, &[lv]).map(|p| p.size).map_err(|e| e.0),
+            Err(Status::Invalid),
+            "small-order R log signature accepted"
+        );
     }
 }

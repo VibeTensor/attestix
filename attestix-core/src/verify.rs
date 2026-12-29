@@ -56,15 +56,24 @@ impl Status {
     }
 }
 
-fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
+/// An Ed25519 public key from untrusted bytes: 32 bytes, a canonical point
+/// encoding and not small-order (spec/verify/ed25519-policy rule 1).
+pub fn ed25519_public_key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     let bytes: [u8; 32] = public_key
         .try_into()
         .map_err(|_| "public key must be 32 bytes".to_string())?;
-    VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))
+    let key = VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))?;
+    if key.is_weak() {
+        return Err("bad public key: small-order".into());
+    }
+    if key.to_edwards().compress().to_bytes() != bytes {
+        return Err("bad public key: not canonically encoded".into());
+    }
+    Ok(key)
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
-    let vk = key(public_key)?;
+    let vk = ed25519_public_key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
         return Ok(false);
     };
@@ -414,5 +423,47 @@ mod tests {
         )
         .is_err());
         assert!(dsse_verify(&env(payload, &sig), &[0u8; 5]).is_err());
+    }
+
+    // Shared Ed25519 policy set (spec/verify/ed25519-policy, README rule 1).
+    fn policy_keys() -> (Vec<(String, Vec<u8>)>, Vec<Vec<u8>>) {
+        let set: serde_json::Value = serde_json::from_str(include_str!(
+            "../../spec/verify/ed25519-policy/vectors.json"
+        ))
+        .unwrap();
+        let (mut bad, mut good) = (Vec::new(), Vec::new());
+        for v in set["vectors"].as_array().unwrap() {
+            let Some(pk) = v["input"]["pubkey_hex"].as_str() else {
+                continue;
+            };
+            let pk = hex::decode(pk).unwrap();
+            match v["category"].as_str().unwrap() {
+                "small_order_A" | "small_order_A_and_R" | "non_canonical_A" => {
+                    bad.push((v["id"].as_str().unwrap().to_owned(), pk))
+                }
+                "honest" => good.push(pk),
+                _ => {}
+            }
+        }
+        // y = p + 3: on the curve, not small-order, not the canonical encoding.
+        let mut y = vec![0xff; 32];
+        (y[0], y[31]) = (0xf0, 0x7f);
+        bad.push(("non-canonical y = p + 3".into(), y));
+        (bad, good)
+    }
+
+    #[test]
+    fn signer_key_policy_vectors() {
+        let (bad, good) = policy_keys();
+        assert!(bad.len() > 10 && !good.is_empty());
+        let accepted: Vec<&str> = bad
+            .iter()
+            .filter(|(_, pk)| verify_sig(pk, b"m", &[0u8; 64]).is_ok())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert!(accepted.is_empty(), "weak signer keys parsed: {accepted:?}");
+        for pk in good {
+            assert_eq!(verify_sig(&pk, b"m", &[0u8; 64]), Ok(false));
+        }
     }
 }

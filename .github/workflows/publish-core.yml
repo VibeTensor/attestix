@@ -79,6 +79,7 @@ jobs:
             git merge-base --is-ancestor HEAD origin/main
             code="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/attestix-core/$version/json")"
             if [ "$RECOVER" = "true" ]; then
+              case "$RECOVER_RUN_ID" in ''|*[!0-9]*) echo "recover_run_id must be a run id (digits only)"; exit 1;; esac
               [ "$code" = "200" ] || { echo "nothing to recover: PyPI answered $code for $version"; exit 1; }
               # The failed run must be this workflow on this tag's commit.
               run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVER_RUN_ID" --jq '[.path, .head_sha] | join(" ")')"

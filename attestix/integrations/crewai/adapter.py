@@ -8,6 +8,8 @@ attestix.integrations.crewai`` cheap and free of an upstream version pin.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Dict, Optional
 
 from attestix.services.identity_service import IdentityService
@@ -32,7 +34,10 @@ class AttestixCrewAdapter:
         *,
         display_name: str = "CrewAIAgent",
         issuer_name: str = "self",
+        store_inputs: bool = False,
     ) -> None:
+        # Task inputs can hold personal data; by default only their SHA-256 is recorded.
+        self._store_inputs = store_inputs
         self._identity_svc = IdentityService()
         self._provenance_svc = ProvenanceService()
 
@@ -58,8 +63,16 @@ class AttestixCrewAdapter:
             action_type="data_access",
             input_summary=f"crewai.task.start: {task_name} ({agent_role})",
             output_summary="pending",
-            decision_rationale=str(inputs or {})[:500],
+            decision_rationale=self._inputs_record(inputs),
         )
+
+    def _inputs_record(self, inputs: Optional[Dict[str, Any]]) -> str:
+        if not inputs:
+            return "no inputs"
+        if self._store_inputs:
+            return str(inputs)[:500]
+        text = json.dumps(inputs, sort_keys=True, separators=(",", ":"), default=str)
+        return "inputs sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def log_task_finish(
         self,

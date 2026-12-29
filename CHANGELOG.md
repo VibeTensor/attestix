@@ -4,6 +4,47 @@ All notable changes to Attestix are documented here.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.1] - 2026-12-29
+
+Patch release. Security fixes are described in the advisories published with the release.
+
+### Security
+- Ed25519: every Python verify path except the delegation fallback, which only ever checks the server's own key, applies one strict policy (the one the Rust core and the VC 2.0 suite already used). Small-order and non-canonical public keys and signatures are refused, and `did_key_to_public_key` refuses small-order and non-canonical did:key values.
+- VC 2.0 credentials: issuance refuses integers outside plus or minus (2^53 - 1) (the I-JSON range that the JCS form assumes), and verification reports such a credential as invalid (`checks.integers_in_range`). Encode larger numbers as strings.
+- `attestix audit --trust FILE` takes the anchor verify policy only from the verifier: the trust file's optional `[verify]` table (`policy`, `at_least`, `require`, `interval`) or the new flags `--policy`, `--at-least`, `--require` and `--interval`. The audited data directory's `[verify]` table is not read, and the report says where the policy came from. Without an interval the STALE check uses 1 hour, so set one if you anchor less often.
+- Anchoring plugins (`attestix.anchor_providers`) go through the same native receipt checks as the built-in providers before the plugin is asked. A plugin runs only when the verifier's trust file names it, and duplicate or reserved names are refused. `verify` now receives the checkpoint digest, the same value `publish` receives. Plugin receipts stored by 0.6.0 must be republished.
+- `verify_delegation(..., on_unknown_revocation="refuse")` refuses a chain with a token this store has no record of. The result reports `chain_revocation_status` for the whole chain. The default stays `"accept"` until 0.7.0.
+- Audit events erased by `purge_agent_data` are bound to a chained `audit.erase` record. `AuditEventEmitter.verify` reports `erased_unbound`, and `require_bound_erasure=True` (CLI `attestix audit-events --strict`) fails on unbound erased events. Events erased by 0.6.0 are reported as unbound, not invalid.
+
+### Added
+- `verify_delegation` returns `root_principal` and `lineage` from the signed chain; `expected_root` refuses a chain rooted elsewhere.
+- `attestix.services.receiver_checks.check_chain` (receiver-side chain checks) and `attestix.auth.jcs` (RFC 8785 bytes beside the Attestix signing form; what Attestix signs does not change).
+
+### Changed
+- `verify_credential_external` verifies a VC 2.0 credential with an eddsa-jcs-2022 proof and no `credentialStatus` (revocation `unknown`); it used to report it invalid. A new check, `data_model_valid`, reports VC 2.0 data-model problems.
+- VC 2.0 issuance refuses a credential that breaks the VC 2.0 data model (contexts, types, URL-shaped ids and issuer, credentialSubject, date forms, typed status and schema entries) with the usual error. Credentials Attestix builds itself are unchanged for string issuer names and subject ids and any status list URL.
+- `verify_presentation` accepts the VC 2.0 presentation shapes (type as a string, holder as an object, one credential object, several subjects), checks the presentation type exactly, and refuses a presentation without a base context.
+- A child delegation's `exp` is clamped to its parent's at issuance; verification of existing tokens is unchanged.
+- The CrewAI adapter records a SHA-256 of task inputs unless `store_inputs=True`.
+- `verify_redacted_export` reports `count_and_order` instead of `verified`, because a redacted export cannot bind the row fields it keeps; it reports `missing` when rows are marked as checkpointed and the checkpoint is gone.
+- The `attestix-core` recovery dispatch accepts only a numeric run id.
+
+### Fixed
+- `ATTESTIX_STATUS_LIST_URL` set but empty is treated as unset (the default URL and its warning). A value that is not an absolute URL without whitespace, such as a relative path or a URL with a space, logs one warning at startup and keeps working as in 0.6.0: VC 2.0 issuance and verification of the credentials issued with it no longer fail (0.7.0 will refuse such a value). Set an absolute https URL; see `docs/migration-0.6.0.md` section 4.
+- Releases of `attestix` are uploaded through PyPI Trusted Publishing with PEP 740 attestations, as `attestix-core` already is. 0.6.0 and earlier have GitHub build provenance (`gh attestation verify`) but no PyPI attestations.
+- `attestix-witness keygen` works on Linux; it no longer reads a state file. An empty state file is still refused when the witness serves.
+- `attestix audit --json` writes the files asked for with `--export-checkpoint` and `--export-redacted`, and lists them under `exports` in the JSON output.
+- `attestix audit --require-anchor` now requires the newest anchor tick (the current checkpoint) to have a receipt that verifies under the verify policy; verified coverage from an older tick alone exits 3 and is reported. Correction to the 0.6.0 "Limit" note: a rollback of the log together with its checkpoint is shown by an exported checkpoint (`--export-checkpoint`, then `--checkpoint`) or a witness's own state, not by a timestamp authority or a chain anchor.
+
+### attestix-core 0.1.2
+The native wheel. `attestix` still needs `attestix-core>=0.1.1,<0.2.0`.
+- VC 2.0 verification in the Rust core refuses integers outside plus or minus (2^53 - 1).
+- `attestix-witness keygen` makes a key without reading a state file.
+- Decoding a did:key, a DID document key (`publicKeyMultibase` or `publicKeyJwk`), a checkpoint signer key or a witness key refuses small-order and non-canonically encoded Ed25519 public keys with an error.
+- The RFC 3161 tests check the message imprint, digest and signature against fixed tokens.
+- `cargo test` lists the anchoring conformance tests that skip without the test infrastructure.
+- Witness cosignatures and log checkpoint signatures verify with `verify_strict` and the key policy.
+
 ## [0.6.0] - 2026-12-29
 
 Minor release. Read "Changed" before upgrading; the migration notes are in `docs/migration-0.6.0.md`. Needs the native `attestix-core` 0.1.1 (Rust, one abi3 wheel per platform for Python 3.11 and later), which is published to PyPI first.

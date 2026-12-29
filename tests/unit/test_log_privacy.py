@@ -378,7 +378,7 @@ class TestRedactedExport:
         text = json.dumps(exp)
         for leak in (AGENT, "secret plan", "why", "input_summary"):
             assert leak not in text
-        assert privacy.verify_redacted_export(exp, provenance_service._server_did) == "verified"
+        assert privacy.verify_redacted_export(exp, provenance_service._server_did) == privacy.COUNT_AND_ORDER
 
     def test_incomplete_or_reordered_export_fails(self, svc):
         _log(svc, 3)
@@ -389,7 +389,7 @@ class TestRedactedExport:
         assert privacy.verify_redacted_export(swapped, svc._server_did) == "mismatch"
         swapped["entries"] = [exp["entries"][1], exp["entries"][0], exp["entries"][2]]
         assert privacy.verify_redacted_export(swapped, svc._server_did) == "mismatch"
-        assert privacy.verify_redacted_export({**exp, "checkpoint": None}, svc._server_did) == "none"
+        assert privacy.verify_redacted_export({**exp, "checkpoint": None}, svc._server_did) == cp.MISSING
 
     def test_include_fields_is_explicit(self, provenance_service):
         provenance_service.log_action(AGENT, "inference", input_summary="shown")
@@ -465,7 +465,9 @@ class TestPurgeShredsInsteadOfDeleting:
         assert out["counts"]["audit_events"] == 2
         report = AuditEventEmitter().verify()
         assert report["valid"], report["problems"]
-        assert report["events_checked"] == before and report["erased_events"] == 2
+        # 0.6.1: purge adds one audit.erase record that binds the two stubs.
+        assert report["events_checked"] == before + 1 and report["erased_events"] == 2
+        assert report["erased_unbound"] == 0
         assert report["checkpoint"]["status"] == "verified"
         assert agent not in config.AUDIT_FILE.read_text(encoding="utf-8")
         assert keep in config.AUDIT_FILE.read_text(encoding="utf-8")
