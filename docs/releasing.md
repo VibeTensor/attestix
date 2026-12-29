@@ -15,8 +15,9 @@ Due: Before publishing
    run from main and supply that existing `release_tag`.
 4. The publisher checks tag ancestry, metadata and registry absence, then builds
    with hash-locked tools and validates exactly one wheel and source distribution.
-   It preserves the existing PyPI environment and authentication configuration;
-   an empty API token selects already-configured trusted publishing. Do not put
+   It uploads through PyPI Trusted Publishing only (trusted publisher:
+   VibeTensor/attestix, workflow publish.yml, environment pypi), so PyPI keeps
+   PEP 740 attestations for every file; no API token is used. Do not put
    credentials in source or workflow inputs. The publisher also records signed
    build provenance on GitHub, which does not depend on the PyPI authentication.
 5. Require the post-publication job to match registry and downloaded SHA-256
