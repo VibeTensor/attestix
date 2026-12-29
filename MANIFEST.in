@@ -7,6 +7,7 @@ include pyproject.toml
 # the flat top-level packages are pre-rc.2 deprecation shims and are also
 # included so legacy imports keep working during the current compatibility period.
 recursive-include attestix *.py
+recursive-include attestix/packs/data *.json *.sig
 recursive-include api *.py
 recursive-include audit *.py
 recursive-include auth *.py

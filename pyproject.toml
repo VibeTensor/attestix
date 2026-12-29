@@ -81,7 +81,7 @@ dependencies = [
     # Native core (Rust, PyO3, one abi3 wheel): Merkle checkpoints, DSSE,
     # anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export.
     # Built from crates/attestix-py with maturin.
-    "attestix-core>=0.1.1,<0.2.0",
+    "attestix-core>=0.2.0,<0.3.0",
 ]
 
 [project.optional-dependencies]
@@ -177,6 +177,7 @@ packages = [
     "attestix.integrations.langchain",
     "attestix.integrations.openai_agents",
     "attestix.integrations.crewai",
+    "attestix.packs",
     "attestix.services",
     "attestix.signing",
     "attestix.storage",
@@ -314,6 +315,8 @@ exclude_lines = [
 [tool.setuptools.package-data]
 # Only ship Python source files, never JSON data
 "attestix.blockchain" = ["*.py"]
+# 0.7.0: signed regulation packs are data the package needs at runtime.
+"attestix.packs" = ["data/*.json", "data/*.json.sig"]
 
 [tool.setuptools.exclude-package-data]
 # Runtime data files are generated on first use - never ship them
