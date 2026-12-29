@@ -52,6 +52,23 @@ def project_metadata(root: Path, tag: str) -> dict:
     return project
 
 
+PLACEHOLDER = 'RELEASE' + '_DATE'
+_SKIP_DIRS = {'.git', 'node_modules', 'target', 'tests', '.venv', 'dist', 'build'}
+
+
+def require_dated_changelog(root: Path, version: str) -> None:
+    """A tag must not ship an undated changelog or the release-date placeholder."""
+    heading = re.compile(rf'^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$', re.MULTILINE)
+    for name in ['CHANGELOG.md', 'docs/changelog.md']:
+        if not heading.search((root / name).read_text(encoding='utf-8')):
+            raise ReleaseError(f'{name}: the {version} changelog heading is not dated (## [{version}] - YYYY-MM-DD)')
+    token = PLACEHOLDER.encode()
+    for path in root.rglob('*'):
+        if path.is_file() and not _SKIP_DIRS.intersection(path.relative_to(root).parts[:-1]) \
+                and path.name != 'release_guard.py' and token in path.read_bytes():
+            raise ReleaseError(f'{path.relative_to(root)}: release-date placeholder left in the tree')
+
+
 def registry_metadata(version: str) -> dict | None:
     """A registry outage must not be mistaken for an available version."""
     try:
@@ -177,6 +194,8 @@ def main() -> None:
     parser.add_argument('--unpublished', action='store_true')
     args = parser.parse_args()
     project = project_metadata(args.root, args.tag)
+    if args.phase == 'source':
+        require_dated_changelog(args.root, project['version'])
     if args.unpublished:
         require_unpublished(project['version'])
     artifacts = artifact_metadata(args.dist, project) if args.dist is not None else None
