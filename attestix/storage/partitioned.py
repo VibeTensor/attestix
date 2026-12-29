@@ -274,15 +274,28 @@ def _match_filter(match: dict) -> list:
     return [["", dumps(match[""])]] if "" in match else _filter(match)
 
 
-def _sql_guards(guards: list) -> list:
+def _sql_guards(document: str, guards: list) -> list:
     out = []
     for g in guards:
         if g["guard"] == "head":
             out.append(g)
         else:
             out.append({"guard": "row", "key": g["key"], "filter": _match_filter(g["match"]),
-                        "expected": None if g["expected"] is None else dumps(g["expected"])})
+                        "expected": None if g["expected"] is None else dumps(g["expected"]),
+                        "id": _match_id(document, g["key"], g["match"])})
     return out
+
+
+def _match_id(document: str, key: str, match: dict) -> Optional[str]:
+    """The record id a match pins (indexed matching), when it matches on the
+    list's id field; otherwise None (match on the bodies)."""
+    field = ROW_IDS.get((document, key))
+    if field is None or field not in match:
+        return None
+    value = match[field]
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    return str(value)
 
 
 def _row_ops(document: str, ops: list) -> list:
@@ -295,19 +308,24 @@ def _row_ops(document: str, ops: list) -> list:
             rid = op[3] if len(op) > 3 and op[3] is not None else row_id(document, key, op[2])
             out.append({"op": "append", "key": key, "body": dumps(op[2]), "id": None if rid is None else str(rid)})
         elif kind == "swap":
-            out.append({"op": "swap", "key": key, "old": dumps(op[2]), "body": dumps(op[3])})
+            out.append({"op": "swap", "key": key, "old": dumps(op[2]), "body": dumps(op[3]),
+                        "id": row_id(document, key, op[2])})
         elif kind == "add_unique":
+            mid = _match_id(document, key, op[2])
             out.append({"op": "add_unique", "key": key, "filter": _match_filter(op[2]), "body": dumps(op[3]),
-                        "id": row_id(document, key, op[3]), "if_absent": bool(len(op) > 4 and op[4])})
+                        "id": mid if mid is not None else None, "if_absent": bool(len(op) > 4 and op[4])})
         elif kind == "put_by":
             out.append({"op": "put_by", "key": key, "filter": _match_filter(op[2]), "body": dumps(op[3]), "upsert": True,
-                        "id": row_id(document, key, op[3])})
+                        "id": _match_id(document, key, op[2])})
         elif kind == "put_row":  # the partition is the tenant
-            out.append({"op": "put_by", "key": key, "filter": _filter({op[2]: op[3]}), "body": dumps(op[5])})
+            out.append({"op": "put_by", "key": key, "filter": _filter({op[2]: op[3]}), "body": dumps(op[5]),
+                        "id": _match_id(document, key, {op[2]: op[3]})})
         elif kind == "del_row":
-            out.append({"op": "del_by", "key": key, "filter": _filter({op[2]: op[3]})})
+            out.append({"op": "del_by", "key": key, "filter": _filter({op[2]: op[3]}),
+                        "id": _match_id(document, key, {op[2]: op[3]})})
         elif kind == "del_by":
-            out.append({"op": "del_by", "key": key, "filter": _filter(op[2]), "all": True})
+            out.append({"op": "del_by", "key": key, "filter": _filter(op[2]), "all": True,
+                        "id": _match_id(document, key, op[2])})
         elif kind == "put_key":
             out.append({"op": "put_key", "key": key, "sub": str(op[2]), "body": dumps(op[3])})
         else:
@@ -333,7 +351,19 @@ class SqlRepository(PartitionRepository):
 
     def _apply(self, tenant, document, ops, guards):
         return self._store.apply(tenant, document, json.dumps(_row_ops(document, ops)),
-                                 json.dumps(_sql_guards(guards)))
+                                 json.dumps(_sql_guards(document, guards)))
+
+    atomic_batches = True
+
+    def apply_many(self, batch):
+        """Several collections in ONE database transaction (one commit)."""
+        items = []
+        for collection, ops, guard, tenant_id in batch:
+            document = resolve(collection)[0]
+            items.append({"tenant": tenant_id or self._tenant, "collection": document,
+                          "ops": _row_ops(document, ops), "guards": _sql_guards(document, guards_of(guard))})
+        if not self._store.apply_many(json.dumps(items)):
+            raise ConflictError("a concurrent write moved a head; re-read and retry")
 
     def lookup(self, collection, value, *, id_field="id"):
         document, key, _ = resolve(collection)

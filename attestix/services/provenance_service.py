@@ -229,7 +229,13 @@ class ProvenanceService:
             head = cp.verify_head(checkpoint, signer, row["log_id"], row["size"], row["frontier"], current_key=mine)
             if head["status"] != cp.VERIFIED:
                 return failed(head["status"], head["detail"])
-            newest = repo.find_last("provenance_audit_log", {"agent_id": agent_id})
+            if row.get("last_log_id"):
+                # Indexed: the entry the row says is the newest one.
+                hits = [e for e in repo.lookup("provenance_audit_log", row["last_log_id"], id_field="log_id")
+                        if e.get("agent_id") == agent_id]
+                newest = hits[-1] if hits else None
+            else:  # rows written before last_log_id was kept
+                newest = repo.find_last("provenance_audit_log", {"agent_id": agent_id})
             if (newest or {}).get("chain_hash") != row["head"]:
                 # The entry and its row are written together, so a newer entry
                 # with an unchanged row is a cut or edited log; a changed row is
@@ -333,17 +339,36 @@ class ProvenanceService:
                            "checkpoint": cp.sign_head(self._signer, log_name, state["size"] + 1,
                                                       cp.frontier_root(frontier)),
                            "log_id": log_name, "size": state["size"] + 1, "frontier": frontier,
-                           "head": log_entry["chain_hash"]}
+                           "head": log_entry["chain_hash"], "last_log_id": log_id}
                 ops = [["append", "audit_log", log_entry]]
                 if sealed is not None:
                     ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
                 ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, new_row])
-                # One atomic write, conditional on this agent's checkpoint row being
-                # exactly as read: another writer on the same agent makes it lose
-                # (retry), writers on other agents never conflict.
+                # Conditional on this agent's checkpoint row being exactly as read:
+                # another writer on the same agent makes it lose (retry), writers
+                # on other agents never conflict.
+                guard = {"row": "checkpoints", "match": {"agent_id": agent_id}, "expected": row}
+                emitter = self._emitter
+                if emitter is not None and emitter._repo is repo and repo.atomic_batches:
+                    # The entry, its checkpoint, its audit event and the event's
+                    # checkpoint as ONE durable record (one WAL line or one SQL
+                    # transaction, one fsync): all of it is stored, or none.
+                    try:
+                        event, event_ops, event_guards = emitter.prepare(
+                            action="provenance.log_action", target_id=log_id, target_collection="provenance",
+                            actor=self._server_did, tenant_id=self._tenant_id,
+                            after={"log_id": log_id, "agent_id": agent_id, "action_type": action_type})
+                        repo.apply_many([("provenance", ops, guard, None),
+                                         ("audit", event_ops, event_guards, self._tenant_id)])
+                    except ConflictError:
+                        if attempt + 1 == _CHAIN_RETRIES:
+                            raise
+                        backoff(attempt)
+                        continue  # re-read both heads and chain again
+                    emitter.forward(event)
+                    return {**log_entry, "payload": payload} if payload is not None else log_entry
                 try:
-                    repo.apply_ops("provenance", ops, guard={"row": "checkpoints", "match": {"agent_id": agent_id},
-                                                             "expected": row})
+                    repo.apply_ops("provenance", ops, guard=guard)
                 except ConflictError:
                     if attempt + 1 == _CHAIN_RETRIES:
                         raise

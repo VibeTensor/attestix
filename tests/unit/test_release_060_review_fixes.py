@@ -135,7 +135,7 @@ def test_lost_checkpoint_line_recovers_on_the_next_emit():
     # 0.7.0: an event and its checkpoint are one journal line, so a lost line
     # takes both: the chain and its checkpoint stay consistent.
     _events(4)
-    journal = Path(str(config.AUDIT_FILE) + ".journal")
+    journal = config.DATA_DIR / "attestix.journal"  # 0.7.0: the shared write-ahead log
     lines = journal.read_bytes().splitlines(keepends=True)
     assert b"checkpoints" in lines[-1] and b"events" in lines[-1]
     journal.write_bytes(b"".join(lines[:-1]))  # the last write never landed
@@ -153,12 +153,12 @@ def test_kill_between_event_and_checkpoint(tmp_path):
             "target_collection='identities', actor='did:key:zServer')\n")
     # Killed inside the one write that holds the event and its checkpoint.
     crash = (emit * 3 + "from attestix.storage.file_repository import FileRepository\n"
-             "commit = FileRepository._commit\n"
-             "def die(self, path, data, ops):\n"
-             "    if any(op[1] == 'checkpoints' for op in ops) and 'audit' in str(path):\n"
+             "commit = FileRepository._commit_wal\n"
+             "def die(self, items):\n"
+             "    if any(op[1] == 'checkpoints' for _, _, ops in items for op in ops):\n"
              "        os._exit(9)\n"
-             "    return commit(self, path, data, ops)\n"
-             "FileRepository._commit = die\n" + emit)
+             "    return commit(self, items)\n"
+             "FileRepository._commit_wal = die\n" + emit)
     assert _py(crash, data).returncode == 9
     report = _out(_py(emit * 2 + "r = AuditEventEmitter().verify()\n"
                       "print(json.dumps({'valid': r['valid'], 'cp': r['checkpoint']}))", data))
@@ -205,9 +205,8 @@ def test_fast_mode_applies_each_journal_line_once(tmp_path):
     data = tmp_path / "fast"
     log = "p = ProvenanceService()\nfor i in range({n}): p.log_action('a', 'inference', input_summary='{text}')\n"
     _out(_py(log.format(n=5, text="safe") + "print(1)", data))
-    assert (data / "provenance.json.journal").exists()
+    assert (data / "attestix.journal").exists()
     _out(_py(log.format(n=1, text="fast") + "config._repo().flush()\nprint(1)", data, ATTESTIX_DURABILITY="fast"))
-    assert not (data / "provenance.json.journal").exists()
     report = _out(_py("r = ProvenanceService().verify_audit_trail('a')\n"
                       "print(json.dumps([r['valid'], r['entries_checked']]))", data))
     assert report == [True, 6]
@@ -256,7 +255,7 @@ def test_verify_sees_a_same_size_edit_with_mtime_restored():
     for i in range(5):
         svc.log_action(AGENT, "inference", input_summary=f"in {i}")
     assert svc.verify_audit_trail(AGENT)["valid"]
-    journal = Path(str(config.PROVENANCE_FILE) + ".journal")
+    journal = config.DATA_DIR / "attestix.journal"  # 0.7.0: the shared write-ahead log
     st = os.stat(journal)
     raw = journal.read_bytes()
     assert b'"in 4"' in raw

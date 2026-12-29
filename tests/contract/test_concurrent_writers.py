@@ -41,7 +41,8 @@ with config.storage_transaction():
 
 
 def _env(backend, data_dir):
-    env = {**os.environ, "ATTESTIX_DATA_DIR": str(data_dir), "PYTHONPATH": str(ROOT)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ATTESTIX_STORAGE")}
+    env.update(ATTESTIX_DATA_DIR=str(data_dir), PYTHONPATH=str(ROOT))
     if backend == "sqlite":
         env["ATTESTIX_STORAGE"] = "sqlite"
     elif backend == "postgres":

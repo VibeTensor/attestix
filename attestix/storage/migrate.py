@@ -21,7 +21,7 @@ import json
 from typing import Dict
 
 from attestix.storage.repository import (
-    DEFAULT_TENANT, DOCUMENTS, JOURNAL_SEQ_KEY, Repository, has_records, record_digest,
+    DEFAULT_TENANT, DOCUMENTS, INTERNAL_KEYS, Repository, has_records, record_digest,
 )
 
 
@@ -46,7 +46,7 @@ def compare_records(source: Repository, dest: Repository) -> list:
     for tenant, document in sorted(src | dst):
         a = source.load_partition(tenant, document) if (tenant, document) in src else {}
         b = dest.load_partition(tenant, document) if (tenant, document) in dst else {}
-        for key in sorted((set(a) | set(b)) - {JOURNAL_SEQ_KEY}):
+        for key in sorted((set(a) | set(b)) - INTERNAL_KEYS):
             va, vb = a.get(key), b.get(key)
             if isinstance(va, list) or isinstance(vb, list):
                 da = [record_digest(r) for r in va or []]
@@ -117,7 +117,7 @@ def migrate(source: Repository, dest: Repository) -> dict:
     records = 0
     for tenant, document in parts:
         data = source.load_partition(tenant, document)
-        records += sum(len(v) for k, v in data.items() if k != JOURNAL_SEQ_KEY and isinstance(v, (list, dict)))
+        records += sum(len(v) for k, v in data.items() if k not in INTERNAL_KEYS and isinstance(v, (list, dict)))
         dest.import_partition(tenant, document, data)
     for document in DOCUMENTS:
         dest.invalidate(document)  # verify what is stored, not a cached copy

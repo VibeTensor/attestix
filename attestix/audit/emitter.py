@@ -87,6 +87,26 @@ class AuditEventEmitter:
         # the tenant's chain head and checkpoint row being as read, so writers
         # on other tenants never wait and two writers can never fork the chain.
         for attempt in range(CHAIN_RETRIES):
+            event, ops, guards = self.prepare(action=action, target_id=target_id, target_collection=target_collection,
+                                              actor=actor, tenant_id=tenant_id, before=before, after=after)
+            try:
+                self._repo.apply_ops(AUDIT_COLLECTION, ops, guard=guards, tenant_id=tenant_id)
+            except ConflictError:
+                if attempt + 1 == CHAIN_RETRIES:
+                    raise
+                backoff(attempt)
+                continue  # another writer extended the chain: re-read the head
+            break
+        if self._sink is not None:
+            self._sink(event)
+        return event
+
+    def prepare(self, *, action: str, target_id: str, target_collection: str, actor: str,
+                tenant_id: str = DEFAULT_TENANT, before: Optional[dict] = None, after: Optional[dict] = None):
+        """``(event, ops, guards)`` for one event and its checkpoint, not yet
+        written: for a caller that writes them in the same atomic record as its
+        own change (``Repository.apply_many``), then calls :meth:`forward`."""
+        for attempt in range(CHAIN_RETRIES):
             last, head = self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)
             prev_hash = (last or {}).get("chain_hash", GENESIS_HASH)
             row = None
@@ -99,36 +119,25 @@ class AuditEventEmitter:
                     backoff(attempt)
                     continue
             event = AuditEvent.create(
-                action=action,
-                target_id=target_id,
-                target_collection=target_collection,
-                actor=actor,
-                tenant_id=tenant_id,
-                before=before,
-                after=after,
-                prev_hash=prev_hash,
+                action=action, target_id=target_id, target_collection=target_collection, actor=actor,
+                tenant_id=tenant_id, before=before, after=after, prev_hash=prev_hash,
                 # An event that extends a checkpointed chain says so inside its
                 # hashed body, so deleting the checkpoint reads as MISSING.
                 event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
             )
-            stored = {**event.to_dict(), "tenant_id": tenant_id}
-            ops = [["append", "events", stored, event.event_id]]
+            ops = [["append", "events", {**event.to_dict(), "tenant_id": tenant_id}, event.event_id]]
             if self._signer is not None:
                 new_row = self._next_checkpoint(tenant_id, event, row)
                 if new_row is not None:
                     ops.append(["put_by", "checkpoints", {"tenant_id": tenant_id}, new_row])
             guards = [("events", head), {"row": "checkpoints", "match": {"tenant_id": tenant_id}, "expected": row}]
-            try:
-                self._repo.apply_ops(AUDIT_COLLECTION, ops, guard=guards, tenant_id=tenant_id)
-            except ConflictError:
-                if attempt + 1 == CHAIN_RETRIES:
-                    raise
-                backoff(attempt)
-                continue  # another writer extended the chain: re-read the head
-            break
+            return event, ops, guards
+        raise ConflictError("the audit chain kept moving while an event was prepared")
+
+    def forward(self, event: AuditEvent) -> None:
+        """Send a written event to the external sink, if any."""
         if self._sink is not None:
             self._sink(event)
-        return event
 
     def read_chain(self, tenant_id: str = DEFAULT_TENANT) -> List[AuditEvent]:
         """Return this tenant's persisted events in chain order (verification).

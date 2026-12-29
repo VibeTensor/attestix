@@ -15,25 +15,28 @@ def _stored():
 
 
 def test_lost_compare_and_set_leaves_no_orphan_event(provenance_service, monkeypatch):
+    from attestix.services import ProvenanceService
+
     repo = config._repo()
-    real = repo.apply_ops
-    raced = []
+    write = "apply_many" if repo.atomic_batches else "apply_ops"
+    real = getattr(repo, write)
+    other, raced = ProvenanceService(), []
 
-    def racing(collection, ops, **kw):
-        if kw.get("guard") and not raced:  # another host extends the log first
-            raced.append(1)
-            real("provenance", [["append", "audit_log", {"log_id": "audit:other-host", "agent_id": "x",
-                                                         "chain_hash": "00"}]])
-        return real(collection, ops, **kw)
+    def racing(*a, **kw):
+        if not raced:  # another writer extends the same agent's log first
+            raced.append(None)
+            raced[0] = other.log_action("agent:1", "inference", input_summary="other host")
+        return real(*a, **kw)
 
-    monkeypatch.setattr(repo, "apply_ops", racing)
+    monkeypatch.setattr(repo, write, racing)
     result = provenance_service.log_action("agent:1", "inference", input_summary="q")
-    assert "error" not in result and raced
+    assert "error" not in result and raced and "error" not in raced[0]
     stored = _stored()
-    assert result["log_id"] in stored
+    assert {result["log_id"], raced[0]["log_id"]} <= stored
     orphans = [e["target_id"] for e in _events() if e["target_id"] not in stored]
     assert orphans == []
-    assert [e["target_id"] for e in _events()] == [result["log_id"]]
+    assert sorted(e["target_id"] for e in _events()) == sorted(stored)
+    assert provenance_service.verify_audit_trail("agent:1")["valid"] is True
 
 
 def test_failed_event_leaves_no_entry(provenance_service, monkeypatch):
@@ -41,6 +44,7 @@ def test_failed_event_leaves_no_entry(provenance_service, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(provenance_service._emitter, "emit", broken)
+    monkeypatch.setattr(provenance_service._emitter, "prepare", broken)
     result = provenance_service.log_action("agent:1", "inference", input_summary="q")
     assert "error" in result
     assert _stored() == set()

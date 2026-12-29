@@ -33,7 +33,7 @@ from filelock import FileLock
 
 from attestix import config
 from attestix.storage.repository import (
-    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, JOURNAL_SEQ_KEY, ConflictError, Repository, guards_of,
+    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, INTERNAL_KEYS, JOURNAL_SEQ_KEY, ConflictError, Repository, guards_of,
     record_digest, resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
 )
 
@@ -167,6 +167,62 @@ _FILE_ATTRS = {
 _THREAD_LOCK = RLock()
 _HELD = local()
 
+#: 0.7.0: one write-ahead log per data directory. Each line is one atomic,
+#: durable record that may hold operations for several documents (an action-log
+#: entry, its audit event and both checkpoints: one fsync). Documents record the
+#: last line folded into them in WAL_SEQ_KEY; per-document journals from earlier
+#: builds are still replayed (before the WAL) and folded, never written.
+WAL_NAME = "attestix.journal"
+WAL_BASE = "attestix.journal.base"
+WAL_SEQ_KEY = "_wal_seq"
+#: Fold the WAL into the documents once it is this large (bytes).
+WAL_COMPACT_BYTES = 16 * 2**20
+
+try:
+    import fcntl
+except ImportError:  # Windows: filelock (msvcrt) instead of flock
+    fcntl = None
+
+_FLOCK_FDS: Dict[Tuple[int, str], int] = {}
+#: WAL files this thread wrote and must fsync before its outermost storage
+#: transaction returns: the fsync runs after the lock is released, so writers
+#: never wait for each other's fsyncs (several fsyncs can be in flight).
+_PENDING = local()
+
+
+@contextmanager
+def _flock(lock_path: str):
+    """Blocking flock (no polling). Threads of one process are kept apart by
+    _THREAD_LOCK; the fd is per process, so a forked child takes its own lock."""
+    if fcntl is None:
+        with FileLock(lock_path, timeout=30):
+            yield
+        return
+    slot = (os.getpid(), lock_path)
+    fd = _FLOCK_FDS.get(slot)
+    if fd is None:
+        fd = _FLOCK_FDS[slot] = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _fsync_pending() -> None:
+    """Make this thread's WAL writes durable (called after the lock is released);
+    a write is acknowledged only once this returns."""
+    paths, _PENDING.paths = getattr(_PENDING, "paths", set()), set()
+    for path in paths:
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except FileNotFoundError:
+            continue  # folded meanwhile: the fold fsynced the documents
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
 
 def _locked(method):
     """Run a read-modify-write method under this repository's storage lock."""
@@ -253,10 +309,16 @@ class FileRepository(Repository):
         # file path -> last journal sequence applied / journal lines on disk.
         self._seq: Dict[str, int] = {}
         self._lines: Dict[str, int] = {}
-        # Id indexes for lookup(); _writes changes on every write by this
-        # instance (another process's write changes the stat token instead).
+        # Id indexes for lookup(), extended in place on appends; _mut counts the
+        # other changes per (file, list) so an index is rebuilt only then.
         self._indexes: dict = {}
+        self._mut: Dict[Tuple[str, str], int] = {}
         self._writes = 0
+        # WAL position per cached document: (inode, byte offset applied, last seq
+        # applied, ctime at that point); _wal_seq is the newest WAL sequence seen.
+        self._wal_pos: Dict[str, Tuple] = {}
+        self._wal_seq: Optional[int] = None
+        self._names: Dict[str, str] = {}
         if self._durability == DURABILITY_FAST:
             # Best-effort: never lose a batched tail on a clean interpreter exit.
             atexit.register(self.flush)
@@ -287,23 +349,29 @@ class FileRepository(Repository):
         It provides isolation, not rollback of writes to multiple collections.
         """
         lock_path = str(self._base().resolve() / ".storage.lock")
-        with _THREAD_LOCK:
-            held = getattr(_HELD, "held", {})
-            depth = held.get(lock_path, 0)
-            held[lock_path] = depth + 1
-            _HELD.held = held
-            try:
-                if depth:
-                    yield
-                else:
-                    self._base().mkdir(parents=True, exist_ok=True)
-                    with FileLock(lock_path, timeout=30):
+        outer = False
+        try:
+            with _THREAD_LOCK:
+                held = getattr(_HELD, "held", {})
+                depth = held.get(lock_path, 0)
+                held[lock_path] = depth + 1
+                _HELD.held = held
+                outer = depth == 0
+                try:
+                    if depth:
                         yield
-            finally:
-                if depth:
-                    held[lock_path] = depth
-                else:
-                    held.pop(lock_path, None)
+                    else:
+                        self._base().mkdir(parents=True, exist_ok=True)
+                        with _flock(lock_path):
+                            yield
+                finally:
+                    if depth:
+                        held[lock_path] = depth
+                    else:
+                        held.pop(lock_path, None)
+        finally:
+            if outer:
+                _fsync_pending()  # outside every lock: durable before returning
 
     # --- document cache -------------------------------------------------------
 
@@ -354,40 +422,184 @@ class FileRepository(Repository):
         self._seq[key] = seq
         self._lines[key] = lines
 
-    def _commit(self, file_path, data: dict, ops: list) -> None:
-        """Persist ``ops`` (already applied to ``data``) as one journal line."""
+    def _name(self, file_path) -> str:
         key = str(file_path)
+        if key not in self._names:
+            self._names[key] = next(d for d in _FILE_ATTRS if str(self._path(d)) == key)
+        return self._names[key]
+
+    def _wal(self) -> Path:
+        return self._base() / WAL_NAME
+
+    def _wal_stat(self):
+        """``(inode, size, ctime_ns)`` of the WAL or None. ctime catches an edit
+        that kept the size and restored the mtime."""
+        try:
+            st = os.stat(self._wal())
+            return st.st_ino, st.st_size, st.st_ctime_ns
+        except OSError:
+            return None
+
+    @staticmethod
+    def _wal_same(pos, wal) -> bool:
+        return (wal is None and pos[0] is None) or (wal is not None and pos[0] == wal[0] and pos[1] == wal[1]
+                                                    and pos[3] == wal[2])
+
+    @staticmethod
+    def _wal_grew(pos, wal) -> bool:
+        """Only appended to since ``pos`` (same file, larger)."""
+        return wal is not None and pos[0] in (None, wal[0]) and wal[1] > pos[1]
+
+    def _note_ops(self, key: str, ops: list) -> None:
+        for op in ops:
+            if op[0] not in ("append", "add_unique"):
+                self._mut[(key, op[1])] = self._mut.get((key, op[1]), 0) + 1
+
+    def _wal_apply(self, key: str, doc: dict, start: int, applied: int, inode) -> Optional[Tuple]:
+        """Apply WAL lines after byte ``start`` to ``doc``; None if the WAL is not
+        the file ``inode`` any more (folded and recreated: reload instead)."""
+        try:
+            stream = open(self._wal(), "rb")
+        except FileNotFoundError:
+            return None if inode is not None else (None, 0, applied, None)
+        with stream:
+            st = os.fstat(stream.fileno())
+            if inode is not None and st.st_ino != inode:
+                return None
+            stream.seek(start)
+            raw = stream.read()
+        good = raw.rfind(b"\n") + 1  # a line still being written (or torn) is not acknowledged
+        name = self._name(key)
+        for n, line in enumerate(raw[:good].splitlines(), 1):
+            try:
+                entry = json.loads(line)
+                seq = int(entry["seq"])
+                docs = entry["docs"]
+            except (ValueError, KeyError, TypeError) as e:
+                raise config.StorageCorruptionError(
+                    f"{self._wal()} has an invalid entry after byte {start}; restore from your backup") from e
+            if seq > applied:
+                ops = docs.get(name)
+                if ops:
+                    _apply_ops(doc, ops)
+                    self._note_ops(key, ops)
+                applied = seq
+            self._wal_seq = max(self._wal_seq or 0, seq)
+        return st.st_ino, start + good, applied, st.st_ctime_ns
+
+    def _commit(self, file_path, data: dict, ops: list) -> None:
+        """Persist ``ops`` (already applied to ``data``) as one WAL record."""
+        self._commit_wal([(file_path, data, ops)])
+
+    def _commit_wal(self, items: list) -> None:
+        """One WAL line for every document in ``items`` (``(path, document,
+        ops)``, the ops already applied): one atomic record, fsynced once after
+        the lock is released (see _fsync_pending)."""
         self._writes += 1
-        if self._durability == DURABILITY_FAST or not Path(file_path).exists():
+        if self._durability == DURABILITY_FAST:
+            for file_path, data, _ in items:
+                self._write_document(file_path, data)
+            return
+        if len(items) == 1 and not items[0][0].exists():
             # The first write creates the JSON file itself, so readers that only
             # check for the file (status, backups) see the collection at once.
-            self._write_document(file_path, data)
+            self._note_ops(str(items[0][0]), items[0][2])
+            self._save_folded(items[0][0], items[0][1])
             return
-        seq = self._seq.get(key, int(data.get(JOURNAL_SEQ_KEY, 0))) + 1
-        line = (json.dumps({"seq": seq, "ops": ops}, ensure_ascii=False, allow_nan=False,
+        docs: Dict[str, list] = {}
+        for file_path, _, ops in items:
+            self._note_ops(str(file_path), ops)
+            docs.setdefault(self._name(file_path), []).extend(ops)
+        wal = self._wal()
+        seq = self._next_wal_seq()
+        line = (json.dumps({"seq": seq, "docs": docs}, ensure_ascii=False, allow_nan=False,
                            separators=(",", ":")) + "\n").encode("utf-8")
-        path = _journal_path(file_path)
-        created = not path.exists()
-        with FileLock(str(file_path) + ".lock", timeout=5):
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            try:
-                view = memoryview(line)
-                while view:
-                    view = view[os.write(fd, view):]
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        if created and hasattr(os, "O_DIRECTORY"):
-            dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        fresh = not wal.exists()
+        fd = os.open(wal, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            size = os.fstat(fd).st_size
+            if size and os.pread(fd, 1, size - 1) != b"\n":
+                # A writer died mid-line (never acknowledged): drop the torn tail.
+                raw = os.pread(fd, size, 0)
+                os.ftruncate(fd, raw.rfind(b"\n") + 1)
+            view = memoryview(line)
+            while view:
+                view = view[os.write(fd, view):]
+            st = os.fstat(fd)
+        finally:
+            os.close(fd)
+        if fresh and hasattr(os, "O_DIRECTORY"):
+            dir_fd = os.open(wal.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(dir_fd)
             finally:
                 os.close(dir_fd)
-        self._seq[key] = seq
-        self._lines[key] = self._lines.get(key, 0) + 1
-        self._doc_cache[key] = (data, self._stat_token(file_path))
-        if self._lines[key] >= JOURNAL_COMPACT_LINES:
-            self._write_document(file_path, data)
+        if not hasattr(_PENDING, "paths"):
+            _PENDING.paths = set()
+        _PENDING.paths.add(str(wal))
+        self._wal_seq = seq
+        for file_path, data, _ in items:
+            key = str(file_path)
+            self._doc_cache[key] = (data, self._stat_token(file_path))
+            self._wal_pos[key] = (st.st_ino, st.st_size, seq, st.st_ctime_ns)
+        if st.st_size >= WAL_COMPACT_BYTES:
+            self._compact_wal()
+
+    def _current_wal_seq(self) -> int:
+        """The newest sequence in the WAL (its last whole line), or the base."""
+        base = self._base() / WAL_BASE
+        newest = max(self._wal_seq or 0, int(base.read_text().strip() or 0) if base.exists() else 0)
+        try:
+            with open(self._wal(), "rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                window = 1 << 16
+                while True:
+                    stream.seek(max(0, size - window))
+                    raw = stream.read()
+                    lines = raw[: raw.rfind(b"\n") + 1].splitlines()
+                    if len(lines) > 1 or window >= size:
+                        break
+                    window *= 4
+        except FileNotFoundError:
+            return newest
+        if lines:
+            newest = max(newest, int(json.loads(lines[-1])["seq"]))
+        self._wal_seq = newest
+        return newest
+
+    def _next_wal_seq(self) -> int:
+        if self._wal_seq is None:
+            base = self._base() / WAL_BASE
+            self._wal_seq = int(base.read_text().strip() or 0) if base.exists() else 0
+        return self._wal_seq + 1
+
+    def _compact_wal(self) -> None:
+        """Fold the WAL into every document, record how far, delete it (under
+        the lock). A crash part way leaves documents that skip the lines they
+        already hold (WAL_SEQ_KEY) and the WAL still in place."""
+        wal = self._wal()
+        if not wal.exists():
+            return
+        for name in _FILE_ATTRS:
+            path = self._path(name)
+            if path.exists():
+                self._save_folded(path, self._cached_document(path, deepcopy(DOCUMENTS[name])))
+        base = self._base() / WAL_BASE
+        tmp = base.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as stream:
+            stream.write(str(self._wal_seq or 0))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, base)
+        wal.unlink()
+        if hasattr(os, "O_DIRECTORY"):
+            dir_fd = os.open(wal.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        for key, pos in list(self._wal_pos.items()):
+            self._wal_pos[key] = (None, 0, pos[2], None)
 
     def invalidate(self, collection: str) -> None:
         """Drop the cached document, so the next read comes from disk (verify paths).
@@ -395,6 +607,7 @@ class FileRepository(Repository):
         key = str(self._resolve(collection)[0])
         if key not in self._dirty:
             self._doc_cache.pop(key, None)
+            self._wal_pos.pop(key, None)
 
     @_locked
     def compact(self, collection: str) -> None:
@@ -403,45 +616,73 @@ class FileRepository(Repository):
         if _journal_path(file_path).exists():
             # Straight to disk in either durability mode: erasure relies on it.
             self._save_folded(file_path, self._cached_document(file_path, default))
+        self._compact_wal()  # the shared WAL may hold this collection's records too
 
     @_locked
     def apply_ops(self, collection: str, ops: list, *, guard=None, tenant_id=None) -> None:
         """Apply journal operations to ``collection`` and persist them as one append,
         after the guards and compare-and-set operations hold (else ConflictError)."""
-        file_path, _, default = self._resolve(collection)
-        data = self._cached_document(file_path, default)
-        check_writes(data, ops, guards_of(guard), tenant_id or DEFAULT_TENANT)
-        _apply_ops(data, ops)
-        self._commit(file_path, data, ops)
+        self.apply_many([(collection, ops, guard, tenant_id)])
+
+    atomic_batches = True
+
+    @_locked
+    def apply_many(self, batch: list) -> None:
+        """Several collections' operations as ONE durable record (one WAL line,
+        one fsync): every guard holds and every operation applies, or nothing
+        is written. ``batch`` is a list of ``(collection, ops, guard, tenant_id)``."""
+        items, by_path = [], {}
+        for collection, ops, guard, tenant_id in batch:
+            file_path, _, default = self._resolve(collection)
+            data = self._cached_document(file_path, default)
+            check_writes(data, ops, guards_of(guard), tenant_id or DEFAULT_TENANT)
+            items.append((file_path, data, ops))
+        for file_path, data, _ in items:
+            if not file_path.exists() and str(file_path) not in by_path and self._durability != DURABILITY_FAST:
+                # Write the document as it is before this record, so the record
+                # itself (all its documents together) is the one atomic step.
+                self._save_folded(file_path, data)
+            by_path[str(file_path)] = True
+        for _, data, ops in items:
+            _apply_ops(data, ops)
+        self._commit_wal(items)
 
     def _unlocked_document(self, collection: str) -> dict:
         """The live document without the storage lock when the files are
         unchanged since the cached read (a stat call), else a locked reload.
         A write by another process changes the stat token, so it is never missed."""
         file_path, _, default = self._resolve(collection)
-        cached = self._doc_cache.get(str(file_path))
-        if cached is not None and (str(file_path) in self._dirty or cached[1] == self._stat_token(file_path)):
-            return cached[0]
+        key = str(file_path)
+        cached = self._doc_cache.get(key)
+        if cached is not None and (key in self._dirty or cached[1] == self._stat_token(file_path)):
+            pos, wal = self._wal_pos.get(key), self._wal_stat()
+            if key in self._dirty or (pos is not None and self._wal_same(pos, wal)):
+                return cached[0]
+            if pos is not None and self._wal_grew(pos, wal):
+                with _THREAD_LOCK:  # in-process writers mutate the same document
+                    return self._cached_document(file_path, default)
         with self.transaction():
             return self._cached_document(file_path, default)
 
     def lookup(self, collection: str, value, *, id_field="id"):
         """Rows whose ``id_field`` equals ``value`` (the row itself when None),
-        from an id index built once per document version; no lock on a hit."""
+        from an id index kept per document version and extended in place on
+        appends; no lock while the files are unchanged."""
         doc = self._unlocked_document(collection)
-        key = self._resolve(collection)[1]
+        file_path, key, _ = self._resolve(collection)
         rows = doc.get(key, [])
-        slot = (id(doc), key, id_field)
+        slot = (str(file_path), key, id_field)
+        mut = self._mut.get((str(file_path), key), 0)
         index = self._indexes.get(slot)
-        if index is None or index[0] != len(rows) or index[1] is not doc or index[2] != self._writes:
-            built = {}
-            for row in rows:
-                k = row if id_field is None else (row.get(id_field) if isinstance(row, dict) else None)
-                if isinstance(k, (str, int)) and not isinstance(k, bool):
-                    built.setdefault(k, []).append(row)
-            index = (len(rows), doc, self._writes, built)
-            self._indexes = {slot: index}  # one live index per instance is enough for the hot path
-        return deepcopy(index[3].get(value, []))
+        if index is None or index[0] is not doc or index[1] != mut or index[2] > len(rows):
+            index = (doc, mut, 0, {})
+        built = index[3]
+        for row in rows[index[2]:]:
+            k = row if id_field is None else (row.get(id_field) if isinstance(row, dict) else None)
+            if isinstance(k, (str, int)) and not isinstance(k, bool):
+                built.setdefault(k, []).append(row)
+        self._indexes[slot] = (doc, mut, len(rows), built)
+        return deepcopy(built.get(value, []))
 
     @_locked
     def find_last(self, collection: str, match: dict, *, tenant_id=None):
@@ -459,9 +700,9 @@ class FileRepository(Repository):
         """Return the *live* cached document for ``file_path`` (reload if stale).
 
         Returns the cache's own object (not a copy): internal callers mutate it in
-        place and then :meth:`_write_document` to persist. Public reads
-        (:meth:`load_document`, :meth:`get`, :meth:`list`) copy before returning so
-        the cache cannot be corrupted by a caller mutating a read result.
+        place and then commit. Public reads copy before returning. While the
+        document file is unchanged, only the WAL lines written since the cached
+        read are applied (an incremental read, not a re-parse).
         """
         key = str(file_path)
         cached = self._doc_cache.get(key)
@@ -470,16 +711,24 @@ class FileRepository(Repository):
             # A dirty (un-flushed) document is authoritative regardless of disk.
             if key in self._dirty:
                 return doc
-            # Otherwise trust the cache only while the file is byte-identical to
-            # what we last saw (cheap stat, not a full re-read).
             if token == self._stat_token(file_path):
-                return doc
+                pos, wal = self._wal_pos.get(key), self._wal_stat()
+                if pos is not None and self._wal_same(pos, wal):
+                    return doc
+                if pos is not None and self._wal_grew(pos, wal):
+                    moved = self._wal_apply(key, doc, pos[1] if pos[0] == wal[0] else 0, pos[2],
+                                            pos[0] if pos[0] == wal[0] else None)
+                    if moved is not None:
+                        self._wal_pos[key] = moved
+                        return doc
         # Cold or stale: read through the shared safe loader (filelock + recovery),
-        # then apply the journal lines appended since the last compaction. Stat
-        # first, so a write racing the read leaves a stale token, not a stale doc.
+        # replay the legacy per-document journal, then the WAL. Stat first, so a
+        # write racing the read leaves a stale token, not a stale doc.
         token = self._stat_token(file_path)
         doc = config._safe_load(file_path, default)
         self._replay(file_path, doc)
+        moved = self._wal_apply(key, doc, 0, int(doc.get(WAL_SEQ_KEY, 0)), None)
+        self._wal_pos[key] = moved if moved is not None else (None, 0, int(doc.get(WAL_SEQ_KEY, 0)), None)
         self._doc_cache[key] = (doc, token)
         self._dirty.discard(key)
         return doc
@@ -496,13 +745,18 @@ class FileRepository(Repository):
         self._save_folded(file_path, data)
 
     def _save_folded(self, file_path, data: dict) -> None:
-        """Save ``data`` whole, recording the journal lines it holds, then drop the journal."""
+        """Save ``data`` whole, recording the journal and WAL lines it holds, then
+        drop the legacy journal (the WAL is shared and folded by _compact_wal)."""
         key = str(file_path)
         journal = _journal_path(file_path)
         if journal.exists() or key in self._seq and self._seq[key]:
             # Whole-document save: the file now holds every journal line, so
             # record how far it goes, then empty the journal.
             data[JOURNAL_SEQ_KEY] = self._seq.get(key, int(data.get(JOURNAL_SEQ_KEY, 0)))
+        if self._wal().exists() or self._wal_seq:
+            # Every WAL line so far is in (or, for a replacement, superseded by)
+            # this document. Callers hold the lock, so the WAL cannot grow meanwhile.
+            data[WAL_SEQ_KEY] = self._current_wal_seq()
         config._safe_save(file_path, data)
         if journal.exists():
             journal.unlink()
@@ -767,7 +1021,7 @@ class FileRepository(Repository):
         path = self._path(document)
         doc = self._cached_document(path, deepcopy(DOCUMENTS[document]))
         for key, value in data.items():
-            if key == JOURNAL_SEQ_KEY:
+            if key in INTERNAL_KEYS:
                 continue
             if isinstance(value, list) and isinstance(doc.get(key, []), list):
                 doc.setdefault(key, []).extend(deepcopy(value))
@@ -825,5 +1079,6 @@ class FileRepository(Repository):
         finally:
             for repository in tuple(_FILE_REPOSITORIES):
                 repository._doc_cache.pop(str(file_path), None)
+                repository._wal_pos.pop(str(file_path), None)
                 repository._dirty.discard(str(file_path))
         return counts

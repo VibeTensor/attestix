@@ -56,7 +56,7 @@ def test_appended_log_reads_back_and_verifies_from_disk(svc):
     provenance, agent = svc
     for i in range(25):
         provenance.log_action(agent, "inference", input_summary=f"in {i}")
-    assert config.PROVENANCE_FILE.with_name("provenance.json.journal").exists()
+    assert (config.DATA_DIR / fr.WAL_NAME).exists()  # 0.7.0: one write-ahead log per data directory
     _fresh_repo()
     report = ProvenanceService().verify_audit_trail(agent)
     assert report["valid"] is True and report["entries_checked"] == 25, report
@@ -67,14 +67,14 @@ def test_line_cut_short_by_a_crash_is_dropped(svc):
     provenance, agent = svc
     for i in range(3):
         provenance.log_action(agent, "inference", input_summary=f"in {i}")
-    journal = config.PROVENANCE_FILE.with_name("provenance.json.journal")
+    journal = config.DATA_DIR / fr.WAL_NAME
     with open(journal, "ab") as f:
-        f.write(b'{"seq": 999, "ops": [["append", "audit_log", {"log_id": "half')
+        f.write(b'{"seq": 999, "docs": {"provenance": [["append", "audit_log", {"log_id": "half')
     _fresh_repo()
     log = config.load_provenance()["audit_log"]
     assert len(log) == 3
-    assert journal.read_bytes().endswith(b"\n")
     assert "error" not in ProvenanceService().log_action(agent, "inference", input_summary="after crash")
+    assert journal.read_bytes().endswith(b"\n")  # the next writer drops the torn tail
     _fresh_repo()
     assert len(config.load_provenance()["audit_log"]) == 4
 
@@ -82,7 +82,7 @@ def test_line_cut_short_by_a_crash_is_dropped(svc):
 def test_corrupt_whole_line_is_reported_not_skipped(svc):
     provenance, agent = svc
     provenance.log_action(agent, "inference", input_summary="x")
-    journal = config.PROVENANCE_FILE.with_name("provenance.json.journal")
+    journal = config.DATA_DIR / fr.WAL_NAME
     with open(journal, "ab") as f:
         f.write(b"not json\n")
     _fresh_repo()
@@ -94,7 +94,7 @@ def test_crash_between_compaction_and_journal_delete_applies_nothing_twice(svc, 
     provenance, agent = svc
     for i in range(5):
         provenance.log_action(agent, "inference", input_summary=f"in {i}")
-    journal = config.PROVENANCE_FILE.with_name("provenance.json.journal")
+    journal = config.DATA_DIR / fr.WAL_NAME
     kept = journal.read_bytes()
     config._repo().compact("provenance")   # folds the lines in, deletes the journal
     journal.write_bytes(kept)              # ... as if the delete never happened
@@ -105,7 +105,7 @@ def test_crash_between_compaction_and_journal_delete_applies_nothing_twice(svc, 
 
 def test_compaction_after_many_lines(svc, monkeypatch):
     provenance, agent = svc
-    monkeypatch.setattr(fr, "JOURNAL_COMPACT_LINES", 10)
+    monkeypatch.setattr(fr, "WAL_COMPACT_BYTES", 20_000)
     for i in range(23):
         provenance.log_action(agent, "inference", input_summary=f"in {i}")
     on_disk = json.loads(config.PROVENANCE_FILE.read_text(encoding="utf-8"))
@@ -129,10 +129,14 @@ def test_log_entry_is_not_committed_when_its_audit_event_cannot_be(svc, monkeypa
     provenance, agent = svc
     provenance.log_action(agent, "inference", input_summary="before")
 
-    def full_disk(**kwargs):
-        raise OSError(28, "No space left on device")
+    real = fr.os.write
 
-    monkeypatch.setattr(provenance._emitter, "emit", full_disk)
+    def full_disk(fd, data):
+        if b'"audit_log"' in bytes(data):  # the one record holding the entry and its event
+            raise OSError(28, "No space left on device")
+        return real(fd, data)
+
+    monkeypatch.setattr(fr.os, "write", full_disk)
     result = provenance.log_action(agent, "inference", input_summary="during")
     assert "error" in result, result
     _fresh_repo()

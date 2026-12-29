@@ -65,6 +65,8 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     "provenance_checkpoints": ("provenance", "checkpoints"),
     # Ids of revoked credentials kept after erasure (scalar rows).
     "credential_revoked_ids": ("credentials", "revoked_ids"),
+    # Ids of revoked delegations kept after erasure (scalar rows).
+    "delegation_revoked_ids": ("delegations", "revoked_ids"),
     # Revoked VC 2.0 status list indexes (scalar rows).
     "status_list_revoked": ("status_list", "revoked"),
 }
@@ -79,6 +81,7 @@ ROW_IDS: Dict[Tuple[str, str], str] = {
     ("status_list", "revoked"): "",
     ("status_list", "urls"): "",
     ("delegations", "delegations"): "jti",
+    ("delegations", "revoked_ids"): "",
     ("compliance", "profiles"): "agent_id",
     ("compliance", "assessments"): "assessment_id",
     ("compliance", "declarations"): "declaration_id",
@@ -130,6 +133,9 @@ ID_FIELDS: Dict[str, str] = {
 
 #: Journal key the file backend keeps inside documents; never copied elsewhere.
 JOURNAL_SEQ_KEY = "_journal_seq"
+#: Every key the file backend keeps for itself inside documents (journal and
+#: WAL positions): never records, never copied by migration.
+INTERNAL_KEYS = frozenset({JOURNAL_SEQ_KEY, "_wal_seq"})
 
 
 #: Attempts at a compare-and-set that keeps losing to concurrent writers.
@@ -186,7 +192,7 @@ def split_by_tenant(document: dict) -> Dict[str, dict]:
     ``default``. Keeps row order within each tenant."""
     parts: Dict[str, dict] = {DEFAULT_TENANT: {}}
     for key, value in document.items():
-        if key == JOURNAL_SEQ_KEY:
+        if key in INTERNAL_KEYS:
             continue
         if isinstance(value, list):
             parts[DEFAULT_TENANT].setdefault(key, [])
@@ -201,7 +207,7 @@ def has_records(document: dict) -> bool:
     """True when a document holds any row or map entry."""
     return any(
         (isinstance(v, (list, dict)) and v) or not isinstance(v, (list, dict))
-        for k, v in document.items() if k != JOURNAL_SEQ_KEY
+        for k, v in document.items() if k not in INTERNAL_KEYS
     )
 
 
@@ -345,6 +351,17 @@ class Repository(ABC):
     def import_partition(self, tenant_id: str, document: str, data: dict) -> None:
         """Write one tenant's part of a document unchanged (migration, import)."""
 
+    #: True when :meth:`apply_many` writes several collections as one atomic,
+    #: durable record (file WAL line, one SQL transaction).
+    atomic_batches = False
+
+    def apply_many(self, batch: list) -> None:
+        """Several collections' operations as one atomic write: ``batch`` is a
+        list of ``(collection, ops, guard, tenant_id)``; every guard holds and
+        every operation applies, or nothing is written (ConflictError). Not
+        available where the backend cannot do it (object storage)."""
+        raise NotImplementedError(f"{self.describe()} cannot write several collections atomically")
+
     def last_record(self, collection: str, *, tenant_id: str = DEFAULT_TENANT) -> Optional[dict]:
         return self.last(collection, tenant_id=tenant_id)[0]
 
@@ -370,7 +387,7 @@ def iter_rows(document: dict, name: Optional[str] = None) -> Iterable[Tuple[str,
     """Rows ``(key, kind, seq, record_id, body)`` for a document (row backends);
     ``name`` (the document's name) fills in record ids."""
     for key, value in document.items():
-        if key == JOURNAL_SEQ_KEY:
+        if key in INTERNAL_KEYS:
             continue
         if isinstance(value, list) and value:
             for seq, item in enumerate(value, 1):

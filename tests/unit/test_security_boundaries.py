@@ -275,6 +275,7 @@ def test_unknown_revocation_state_is_reported_as_unknown(credential_service, del
     for store in (config.CREDENTIALS_FILE, config.DELEGATIONS_FILE):
         store.unlink()
         store.with_name(store.name + ".journal").unlink(missing_ok=True)
+    (config.DATA_DIR / "attestix.journal").unlink(missing_ok=True)  # 0.7.0: the shared WAL
     result = credential_service.verify_credential_external(credential)
     assert result["revocation_status"] == "unknown" and result["checks"]["not_revoked"] is None
     assert result["issuer"] == credential["issuer"]["id"]
