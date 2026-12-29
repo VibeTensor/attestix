@@ -114,6 +114,22 @@ def sign_head(signer, log_id: str, tree_size: int, root_hash: str) -> dict:
     return {**body, "signature": signer.sign(body)}
 
 
+def trusted_signer(checkpoint, current_did: str, purpose: str = "log") -> str:
+    """The checkpoint's own signer when the key history says it was this
+    server's ``purpose`` key at the checkpoint's time, else ``current_did``
+    (so an untrusted signer fails as a bad signature, never passes)."""
+    from attestix.signing import history
+
+    try:
+        c = json.loads(checkpoint) if isinstance(checkpoint, str) else checkpoint
+        did = c.get("signer")
+        if did and history.trusted_key(did, c.get("timestamp"), purpose, current_did) is not None:
+            return did
+    except Exception:
+        pass
+    return current_did
+
+
 def verify_checkpoint(
     checkpoint: Optional[Union[dict, str]],
     signer_did: str,
@@ -142,7 +158,9 @@ def verify_checkpoint(
             log_id = str(json.loads(text).get("log_id", ""))
         except (ValueError, AttributeError):
             log_id = ""
-    public_key = public_key_to_bytes(did_key_to_public_key(signer_did))
+    from attestix.signing.history import resolve_did
+
+    public_key = public_key_to_bytes(resolve_did(signer_did))  # hybrids: the whole key
     status, size, detail = attestix_core.check_checkpoint(text, public_key, log_id, leaves(entries))
     uncovered = n - size if status == VERIFIED else 0
     return {"status": status, "tree_size": size, "entries": n, "uncovered_entries": uncovered, "detail": detail}

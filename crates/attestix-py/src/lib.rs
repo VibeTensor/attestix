@@ -1,6 +1,6 @@
 //! The `attestix_core` extension module: the core functions at the top level,
-//! anchoring, VC 2.0, evidence export and storage as submodules (`attestix_core.anchor`,
-//! `.vc`, `.export`, `.storage`). One wheel for every platform instead of four.
+//! anchoring, VC 2.0, evidence export, storage and key providers as submodules
+//! (`attestix_core.anchor`, `.vc`, `.export`, `.storage`, `.keys`). One wheel for every platform instead of four.
 
 use pyo3::prelude::*;
 
@@ -10,11 +10,12 @@ type Register = fn(&Bound<'_, PyModule>) -> PyResult<()>;
 #[pyo3(name = "attestix_core")]
 fn attestix_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     attestix_core::python::register(m)?;
-    let subs: [(&str, Register); 4] = [
+    let subs: [(&str, Register); 5] = [
         ("anchor", attestix_anchor::python::register),
         ("vc", attestix_vc::python::register),
         ("export", attestix_export::python::register),
         ("storage", attestix_storage::python::register),
+        ("keys", attestix_keys::python::register),
     ];
     let modules = m.py().import("sys")?.getattr("modules")?;
     for (name, register) in subs {

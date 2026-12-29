@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.auth.crypto import load_or_create_signing_key, _normalize_for_signing
+from attestix.auth.crypto import _normalize_for_signing
+from attestix.signing import select_signer
 from attestix.config import (
     _get_env,
     apply_ops,
@@ -51,7 +52,8 @@ class BlockchainService:
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
     ):
-        self._private_key_ed, self._server_did = load_or_create_signing_key()
+        # Only the DID is used here; EVM transactions sign with ES256K (anchor crate).
+        self._server_did = select_signer(purpose="anchoring").did
         self._w3 = None
         self._account = None
         self._eas_contract = None

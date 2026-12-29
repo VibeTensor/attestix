@@ -33,7 +33,9 @@ def _unrecorded(svc, **claims):
     body = {"iss": svc._server_did, "iat": now, "nbf": now, "exp": now + 3600, "jti": "unrecorded-1",
             "att": CAP, "prf": [], "typ": "ucan/delegation", "aud": "pay", "sub": "pay", "delegator": "user"}
     body.update(claims)
-    return jwt.encode(body, svc._private_key, algorithm="EdDSA", headers={"typ": "JWT", "ucv": "0.9.0"})
+    # The service holds no private key since 0.7.0: sign through its signer.
+    from attestix.services.delegation_service import _jws
+    return _jws(body, svc._signer)
 
 
 def test_reports_root_principal_and_lineage(delegation_service):

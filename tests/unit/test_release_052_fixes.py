@@ -18,15 +18,6 @@ def _import_config(**env):
                           env=run_env, capture_output=True, text=True, cwd=ROOT)
 
 
-@pytest.mark.parametrize("name,value", [
-    ("ATTESTIX_SIGNER", "kms"), ("ATTESTIX_SIGNER", "nonsense"),
-])
-def test_unsupported_backend_refused_at_startup(tmp_path, name, value):
-    r = _import_config(**{name: value, "ATTESTIX_DATA_DIR": str(tmp_path)})
-    assert r.returncode != 0
-    assert f"{name}={value!r} is not supported" in r.stderr
-
-
 @pytest.mark.parametrize("env", [
     {}, {"ATTESTIX_STORAGE": "file"}, {"ATTESTIX_SIGNER": "inprocess"}, {"ATTESTIX_STORAGE": ""},
     # 0.7.0: storage backends are real; an unknown one fails when selected
@@ -35,6 +26,17 @@ def test_unsupported_backend_refused_at_startup(tmp_path, name, value):
 ])
 def test_supported_backend_settings_start(tmp_path, env):
     assert _import_config(**env, ATTESTIX_DATA_DIR=str(tmp_path)).returncode == 0
+
+
+@pytest.mark.parametrize("value", ["kms", "nonsense"])
+def test_unknown_signer_is_refused_when_selected(monkeypatch, value):
+    # 0.7.0: ATTESTIX_SIGNER names a key provider; an unknown one fails at
+    # selection (never a silent fallback), no longer at import.
+    from attestix.signing import select_signer
+
+    monkeypatch.setenv("ATTESTIX_SIGNER", value)
+    with pytest.raises(ValueError):
+        select_signer(purpose="log")
 
 
 def test_mcp_server_reports_attestix_version():

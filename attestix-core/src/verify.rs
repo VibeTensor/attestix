@@ -1,4 +1,5 @@
-//! Signed log checkpoints and DSSE envelopes, verified with Ed25519.
+//! Signed log checkpoints and DSSE envelopes, verified with Ed25519 or ECDSA P-256
+//! (the key's length names the algorithm, see `sig`).
 //!
 //! A checkpoint is the signed tree head of one log: its id, entry count, RFC 9162
 //! root and time. It is signed by the Attestix Signer over the Attestix canonical
@@ -64,6 +65,10 @@ fn key(public_key: &[u8]) -> Result<VerifyingKey, String> {
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
+    match crate::sig::alg_of_key(public_key) {
+        Some(crate::sig::EDDSA) | None => {}
+        Some(alg) => return Ok(crate::sig::verify(alg, public_key, message, sig)),
+    }
     let vk = key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
         return Ok(false);
@@ -280,6 +285,32 @@ mod tests {
 
     fn log(n: u8) -> Vec<Vec<u8>> {
         (0..n).map(|i| vec![i; 32]).collect()
+    }
+
+    #[test]
+    fn p256_checkpoint_and_dsse_verify() {
+        use p256::ecdsa::signature::Signer as _;
+        let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let pk = sk.verifying_key().to_encoded_point(true).as_bytes().to_vec();
+        let sign = |m: &[u8]| {
+            let s: p256::ecdsa::Signature = sk.sign(m);
+            s.normalize_s().unwrap_or(s).to_bytes().to_vec()
+        };
+        let leaves = log(3);
+        let mut cp = parse_checkpoint(&checkpoint(&signing_key(), "l", &leaves)).unwrap();
+        cp.signature = URL_SAFE.encode(sign(&signed_body(&cp).unwrap()));
+        let text = serde_json::json!({
+            "type": cp.kind, "log_id": cp.log_id, "tree_size": cp.tree_size, "root_hash": cp.root_hash,
+            "timestamp": cp.timestamp, "signer": cp.signer, "signature": cp.signature,
+        })
+        .to_string();
+        assert_eq!(check_log(&text, &pk, "l", &leaves).0, Status::Verified);
+        assert!(checkpoint_head(&text, &pk).is_ok());
+        let payload = b"{}";
+        let env = serde_json::json!({"payloadType": "t", "payload": STANDARD.encode(payload),
+            "signatures": [{"sig": STANDARD.encode(sign(&pae("t", payload)))}]}).to_string();
+        assert!(dsse_verify(&env, &pk).is_ok());
+        assert!(dsse_verify(&env, &signing_key().verifying_key().to_bytes()).is_err());
     }
 
     #[test]

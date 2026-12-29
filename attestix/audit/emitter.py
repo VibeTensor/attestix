@@ -166,8 +166,8 @@ class AuditEventEmitter:
 
     def _get_signer(self):
         if self._signer is _INSTANCE_KEY:
-            from attestix.signing import InProcessSigner
-            self._signer = InProcessSigner()
+            from attestix.signing import select_signer
+            self._signer = select_signer(purpose="log")
         return self._signer
 
     def _checkpoint(self, tenant_id: str, event: AuditEvent, row: Optional[dict]) -> None:
@@ -190,7 +190,8 @@ class AuditEventEmitter:
             # First checkpoint (cover events written before too), or recovery.
             events = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
             prior = events[:-1]
-            report = cp.verify_checkpoint(row.get("checkpoint") if row else None, self._get_signer().did,
+            old = row.get("checkpoint") if row else None
+            report = cp.verify_checkpoint(old, cp.trusted_signer(old, self._get_signer().did),
                                           cp.event_log_id_for(prior), prior)
             if report["status"] in cp.FAILED:
                 logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
@@ -241,9 +242,13 @@ class AuditEventEmitter:
         problems = [] if chain.valid else [f"Chain BROKEN: {chain.failure_reason}"]
         did = signer_did or self._get_signer().did
         log_id = cp.event_log_id_for(records)
-        result = {"checkpoint": cp.verify_checkpoint(self.latest_checkpoint(tenant_id), did, log_id, records)}
+        latest = self.latest_checkpoint(tenant_id)
+        # Without an explicit signer_did, an older key is accepted per the key history.
+        pick = (lambda c: did) if signer_did else (lambda c: cp.trusted_signer(c, did))
+        result = {"checkpoint": cp.verify_checkpoint(latest, pick(latest), log_id, records)}
         if external_checkpoint is not None:
-            result["external_checkpoint"] = cp.verify_checkpoint(external_checkpoint, did, log_id, records)
+            result["external_checkpoint"] = cp.verify_checkpoint(
+                external_checkpoint, pick(external_checkpoint), log_id, records)
         for name, report in result.items():
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"

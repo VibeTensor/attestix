@@ -45,6 +45,7 @@ impl Issuer {
             Suite::EddsaJcs2022 => {
                 json!({"type": DATA_INTEGRITY_PROOF, "cryptosuite": EDDSA_JCS_2022})
             }
+            Suite::EcdsaJcs2019 => panic!("Issuer holds an Ed25519 key"),
         };
         proof["verificationMethod"] = json!(self.method());
         proof["proofPurpose"] = json!("assertionMethod");
@@ -742,4 +743,61 @@ fn pinned_root_keeps_its_own_list() {
         status(&cred, &delegate.list(&[], json!({"id": null})), alias),
         Ok(false)
     );
+}
+
+// W3C vc-di-ecdsa TestVectors/ecdsa-jcs-2019-p256 (testdata/w3c-ecdsa-jcs-2019-p256/SOURCE.txt).
+const W3C_ECDSA_SIGNED: &str = include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/signedJCSECDSAP256.json");
+const W3C_ECDSA_COMBINED: &str = include_str!("../testdata/w3c-ecdsa-jcs-2019-p256/combinedHashJCSECDSAP256.txt");
+
+fn ecdsa_vector() -> (Value, Vec<u8>, String) {
+    let signed: Value = serde_json::from_str(W3C_ECDSA_SIGNED).unwrap();
+    let vm = signed["proof"]["verificationMethod"].as_str().unwrap().to_string();
+    let did = vm.split('#').next().unwrap();
+    (signed.clone(), assertion_key_any(did, &vm, None).unwrap(), did.to_string())
+}
+
+#[test]
+fn w3c_ecdsa_jcs_2019_p256_vector_verifies() {
+    let (signed, key, _) = ecdsa_vector();
+    assert_eq!(key.len(), 33);
+    assert_eq!(verify_proof(&signed, &key), Ok(()));
+    let (doc, proof, _) = unsecure(&signed).unwrap();
+    assert_eq!(hex(&signing_input(&doc, &proof).unwrap()), W3C_ECDSA_COMBINED.trim());
+    let mut tampered = signed.clone();
+    tampered["credentialSubject"]["alumniOf"] = json!("Another School");
+    assert!(verify_proof(&tampered, &key).is_err());
+    // The suite and the key must agree: no EdDSA reading of an ECDSA proof, and back.
+    let mut relabelled = signed.clone();
+    relabelled["proof"]["cryptosuite"] = json!(EDDSA_JCS_2022);
+    assert!(verify_proof(&relabelled, &key).is_err());
+    assert!(verify_proof(&signed, &[7u8; 32]).is_err());
+    // The 0.6 Ed25519-only API refuses a P-256 key rather than truncating it.
+    let vm = signed["proof"]["verificationMethod"].as_str().unwrap();
+    assert!(assertion_key(vm.split('#').next().unwrap(), vm, None).is_err());
+}
+
+#[test]
+fn ecdsa_jcs_2019_round_trip_and_jwk_did_document() {
+    use p256::ecdsa::signature::Signer as _;
+    let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+    let point = sk.verifying_key().to_encoded_point(false);
+    let compressed = sk.verifying_key().to_encoded_point(true).as_bytes().to_vec();
+    let did = "did:web:issuer.example";
+    let method = format!("{did}#p256");
+    let mut doc = json!({"@context": ["https://www.w3.org/ns/credentials/v2"], "type": ["VerifiableCredential"],
+        "issuer": did, "credentialSubject": {"id": "did:example:s"}});
+    let proof = json!({"type": DATA_INTEGRITY_PROOF, "cryptosuite": ECDSA_JCS_2019, "created": "2026-12-29T00:00:00Z",
+        "verificationMethod": method, "proofPurpose": "assertionMethod"});
+    let data = signing_input(doc.as_object().unwrap(), proof.as_object().unwrap()).unwrap();
+    let sig: p256::ecdsa::Signature = sk.sign(&data);
+    let mut p = proof.clone();
+    p["proofValue"] = json!(encode_proof_value(Suite::EcdsaJcs2019, &sig.to_bytes()));
+    doc["proof"] = p;
+    let web = json!({"id": did, "verificationMethod": [{"id": method, "type": "JsonWebKey", "controller": did,
+        "publicKeyJwk": {"kty": "EC", "crv": "P-256",
+            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()), "y": URL_SAFE_NO_PAD.encode(point.y().unwrap())}}],
+        "assertionMethod": [method]});
+    let key = assertion_key_any(did, &method, Some(&web)).unwrap();
+    assert_eq!(key, compressed);
+    assert_eq!(verify_proof(&doc, &key), Ok(()));
 }

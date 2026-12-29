@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.config import apply_ops, load_compliance
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -178,13 +178,13 @@ class ComplianceService:
     ):
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0).
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="credentials")
         self._server_did = self._signer.did
         self._identity_svc = None
         self._credential_svc = None
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
 
     @property

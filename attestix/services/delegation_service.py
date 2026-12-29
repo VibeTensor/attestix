@@ -22,10 +22,12 @@ import jwt
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import (
     did_key_to_public_key,
-    load_or_create_signing_key,
+    key_alg,
     public_key_to_bytes,
     strict_json_loads,
 )
+from attestix.signing import Signer, select_signer
+from attestix.signing import history as key_history
 from attestix.config import (
     CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, peek_document,
 )
@@ -103,7 +105,7 @@ def _segment(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def _decode_once(token, public_key) -> Optional[dict]:
+def _decode_once(token, public_key, claims=None) -> Optional[dict]:
     """Claims of a token that jwt.decode and _malformed would both accept, else None.
 
     Each segment is decoded and parsed once and the signature checked once.
@@ -117,21 +119,60 @@ def _decode_once(token, public_key) -> Optional[dict]:
         if len(parts) != 3:
             return None
         header = strict_json_loads(_segment(parts[0]))
-        claims = strict_json_loads(_segment(parts[1]))
+        if claims is None:
+            claims = strict_json_loads(_segment(parts[1]))
         if not (
             isinstance(header, dict) and isinstance(claims, dict)
-            and header.get("alg") == "EdDSA" and header.keys() <= _HEADER_FIELDS
+            and header.get("alg") == key_alg(public_key) and header.keys() <= _HEADER_FIELDS
         ) or _claims_problem(header, claims):
             return None
         # jwt.decode refuses exp <= now (no leeway).
         if "exp" in claims and int(claims["exp"]) <= time.time():
             return None
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
-        if not attestix_core.ed25519_verify(public_key_to_bytes(public_key), signing_input, _segment(parts[2])):
+        alg, raw = key_alg(public_key), public_key_to_bytes(public_key)
+        if not (attestix_core.ed25519_verify(raw, signing_input, _segment(parts[2])) if alg == "EdDSA"
+                else attestix_core.verify_signature(alg, raw, signing_input, _segment(parts[2]))):
             return None
         return claims
     except Exception:
         return None
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _jws(payload: dict, signer) -> str:
+    """Compact JWS over ``payload``, laid out as jwt.encode does (sorted header)."""
+    import json
+
+    header = {"alg": signer.alg, "typ": "JWT", "ucv": "0.9.0"}  # ucv: UCAN version
+    signing_input = (
+        _b64url(json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        + "." + _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    )
+    return signing_input + "." + _b64url(signer.sign_bytes(signing_input.encode("ascii")))
+
+
+def _issuer_key(token: str, current_did: str):
+    """(public key, parsed claims): the key of the token's ``iss`` if it was this
+    server's delegation key at ``iat`` (key history), else None. Read before the
+    signature check; the signature then covers both claims."""
+    try:
+        claims = strict_json_loads(_segment(token.split(".")[1]))
+    except Exception:
+        return None, None
+    if not isinstance(claims, dict):
+        return None, None
+    try:
+        # iat is whole seconds; a rotation inside that second leaves both keys possible.
+        return key_history.trusted_key(claims.get("iss"), claims.get("iat"), "delegation", current_did,
+                                       slack_seconds=1), claims
+    except key_history.KeyHistoryError:
+        raise
+    except Exception:
+        return None, None
 
 
 def _jti_index(document: dict) -> dict:
@@ -185,8 +226,11 @@ class DelegationService:
         self,
         emitter: Optional[AuditEventEmitter] = None,
         tenant_id: str = DEFAULT_TENANT,
+        signer: Optional[Signer] = None,
     ):
-        self._private_key, self._server_did = load_or_create_signing_key()
+        # Signs through the KeyProvider seam; no private key is held here.
+        self._signer = signer or select_signer(purpose="delegation")
+        self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
         self._emitter = resolve_emitter(emitter)
@@ -293,17 +337,8 @@ class DelegationService:
                 "typ": "ucan/delegation",
             }
 
-            # Sign with server key using Ed25519/EdDSA
-            token = jwt.encode(
-                payload,
-                self._private_key,
-                algorithm="EdDSA",
-                headers={
-                    "typ": "JWT",
-                    "ucv": "0.9.0",  # UCAN version
-                    "alg": "EdDSA",
-                },
-            )
+            # JWS signed by the signer (EdDSA or ES256), in PyJWT's byte layout.
+            token = _jws(payload, self._signer)
 
             # Record delegation (token omitted from persistent storage for security)
             delegation_record = {
@@ -387,15 +422,19 @@ class DelegationService:
             _store = {}
 
         try:
-            # Get server public key for verification
-            public_key = did_key_to_public_key(self._server_did)
+            # The key this server used for delegation when the token was issued.
+            public_key, peeked = _issuer_key(token, self._server_did)
+            if public_key is None:
+                # Not a key of ours at that time: check against the current key,
+                # which fails with the same reasons as before.
+                public_key = did_key_to_public_key(self._server_did)
 
-            claims = _decode_once(token, public_key)
+            claims = _decode_once(token, public_key, peeked)
             if claims is None:
                 claims = jwt.decode(
                     token,
                     public_key,
-                    algorithms=["EdDSA"],
+                    algorithms=[key_alg(public_key)],
                     # nbf and iat are checked below with the shared tolerance.
                     options={"verify_aud": False, "verify_nbf": False, "verify_iat": False},
                 )
@@ -403,6 +442,11 @@ class DelegationService:
                 problem = _malformed(token)
                 if problem:
                     return {"valid": False, "reason": f"Malformed token: {problem}"}
+                parts = token.split(".")
+                if key_alg(public_key) != "EdDSA" and not attestix_core.verify_signature(
+                        key_alg(public_key), public_key_to_bytes(public_key),
+                        f"{parts[0]}.{parts[1]}".encode("ascii"), _segment(parts[2])):
+                    return {"valid": False, "reason": "Invalid token"}  # e.g. a high-S ES256 twin
 
             latest = time.time() + CLOCK_TOLERANCE_SECONDS
             if any(claims.get(name, 0) > latest for name in ("nbf", "iat")):
