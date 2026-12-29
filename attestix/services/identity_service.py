@@ -410,7 +410,7 @@ class IdentityService:
             return False
 
         references = {agent_id}
-        id_fields = {"id", "profile_id", "assessment_id", "declaration_id",
+        id_fields = {"id", "profile_id", "assessment_id", "declaration_id", "record_id",
                      "entry_id", "jti", "delegation_id", "anchor_id"}
         recovery_documents = [
             document for collection in documents
@@ -432,6 +432,7 @@ class IdentityService:
             ("compliance", "profiles"): "compliance_profiles",
             ("compliance", "assessments"): "compliance_assessments",
             ("compliance", "declarations"): "compliance_declarations",
+            ("compliance", "records"): "compliance_records",
             ("delegations", "delegations"): "delegations",
             ("provenance", "entries"): "provenance_entries",
             ("provenance", "audit_log"): "audit_log_entries",

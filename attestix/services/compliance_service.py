@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
-from attestix.config import apply_ops, load_compliance
+from attestix.config import apply_ops, load_compliance, update_record
 from attestix.storage.repository import ConflictError
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import Signer, select_signer
@@ -912,9 +912,7 @@ class ComplianceService:
             "recorded_by": self._server_did,
         }
         record["signature"] = self._signer.sign(record)
-        data = load_compliance()
-        data.setdefault("records", []).append(record)
-        save_compliance(data)
+        apply_ops("compliance", [["append", "records", record]])
         safe_emit(
             self._emitter, action=f"compliance.record_{record_type}", target_id=record["record_id"],
             target_collection="compliance", actor=self._server_did, tenant_id=self._tenant_id,
@@ -1027,21 +1025,27 @@ class ComplianceService:
         authority_reference: Optional[str] = None,
     ) -> dict:
         """Record reporting dates and corrective action on an incident; re-signs it."""
-        data = load_compliance()
-        for rec in data.get("records", []):
-            if rec.get("record_id") == incident_id and rec.get("record_type") == "serious_incident":
-                for key, value in (("initial_report_at", initial_report_at), ("complete_report_at", complete_report_at),
-                                   ("corrective_action", corrective_action), ("authority_reference", authority_reference)):
-                    if value is not None:
-                        rec[key] = value
-                rec["updated_at"] = datetime.now(timezone.utc).isoformat()
-                rec["signature"] = self._signer.sign({k: v for k, v in rec.items() if k != "signature"})
-                save_compliance(data)
-                safe_emit(self._emitter, action="compliance.update_serious_incident", target_id=incident_id,
-                          target_collection="compliance", actor=self._server_did, tenant_id=self._tenant_id,
-                          after={"record_id": incident_id, "agent_id": rec["agent_id"]})
-                return rec
-        return {"error": f"No serious incident {incident_id}"}
+        def mutate(rec):
+            if rec.get("record_type") != "serious_incident":
+                return None
+            for key, value in (("initial_report_at", initial_report_at), ("complete_report_at", complete_report_at),
+                               ("corrective_action", corrective_action), ("authority_reference", authority_reference)):
+                if value is not None:
+                    rec[key] = value
+            rec["updated_at"] = datetime.now(timezone.utc).isoformat()
+            rec["signature"] = self._signer.sign({k: v for k, v in rec.items() if k != "signature"})
+            return rec
+
+        # Compare-and-swap on the one record (storage contract): a concurrent
+        # change re-reads and re-signs, so no update is lost.
+        changed = update_record("compliance_records", incident_id, mutate, id_field="record_id")
+        if changed is None or changed[1] is None:
+            return {"error": f"No serious incident {incident_id}"}
+        rec = changed[1]
+        safe_emit(self._emitter, action="compliance.update_serious_incident", target_id=incident_id,
+                  target_collection="compliance", actor=self._server_did, tenant_id=self._tenant_id,
+                  after={"record_id": incident_id, "agent_id": rec["agent_id"]})
+        return rec
 
     def list_records(self, agent_id: str, record_type: Optional[str] = None) -> List[dict]:
         """Article 9, 72 and 73 records for an agent, oldest first."""

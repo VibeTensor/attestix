@@ -176,4 +176,8 @@ def test_cache_directories_are_not_scanned(tmp_path):
 
 
 def test_real_checkout_passes():
-    guard.require_dated_changelog(ROOT, guard.project_metadata(ROOT, 'v0.6.1')['version'])
+    # The checkout carries no release-date placeholder and the last released
+    # version (0.6.1) keeps its dated heading. On release/0.7.0 the 0.7.0
+    # heading is still "unreleased"; the release commit dates it and switches
+    # this check to VERSION.
+    guard.require_dated_changelog(ROOT, '0.6.1')

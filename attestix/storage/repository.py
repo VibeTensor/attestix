@@ -36,7 +36,7 @@ DOCUMENTS: Dict[str, dict] = {
     # 0.6.0: VC 2.0 status list indexes (ints only), so issuing appends.
     "status_list": {"allocated": [], "revoked": []},
     "delegations": {"delegations": []},
-    "compliance": {"profiles": [], "assessments": [], "declarations": []},
+    "compliance": {"profiles": [], "assessments": [], "declarations": [], "records": []},
     "reputation": {"interactions": [], "scores": {}},
     "provenance": {"entries": [], "audit_log": []},
     "anchors": {"anchors": []},
@@ -53,6 +53,8 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     "status_list": ("status_list", "allocated"),
     "delegations": ("delegations", "delegations"),
     "compliance": ("compliance", "profiles"),
+    # 0.7.0: signed EU AI Act Article 9, 72 and 73 records (regulation packs).
+    "compliance_records": ("compliance", "records"),
     "reputation": ("reputation", "interactions"),
     "provenance": ("provenance", "entries"),
     # The per-agent action logs (one hash chain per agent in one list).
@@ -86,6 +88,7 @@ ROW_IDS: Dict[Tuple[str, str], str] = {
     ("compliance", "profiles"): "agent_id",
     ("compliance", "assessments"): "assessment_id",
     ("compliance", "declarations"): "declaration_id",
+    ("compliance", "records"): "record_id",
     ("provenance", "entries"): "entry_id",
     ("provenance", "audit_log"): "log_id",
     ("provenance", "checkpoints"): "agent_id",
