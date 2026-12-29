@@ -9,6 +9,7 @@ from attestix.config import storage_transaction, storage_transactional
 import hashlib
 import json
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -293,29 +294,40 @@ class ProvenanceService:
                 ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, {
                     "agent_id": agent_id,
                     "checkpoint": cp.sign_checkpoint(self._signer, cp.log_id_for(agent_log), agent_log)}])
-                # The action log is itself the audit record: write its audit.json
-                # event first and fail the call if that is impossible (a full disk
-                # can let the small journal line through while the event fails),
-                # so no committed entry is left without its event.
-                if self._emitter is not None:
-                    self._emitter.emit(
-                        action="provenance.log_action",
-                        target_id=log_id,
-                        target_collection="provenance",
-                        actor=self._server_did,
-                        tenant_id=self._tenant_id,
-                        after={"log_id": log_id, "agent_id": agent_id,
-                               "action_type": action_type},
-                    )
-                # ponytail: a failure after the event, or a lost compare-and-set that
-                # is retried, leaves an event for an entry that was never stored; one
-                # shared transaction for both documents is the fix (S5).
+                # Compare-and-set first: if another writer extended the log, nothing
+                # was written (no entry, no event) and the loop chains again.
+                previous = deepcopy(next((r for r in data.get("checkpoints", [])
+                                          if r.get("agent_id") == agent_id), None))
                 try:
                     repo.apply_ops("provenance", ops, guard=("audit_log", head))
                 except ConflictError:
                     if attempt + 1 == _CHAIN_RETRIES:
                         raise
                     continue  # re-read the head and chain again
+                # The action log is itself the audit record: its audit.json event
+                # must exist too, so if the event cannot be written (a full disk can
+                # let the small journal line through), the entry is taken back out.
+                if self._emitter is not None:
+                    try:
+                        self._emitter.emit(
+                            action="provenance.log_action",
+                            target_id=log_id,
+                            target_collection="provenance",
+                            actor=self._server_did,
+                            tenant_id=self._tenant_id,
+                            after={"log_id": log_id, "agent_id": agent_id,
+                                   "action_type": action_type},
+                        )
+                    except Exception:
+                        undo = [["del_by", "audit_log", {"log_id": log_id}],
+                                ["del_by", "payloads", {"log_id": log_id}],
+                                ["put_by", "checkpoints", {"agent_id": agent_id}, previous] if previous
+                                else ["del_by", "checkpoints", {"agent_id": agent_id}]]
+                        # Only while this entry is still the newest one (guarded).
+                        newest, now = repo.last("provenance_audit_log")
+                        if newest == log_entry:
+                            repo.apply_ops("provenance", undo, guard=("audit_log", now))
+                        raise
 
                 return {**log_entry, "payload": payload} if payload is not None else log_entry
         except Exception as e:
