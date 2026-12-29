@@ -814,9 +814,89 @@ def webhook_sink(url: str, secret: bytes, timeout: float = 2.0) -> Callable[[dic
     return sink
 
 
+class _RateLimit:
+    """At most ``count`` alerts per ``seconds`` for one sink; the rest are dropped and counted."""
+
+    def __init__(self, count: int, seconds: float):
+        from collections import deque
+        self.count, self.seconds, self.times = count, seconds, deque()
+
+    def allow(self) -> bool:
+        now = time.monotonic()
+        while self.times and now - self.times[0] >= self.seconds:
+            self.times.popleft()
+        if len(self.times) >= self.count:
+            METRICS["alert_rate_limited"] += 1
+            return False
+        self.times.append(now)
+        return True
+
+
+def alert_text(event: dict, title: str = "Attestix alert") -> str:
+    """Plain text for chat sinks: the decision, tool, agent, session and signed record.
+    Never the call arguments (the event does not carry them)."""
+    rec = event.get("record") or {}
+    return (f"{title}: {str(event.get('outcome')).upper()} {event.get('action')}\n"
+            f"agent: {event.get('agent')}\nsession: {event.get('session')}\nreason: {event.get('reason')}\n"
+            f"decision: {event.get('evaluation_id')}\nrecord: seq {rec.get('seq')} {rec.get('hash')}\n"
+            f"enforced: {event.get('enforced')}")
+
+
+def _post_json(url: str, payload: dict, timeout: float, what: str) -> bytes:
+    """POST JSON; on failure raise an error that never contains the URL (it may hold a token)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator URL)
+            return resp.read(64 * 1024)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{what} answered HTTP {e.code}") from None
+    except Exception as e:  # noqa: BLE001 - message may echo the URL; keep only the type
+        raise RuntimeError(f"{what} send failed ({type(e).__name__})") from None
+
+
+def telegram_sink(token: str, chat_id: str, *, title: str = "Attestix alert", per_minute: int = 20,
+                  timeout: float = 5.0, api_base: str = "https://api.telegram.org") -> Callable[[dict], None]:
+    """Send each alert to a Telegram chat through a bot. The token is used only in the
+    request URL and never logged; failures raise a token-free error (counted, never
+    changing the decision). At most ``per_minute`` messages a minute."""
+    if not token or not chat_id:
+        raise ValueError("a Telegram sink needs a bot token and a chat id")
+    limit = _RateLimit(per_minute, 60)
+
+    def sink(event: dict) -> None:
+        if not limit.allow():
+            return
+        body = json.loads(_post_json(f"{api_base.rstrip('/')}/bot{token}/sendMessage",
+                                     {"chat_id": chat_id, "text": alert_text(event, title),
+                                      "disable_web_page_preview": True}, timeout, "Telegram") or b"{}")
+        if not body.get("ok"):
+            raise RuntimeError("Telegram did not accept the message")
+    sink.__name__ = "telegram"
+    return sink
+
+
+def slack_sink(webhook_url: str, *, title: str = "Attestix alert", per_minute: int = 20,
+               timeout: float = 5.0) -> Callable[[dict], None]:
+    """Post each alert to a Slack incoming webhook (the URL is a secret; never logged)."""
+    if not webhook_url.startswith(("https://", "http://")):
+        raise ValueError("a Slack sink needs an http(s) incoming-webhook URL")
+    limit = _RateLimit(per_minute, 60)
+
+    def sink(event: dict) -> None:
+        if limit.allow():
+            _post_json(webhook_url, {"text": alert_text(event, title)}, timeout, "Slack")
+    sink.__name__ = "slack"
+    return sink
+
+
 def notifiers_from_env() -> list:
     """Sinks named in ATTESTIX_ALERT_SINKS, comma-separated: ``stderr``, ``file:PATH``,
-    ``webhook:URL`` (with ATTESTIX_ALERT_WEBHOOK_SECRET). Empty by default."""
+    ``webhook:URL`` (with ATTESTIX_ALERT_WEBHOOK_SECRET), ``telegram`` (ATTESTIX_ALERT_TELEGRAM_TOKEN,
+    ATTESTIX_ALERT_TELEGRAM_CHAT_ID) and ``slack`` (ATTESTIX_ALERT_SLACK_WEBHOOK_URL). Secrets come
+    only from their own variables, never from the sink list. Empty by default."""
     out = []
     for item in (os.environ.get("ATTESTIX_ALERT_SINKS") or "").split(","):
         item = item.strip()
@@ -829,6 +909,12 @@ def notifiers_from_env() -> list:
             out.append(file_sink(arg))
         elif kind == "webhook" and arg:
             out.append(webhook_sink(arg, (os.environ.get("ATTESTIX_ALERT_WEBHOOK_SECRET") or "").encode("utf-8")))
+        elif kind == "telegram" and not arg:
+            out.append(telegram_sink(os.environ.get("ATTESTIX_ALERT_TELEGRAM_TOKEN", ""),
+                                     os.environ.get("ATTESTIX_ALERT_TELEGRAM_CHAT_ID", "")))
+        elif kind == "slack" and not arg:
+            out.append(slack_sink(os.environ.get("ATTESTIX_ALERT_SLACK_WEBHOOK_URL", "")))
         else:
-            raise ValueError(f"ATTESTIX_ALERT_SINKS: unknown sink {item!r} (stderr, file:PATH, webhook:URL)")
+            raise ValueError(f"ATTESTIX_ALERT_SINKS: unknown sink {kind!r} (stderr, file:PATH, webhook:URL, "
+                             "telegram, slack)")
     return out
