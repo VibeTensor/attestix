@@ -180,6 +180,9 @@ impl Pg {
             cfg.password(p);
         }
         let local = cfg.get_hosts().iter().all(|h| match h {
+            // Unix sockets exist only on unix targets (tokio-postgres has no
+            // such variant on Windows).
+            #[cfg(unix)]
             Host::Unix(_) => true,
             Host::Tcp(n) => matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1"),
         });
