@@ -6,7 +6,7 @@ Status: built and tested on local infrastructure only (Anvil, the Alto bundler a
 
 ## How it works
 
-1. The owner key signs a UserOperation for EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`) from an eth-infinitism SimpleAccount v0.7.
+1. The owner key signs a UserOperation from an eth-infinitism SimpleAccount, for EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`) or v0.6 (`0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`). The two versions share everything except the operation layout, its hash and the paymaster fields.
 2. The operation calls `SimpleAccount.execute(AnchorLog, 0, anchor(root))`. Here `root` is SHA-256 of the deployment checkpoint body, the same value every provider anchors.
 3. On the first operation, the account is created through the factory you configure.
 4. A bundler you choose submits the operation. If you configure an ERC-7677 paymaster (`pm_getPaymasterStubData`, `pm_getPaymasterData`), it pays the gas.
@@ -34,7 +34,9 @@ paymaster_url = "env:AA_PAYMASTER_URL" # optional ERC-7677 paymaster; without it
 paymaster_context = {}                 # optional, provider-defined ERC-7677 context
 signer = "azurekv://VAULT/keys/NAME"   # owner key; keyfile: only on test chain ids
 anchor_log = "0x..."                   # AnchorLog contract
-factory = "0x..."                      # SimpleAccountFactory v0.7 you have checked
+entry_point_version = "auto"           # "0.6", "0.7" or "auto"
+factory_v06 = "0x..."                  # SimpleAccountFactory v0.6 you have checked
+factory_v07 = "0x..."                  # SimpleAccountFactory v0.7 you have checked
 salt = 0                               # account = factory.getAddress(owner, salt)
 max_anchors_per_day = 48
 max_fee_per_day_wei = "200000000000000" # required on non-test chains
@@ -44,6 +46,8 @@ max_fee_per_day_wei = "200000000000000" # required on non-test chains
 2. URLs pass the SSRF guard: https only, and public addresses unless `allow_private = true`.
 3. URLs never appear in receipts, the journal, the provider description or error text.
 4. `keyfile:` and `env:EVM_PRIVATE_KEY` signers are refused on any non-test chain id, including 8453, 1, 10, 42161 and 137.
+5. `auto` asks the bundler (`eth_supportedEntryPoints`) once per process and takes v0.7 if it is offered and has a factory here, otherwise v0.6, otherwise refuses. An explicit version the bundler does not offer is refused.
+6. Each version has its own account address (a different factory), so the trust file must list the account for the version in use. Do not change the version while an operation is pending: the journal entry finishes only under the version that built it.
 
 ## What the verifier checks
 
@@ -69,18 +73,18 @@ Verification is online, against an RPC the verifier chooses. It is not offline v
 ## Limits
 
 1. Trusting the account means trusting whoever controls its owner key. SimpleAccount can also be upgraded by its owner. Give each account a validity window in the trust file.
-2. The per-root nonce key costs a fresh storage slot per anchor, about 20,000 extra gas. This is an estimate and was not measured on Base.
+2. Gas measured locally (Anvil, VerifyingPaymaster, `actualGasUsed`): v0.7 about 260,800 for the first operation, which creates the account, then 104,900 to 117,100 per anchor; v0.6 about 286,800 then 127,900. Part of that is the per-root nonce key's fresh storage slot. Base adds an L1 data fee that Anvil does not charge.
 3. The bundler and the paymaster see the operation, which holds the anchored value, the account and the gas fields, and they also see your IP and timing. They never see the checkpoint, tick roots or any log content.
 4. In local tests, one expired paymaster signature in a shared bundle stalled every operation in the Alto mempool until the bundler was restarted. Receipts stay `pending` and are refreshed later. Watch bundler health.
-5. Only EntryPoint v0.7 and SimpleAccount v0.7 are supported.
+5. Only EntryPoint v0.6 and v0.7 with the matching SimpleAccount are supported.
 
 ## Go-live checklist (owner)
 
-1. BLOCKER: confirm that Coinbase CDP supports EntryPoint v0.7. As of 29 December 2026 the CDP paymaster reference says "the only supported entrypoint is v0.6" ([JSON-RPC reference](https://docs.cdp.coinbase.com/api-reference/json-rpc-api/paymaster.md), [troubleshooting reference](https://docs.cdp.coinbase.com/paymaster/reference-troubleshooting/json-rpc-reference)).
-    a. Call `eth_supportedEntryPoints` on your own CDP Base Sepolia endpoint (`https://api.developer.coinbase.com/rpc/v1/base-sepolia/<key>`). The provider refuses a bundler that does not list v0.7.
-    b. If v0.7 is not listed, either use another bundler and paymaster that offer v0.7 and ERC-7677, or ask for a v0.6 variant. A v0.6 variant is not built.
+1. Confirm which EntryPoint versions Coinbase CDP serves. As of 29 December 2026 the CDP paymaster reference says "the only supported entrypoint is v0.6" ([JSON-RPC reference](https://docs.cdp.coinbase.com/api-reference/json-rpc-api/paymaster.md), [troubleshooting reference](https://docs.cdp.coinbase.com/paymaster/reference-troubleshooting/json-rpc-reference)).
+    a. Call `eth_supportedEntryPoints` on your own CDP Base Sepolia endpoint (`https://api.developer.coinbase.com/rpc/v1/base-sepolia/<key>`).
+    b. The v0.6 path removes the CDP blocker only if that call lists `0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`. Then use `entry_point_version = "0.6"` (or `auto`) with `factory_v06`. If it lists neither version, use another ERC-7677 bundler and paymaster.
 2. Owner key: create an Azure Key Vault P-256K key in the HSM tier, reached by managed identity, and set `signer = "azurekv://..."`. Never use a keyfile.
-3. Factory: either check that the SimpleAccountFactory v0.7 on Base runs the code of the [eth-infinitism v0.7.0](https://github.com/eth-infinitism/account-abstraction/releases/tag/v0.7.0) build, or deploy your own from that source. The release names only the EntryPoint address.
+3. Factory: for the version you use, either check that the SimpleAccountFactory on Base runs the code of the eth-infinitism [v0.6.0](https://github.com/eth-infinitism/account-abstraction/releases/tag/v0.6.0) or [v0.7.0](https://github.com/eth-infinitism/account-abstraction/releases/tag/v0.7.0) build, or deploy your own from that source.
 4. AnchorLog: deploy it on Base mainnet with CREATE2 at the same address as on Sepolia, and verify the source on the explorer.
 5. Base gas credits: Pavan submits the YC Base form himself.
 6. CDP project and policy:
