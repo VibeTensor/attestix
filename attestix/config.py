@@ -78,14 +78,26 @@ CLOCK_TOLERANCE_SECONDS = 60
 
 
 @contextmanager
-def storage_transaction():
-    """Serialize storage operations across threads and processes (and hosts,
-    where the configured backend can): delegates to its ``transaction()``.
+def storage_transaction(scope: str = "global"):
+    """The configured backend's ``transaction(scope)``.
 
-    This synchronous context must never span an asynchronous await.
-    It provides isolation, not rollback of writes to multiple collections.
+    File backend: one lock per data directory, across threads and processes
+    (every read-modify-write is serialized). SQL and object backends: the
+    ``global`` scope takes no lock, because every write is a compare-and-set
+    (chain heads, records, erasure); a named scope is an exclusive lock across
+    processes and hosts. Never span an asynchronous await; no rollback.
     """
-    with _repo().transaction():
+    with _repo().transaction(scope):
+        yield
+
+
+@contextmanager
+def data_dir_lock():
+    """Exclusive across threads and processes for local files in the data
+    directory (signing keys, key history), whatever the storage backend."""
+    from attestix.storage.file_repository import FileRepository
+
+    with FileRepository(data_dir=DATA_DIR).transaction():
         yield
 
 
@@ -132,7 +144,6 @@ def _atomic_write_json(filepath: Path, data: dict):
             temp_path.unlink()
 
 
-@storage_transactional
 def _safe_load(filepath: Path, default: dict) -> dict:
     """Load JSON with file locking; refuse to guess when the file is corrupt."""
     lock = FileLock(str(filepath) + ".lock", timeout=5)
@@ -150,7 +161,6 @@ def _safe_load(filepath: Path, default: dict) -> dict:
             ) from e
 
 
-@storage_transactional
 def _safe_save(filepath: Path, data: dict):
     """Save JSON with file locking and atomic write."""
     lock = FileLock(str(filepath) + ".lock", timeout=5)
@@ -203,9 +213,38 @@ def use_repository(repository):
         _repository = saved
 
 
-def apply_ops(collection: str, ops: list, guard=None) -> None:
+def apply_ops(collection: str, ops: list, guard=None, tenant_id=None) -> None:
     """Record-level write: journal operations on one document, applied atomically."""
-    _repo().apply_ops(collection, ops, guard=guard)
+    _repo().apply_ops(collection, ops, guard=guard, tenant_id=tenant_id)
+
+
+
+
+def update_record(collection: str, record_id, mutate, *, id_field: str):
+    """Compare-and-swap read-modify-write of the first record whose
+    ``id_field`` equals ``record_id`` (document tenant): ``mutate(copy)``
+    returns the new record or None to leave it. A concurrent change makes the
+    swap lose; the record is then read again and ``mutate`` runs again, so no
+    update is ever lost. Returns ``(old, new)`` or None when absent."""
+    from copy import deepcopy
+
+    from attestix.storage.repository import CAS_RETRIES, ConflictError, backoff, resolve
+
+    key = resolve(collection)[1]
+    repo = _repo()
+    for attempt in range(CAS_RETRIES):
+        old = repo.get(collection, record_id, id_field=id_field)
+        if old is None:
+            return None
+        new = mutate(deepcopy(old))
+        if new is None:
+            return old, None
+        try:
+            repo.apply_ops(collection, [["swap", key, old, new]])
+            return old, new
+        except ConflictError:
+            backoff(attempt)
+    raise ConflictError(f"{collection} {record_id}: kept changing during the update")
 
 
 def peek_document(collection: str, read):

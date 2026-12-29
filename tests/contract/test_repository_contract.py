@@ -296,11 +296,11 @@ def test_transaction_excludes_a_second_instance(built):
     done = []
 
     def contender():
-        with other.transaction():
+        with other.transaction("job:a"):
             done.append("other")
 
-    with repo.transaction():
-        with repo.transaction():  # re-entrant
+    with repo.transaction("job:a"):
+        with repo.transaction("job:a"):  # re-entrant
             t = threading.Thread(target=contender)
             t.start()
             entered.wait(0.5)

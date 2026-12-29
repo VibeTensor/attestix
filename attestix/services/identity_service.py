@@ -25,6 +25,7 @@ from attestix.config import (
     UAIT_VERSION,
     load_identities,
     apply_ops,
+    update_record,
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -267,24 +268,27 @@ class IdentityService:
 
     @storage_transactional
     def revoke_identity(self, agent_id: str, reason: str = "") -> Optional[dict]:
-        """Mark a UAIT as revoked."""
-        data = load_identities()
-        for agent in data["agents"]:
-            if agent["agent_id"] == agent_id:
-                agent["revoked"] = True
-                agent["revocation_reason"] = reason
-                agent["revoked_at"] = datetime.now(timezone.utc).isoformat()
-                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
-                safe_emit(
-                    self._emitter,
-                    action="identity.revoke",
-                    target_id=agent_id,
-                    target_collection="identities",
-                    actor=self._server_did,
-                    tenant_id=self._tenant_id,
-                    after={"agent_id": agent_id, "revoked": True},
-                )
-                return agent
+        """Mark a UAIT as revoked (a compare-and-swap of the one record, so a
+        concurrent update of the same identity can never undo the revocation)."""
+        def revoke(agent):
+            agent["revoked"] = True
+            agent["revocation_reason"] = reason
+            agent["revoked_at"] = datetime.now(timezone.utc).isoformat()
+            return agent
+
+        changed = update_record("identities", agent_id, revoke, id_field="agent_id")
+        if changed is not None:
+            agent = changed[1]
+            safe_emit(
+                self._emitter,
+                action="identity.revoke",
+                target_id=agent_id,
+                target_collection="identities",
+                actor=self._server_did,
+                tenant_id=self._tenant_id,
+                after={"agent_id": agent_id, "revoked": True},
+            )
+            return agent
         return None
 
     def verify_identity(self, agent_id: str) -> dict:
@@ -520,41 +524,35 @@ class IdentityService:
     @storage_transactional
     def update_compliance_ref(self, agent_id: str, profile_id: str):
         """Link an EU AI Act compliance profile to a UAIT."""
-        data = load_identities()
-        for agent in data["agents"]:
-            if agent["agent_id"] == agent_id:
-                agent["eu_compliance"] = profile_id
-                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
-                safe_emit(
-                    self._emitter,
-                    action="identity.update",
-                    target_id=agent_id,
-                    target_collection="identities",
-                    actor=self._server_did,
-                    tenant_id=self._tenant_id,
-                    after={"agent_id": agent_id, "eu_compliance": profile_id},
-                )
-                return
+        if update_record("identities", agent_id, lambda a: {**a, "eu_compliance": profile_id},
+                         id_field="agent_id") is not None:
+            safe_emit(
+                self._emitter,
+                action="identity.update",
+                target_id=agent_id,
+                target_collection="identities",
+                actor=self._server_did,
+                tenant_id=self._tenant_id,
+                after={"agent_id": agent_id, "eu_compliance": profile_id},
+            )
+            return
         return
 
     @storage_transactional
     def update_reputation(self, agent_id: str, score: float):
         """Update the reputation score on a UAIT."""
-        data = load_identities()
-        for agent in data["agents"]:
-            if agent["agent_id"] == agent_id:
-                agent["reputation_score"] = round(score, 4)
-                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
-                safe_emit(
-                    self._emitter,
-                    action="identity.update",
-                    target_id=agent_id,
-                    target_collection="identities",
-                    actor=self._server_did,
-                    tenant_id=self._tenant_id,
-                    after={"agent_id": agent_id, "reputation_score": round(score, 4)},
-                )
-                return
+        if update_record("identities", agent_id, lambda a: {**a, "reputation_score": round(score, 4)},
+                         id_field="agent_id") is not None:
+            safe_emit(
+                self._emitter,
+                action="identity.update",
+                target_id=agent_id,
+                target_collection="identities",
+                actor=self._server_did,
+                tenant_id=self._tenant_id,
+                after={"agent_id": agent_id, "reputation_score": round(score, 4)},
+            )
+            return
         return
 
     # --- Translation helpers ---

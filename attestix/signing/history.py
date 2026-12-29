@@ -309,11 +309,11 @@ def rotate(old_signer, new_signer, purposes=PURPOSES, at: Optional[datetime] = N
     every purpose since ``LEGACY_START`` (its real start is not recorded in 0.6).
     Returns the new entry. Both keys must be able to sign now.
     """
-    from attestix.config import storage_transaction
+    from attestix.config import data_dir_lock
 
     purposes = list(purposes)
     p = Path(path) if path else history_path()
-    with storage_transaction():
+    with data_dir_lock():
         entries = list(load(p) or [])
         if not entries:
             genesis = _entry(old_signer, 0, None, PURPOSES, LEGACY_START, None)

@@ -21,10 +21,10 @@ from copy import deepcopy
 from threading import Lock, RLock
 from typing import List, Optional, Tuple
 
-from attestix.storage.file_repository import _apply_ops
+from attestix.storage.file_repository import _apply_ops, _matches, check_writes
 from attestix.storage.repository import (
-    DEFAULT_TENANT, DOCUMENTS, ConflictError, Repository, assemble, dumps, iter_rows, resolve,
-    tenant_of,
+    DEFAULT_TENANT, DOCUMENTS, ROW_IDS, ConflictError, Repository, assemble, dumps, guards_of, iter_rows,
+    resolve, row_id, tenant_of,
 )
 
 
@@ -87,11 +87,19 @@ class PartitionRepository(Repository):
     # --- shared -----------------------------------------------------------------
 
     def _write(self, tenant: str, document: str, ops: list, guard=None) -> None:
-        if not self._apply(tenant, document, ops, guard):
+        if not self._apply(tenant, document, ops, guards_of(guard)):
             raise ConflictError(f"{document}: a concurrent write moved the head; re-read and retry")
 
     @contextmanager
     def transaction(self, scope: str = "global"):
+        """``global`` takes no lock here: every write is a compare-and-set
+        (chains, records, erasure), so unrelated writes run in parallel across
+        threads, processes and hosts. A named scope is a real exclusive lock
+        across processes (Postgres advisory lock, SQLite lock file, object
+        lease) for callers that need one."""
+        if scope == "global":
+            yield
+            return
         with self._rlock:
             depth = self._depth.get(scope, 0)
             self._depth[scope] = depth + 1
@@ -199,8 +207,20 @@ class PartitionRepository(Repository):
     def save_document(self, collection, data):
         self._replace(self._tenant, resolve(collection)[0], data)
 
-    def apply_ops(self, collection, ops, *, guard=None):
-        self._write(self._tenant, resolve(collection)[0], ops, guard)
+    def apply_ops(self, collection, ops, *, guard=None, tenant_id=None):
+        self._write(tenant_id or self._tenant, resolve(collection)[0], ops, guard)
+
+    def lookup(self, collection, value, *, id_field="id"):
+        document, key, _ = resolve(collection)
+        return [r for r in self._load(self._tenant, document).get(key, [])
+                if (r if id_field is None else (r.get(id_field) if isinstance(r, dict) else None)) == value]
+
+    def find_last(self, collection, match, *, tenant_id=None):
+        document, key, _ = resolve(collection)
+        for row in reversed(self._load(tenant_id or self._tenant, document).get(key, [])):
+            if _matches(row, match):
+                return row
+        return None
 
     def append_to_document(self, collection, record):
         document, key, _ = resolve(collection)
@@ -249,16 +269,39 @@ def _filter(match: dict) -> list:
     return [[k, dumps(v)] for k, v in match.items()]
 
 
-def _row_ops(ops: list) -> list:
-    """File journal operations as row operations for the Rust store."""
+def _match_filter(match: dict) -> list:
+    """A match as SQL filter pairs; ``{"": value}`` compares the whole body."""
+    return [["", dumps(match[""])]] if "" in match else _filter(match)
+
+
+def _sql_guards(guards: list) -> list:
+    out = []
+    for g in guards:
+        if g["guard"] == "head":
+            out.append(g)
+        else:
+            out.append({"guard": "row", "key": g["key"], "filter": _match_filter(g["match"]),
+                        "expected": None if g["expected"] is None else dumps(g["expected"])})
+    return out
+
+
+def _row_ops(document: str, ops: list) -> list:
+    """File journal operations as row operations for the Rust store (record ids
+    filled in from ROW_IDS so lookups are indexed)."""
     out = []
     for op in ops:
         kind, key = op[0], op[1]
         if kind == "append":
-            rid = op[3] if len(op) > 3 else None
+            rid = op[3] if len(op) > 3 and op[3] is not None else row_id(document, key, op[2])
             out.append({"op": "append", "key": key, "body": dumps(op[2]), "id": None if rid is None else str(rid)})
+        elif kind == "swap":
+            out.append({"op": "swap", "key": key, "old": dumps(op[2]), "body": dumps(op[3])})
+        elif kind == "add_unique":
+            out.append({"op": "add_unique", "key": key, "filter": _match_filter(op[2]), "body": dumps(op[3]),
+                        "id": row_id(document, key, op[3]), "if_absent": bool(len(op) > 4 and op[4])})
         elif kind == "put_by":
-            out.append({"op": "put_by", "key": key, "filter": _filter(op[2]), "body": dumps(op[3]), "upsert": True})
+            out.append({"op": "put_by", "key": key, "filter": _match_filter(op[2]), "body": dumps(op[3]), "upsert": True,
+                        "id": row_id(document, key, op[3])})
         elif kind == "put_row":  # the partition is the tenant
             out.append({"op": "put_by", "key": key, "filter": _filter({op[2]: op[3]}), "body": dumps(op[5])})
         elif kind == "del_row":
@@ -279,6 +322,8 @@ class SqlRepository(PartitionRepository):
         super().__init__(tenant_id=tenant_id)
         self._store = store
         self._name = name
+        if store.schema_version() < 2:  # 0.7.0 pre-release stores: index the record ids
+            store.backfill_ids([(doc, key, field) for (doc, key), field in ROW_IDS.items()])
 
     def describe(self) -> str:
         return self._name
@@ -286,9 +331,23 @@ class SqlRepository(PartitionRepository):
     def _load(self, tenant, document):
         return assemble(self._store.load(tenant, document), deepcopy(DOCUMENTS[document]))
 
-    def _apply(self, tenant, document, ops, guard):
-        key, head = guard if guard is not None else (None, 0)
-        return self._store.apply(tenant, document, json.dumps(_row_ops(ops)), key, head)
+    def _apply(self, tenant, document, ops, guards):
+        return self._store.apply(tenant, document, json.dumps(_row_ops(document, ops)),
+                                 json.dumps(_sql_guards(guards)))
+
+    def lookup(self, collection, value, *, id_field="id"):
+        document, key, _ = resolve(collection)
+        field = ROW_IDS.get((document, key))
+        if field != ("" if id_field is None else id_field) or isinstance(value, bool):
+            return super().lookup(collection, value, id_field=id_field)
+        rows = self._store.lookup(self._tenant, document, key, str(value))
+        return [r for r in (json.loads(x[4]) for x in rows)
+                if (r if id_field is None else (r.get(id_field) if isinstance(r, dict) else None)) == value]
+
+    def find_last(self, collection, match, *, tenant_id=None):
+        document, key, _ = resolve(collection)
+        row = self._store.find_last(tenant_id or self._tenant, document, key, [tuple(p) for p in _match_filter(match)])
+        return json.loads(row[4]) if row else None
 
     def _last(self, tenant, document, key):
         row = self._store.last(tenant, document, key)
@@ -298,11 +357,18 @@ class SqlRepository(PartitionRepository):
         return [(r[2], json.loads(r[4])) for r in self._store.scan(tenant, document, key, after, limit)]
 
     def _find(self, tenant, document, key, match):
-        row = self._store.find(tenant, document, key, [tuple(p) for p in _filter(match)])
+        field = ROW_IDS.get((document, key))
+        if field and list(match) == [field] and isinstance(match[field], (str, int)) and not isinstance(match[field], bool):
+            for x in self._store.lookup(tenant, document, key, str(match[field])):  # indexed
+                row = json.loads(x[4])
+                if _matches(row, match):
+                    return row
+            return None
+        row = self._store.find(tenant, document, key, [tuple(p) for p in _match_filter(match)])
         return json.loads(row[4]) if row else None
 
     def _replace(self, tenant, document, data):
-        self._store.replace(tenant, document, list(iter_rows(data)))
+        self._store.replace(tenant, document, list(iter_rows(data, document)))
 
     def _snapshot(self, tenant, document):
         rows = self._store.load(tenant, document)
@@ -310,7 +376,7 @@ class SqlRepository(PartitionRepository):
 
     def _replace_if(self, tenant, document, data, token):
         # One write transaction: the stored rows are compared with the rows read.
-        return self._store.replace(tenant, document, list(iter_rows(data)), token)
+        return self._store.replace(tenant, document, list(iter_rows(data, document)), token)
 
     def _partitions(self):
         return [tuple(p) for p in self._store.partitions()]
@@ -469,11 +535,13 @@ class ObjectRepository(PartitionRepository):
     def _load(self, tenant, document):
         return self._read(tenant, document)[0]
 
-    def _apply(self, tenant, document, ops, guard):
+    def _apply(self, tenant, document, ops, guards):
         for _ in range(self.RETRIES):
             doc, seqs, version = self._read(tenant, document)
-            if guard is not None and len(doc.get(guard[0], [])) != guard[1]:
+            # The head of a partition list is its length here (see _last).
+            if any(g["guard"] == "head" and len(doc.get(g["key"], [])) != g["head"] for g in guards):
                 return False
+            check_writes(doc, ops, [g for g in guards if g["guard"] == "row"], tenant)
             for op in ops:
                 _track(doc, seqs, op)
             if self._put(tenant, document, doc, seqs, version):

@@ -114,7 +114,7 @@ def _open(ref: str, opts: dict, purpose: Optional[str], scope: str):
         alg = opts.get("alg", "EdDSA")
         password = _password(opts)
         existed = Path(path).exists()
-        with _config.storage_transaction():
+        with _config.data_dir_lock():
             backend = keys.open_local(path, password, alg)
         if not existed and password is None:
             from attestix.auth.crypto import _warn_plaintext_key

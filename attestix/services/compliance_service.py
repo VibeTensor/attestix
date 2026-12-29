@@ -7,11 +7,13 @@ and declarations of conformity (Annex V).
 from attestix.config import storage_transactional
 
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.config import apply_ops, load_compliance
+from attestix.storage.repository import ConflictError
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import Signer, select_signer
 from attestix.storage.repository import DEFAULT_TENANT
@@ -315,7 +317,11 @@ class ComplianceService:
             signable = {k: v for k, v in profile.items() if k != "signature"}
             profile["signature"] = self._signer.sign(signable)
 
-            apply_ops("compliance", [["append", "profiles", profile]])
+            try:
+                # add_unique: two concurrent creations cannot both make a profile.
+                apply_ops("compliance", [["add_unique", "profiles", {"agent_id": agent_id}, profile]])
+            except ConflictError:
+                return {"error": f"Compliance profile already exists for {agent_id}. Use get_compliance_profile to view it."}
 
             # Link compliance profile to UAIT
             self.identity_svc.update_compliance_ref(agent_id, profile_id)
@@ -353,6 +359,7 @@ class ComplianceService:
             data = load_compliance()
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     if intended_purpose is not None:
                         p["ai_system"]["intended_purpose"] = intended_purpose
                     if transparency_obligations is not None:
@@ -367,7 +374,8 @@ class ComplianceService:
                     signable = {k: v for k, v in p.items() if k != "signature"}
                     p["signature"] = self._signer.sign(signable)
 
-                    apply_ops("compliance", [["put_by", "profiles", {"agent_id": agent_id}, p]])
+                    # Compare-and-swap: a concurrent change makes this fail, never vanish.
+                    apply_ops("compliance", [["swap", "profiles", old_p, p]])
                     safe_emit(
                         self._emitter,
                         action="compliance.update_profile",
@@ -465,11 +473,12 @@ class ComplianceService:
             # Update profile with assessment reference
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     p["conformity"]["assessment_completed"] = result in ("pass", "conditional")
                     p["conformity"]["assessment_id"] = assessment_id
                     p["conformity"]["ce_marking_eligible"] = assessment["ce_marking_eligible"]
                     p["updated_at"] = now
-                    ops.append(["put_by", "profiles", {"agent_id": agent_id}, p])
+                    ops.append(["swap", "profiles", old_p, p])
                     break
 
             apply_ops("compliance", ops)
@@ -670,9 +679,10 @@ class ComplianceService:
             # Update profile with declaration reference
             for p in data["profiles"]:
                 if p["agent_id"] == agent_id:
+                    old_p = deepcopy(p)
                     p["conformity"]["declaration_id"] = declaration_id
                     p["updated_at"] = now
-                    ops.append(["put_by", "profiles", {"agent_id": agent_id}, p])
+                    ops.append(["swap", "profiles", old_p, p])
                     break
 
             apply_ops("compliance", ops)

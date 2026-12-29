@@ -186,9 +186,14 @@ class BlockchainService:
             pass  # Config file missing or corrupt, return None
         return None
 
-    @storage_transactional
     def _save_schema_uid(self, schema_uid: str):
         """Cache schema UID to blockchain config file."""
+        from attestix.config import data_dir_lock
+
+        with data_dir_lock():
+            self._write_schema_uid(schema_uid)
+
+    def _write_schema_uid(self, schema_uid: str):
         config = {}
         try:
             if BLOCKCHAIN_CONFIG_FILE.exists():
@@ -683,8 +688,8 @@ class BlockchainService:
                 data = load_anchors()
                 for anchor in data["anchors"]:
                     if anchor.get("anchor_id") == result["anchor_id"]:
-                        anchor["batch_metadata"] = result["batch_metadata"]
-                        apply_ops("anchors", [["put_by", "anchors", {"anchor_id": anchor["anchor_id"]}, anchor]])
+                        apply_ops("anchors", [["swap", "anchors", dict(anchor),
+                                               {**anchor, "batch_metadata": result["batch_metadata"]}]])
                         break
 
             return result

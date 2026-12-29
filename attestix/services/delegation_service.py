@@ -29,7 +29,7 @@ from attestix.auth.crypto import (
 from attestix.signing import Signer, select_signer
 from attestix.signing import history as key_history
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, peek_document,
+    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, peek_document, update_record,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
@@ -587,29 +587,33 @@ class DelegationService:
             reason: Why this delegation is being revoked.
         """
         try:
-            data = load_delegations()
-            for d in data["delegations"]:
-                if d.get("jti") == jti:
-                    if d.get("revoked"):
-                        return {"error": f"Delegation {jti} is already revoked"}
-                    d["revoked"] = True
-                    d["revocation_reason"] = reason
-                    d["revoked_at"] = datetime.now(timezone.utc).isoformat()
-                    apply_ops("delegations", [["put_by", "delegations", {"jti": jti}, d]])
-                    safe_emit(
-                        self._emitter,
-                        action="delegation.revoke",
-                        target_id=jti,
-                        target_collection="delegations",
-                        actor=self._server_did,
-                        tenant_id=self._tenant_id,
-                        after={"jti": jti, "revoked": True},
-                    )
-                    return {
-                        "revoked": True,
-                        "jti": jti,
-                        "reason": reason,
-                    }
+            def revoke(d):
+                if d.get("revoked"):
+                    return None
+                d["revoked"] = True
+                d["revocation_reason"] = reason
+                d["revoked_at"] = datetime.now(timezone.utc).isoformat()
+                return d
+
+            # Compare-and-swap of the one record (no lost revocation under concurrency).
+            changed = update_record("delegations", jti, revoke, id_field="jti")
+            if changed is not None and changed[1] is None:
+                return {"error": f"Delegation {jti} is already revoked"}
+            if changed is not None:
+                safe_emit(
+                    self._emitter,
+                    action="delegation.revoke",
+                    target_id=jti,
+                    target_collection="delegations",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"jti": jti, "revoked": True},
+                )
+                return {
+                    "revoked": True,
+                    "jti": jti,
+                    "reason": reason,
+                }
             return {"error": f"Delegation {jti} not found"}
         except Exception as e:
             return {

@@ -33,8 +33,8 @@ from filelock import FileLock
 
 from attestix import config
 from attestix.storage.repository import (
-    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, JOURNAL_SEQ_KEY, ConflictError, Repository, record_digest,
-    resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
+    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, JOURNAL_SEQ_KEY, ConflictError, Repository, guards_of,
+    record_digest, resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
 )
 
 # Writes go to ``<file>.journal`` (one fsynced JSON line per change) instead of
@@ -69,6 +69,14 @@ def _apply_ops(doc: dict, ops: list) -> None:
                 rows.append(rec)
         elif kind == "del_by":  # delete every row whose fields match (0.7.0)
             rows[:] = [row for row in rows if not _matches(row, op[2])]
+        elif kind == "swap":  # compare-and-swap one record (0.7.0; checked by check_writes)
+            for i, row in enumerate(rows):
+                if row == op[2]:
+                    rows[i] = op[3]
+                    break
+        elif kind == "add_unique":  # insert unless a row matches (0.7.0; checked by check_writes)
+            if not any(_matches(row, op[2]) for row in rows):
+                rows.append(op[3])
         elif kind in ("put_row", "del_row"):  # by id field and tenant (legacy rows = default)
             id_field, record_id, tenant_id = op[2], op[3], op[4]
             for i, row in enumerate(rows):
@@ -107,7 +115,30 @@ def _resume(rows: list, cursor, field) -> int:
 
 
 def _matches(row, match: dict) -> bool:
+    if "" in match:  # scalar rows: the row itself
+        return row == match[""]
     return isinstance(row, dict) and all(row.get(k) == v for k, v in match.items())
+
+
+def check_writes(doc: dict, ops: list, guards: list, tenant_id: str = DEFAULT_TENANT) -> None:
+    """Refuse (ConflictError) before anything is applied when a guard, a
+    ``swap`` or an ``add_unique`` no longer holds against ``doc``."""
+    for g in guards:
+        rows = doc.get(g["key"], [])
+        if g["guard"] == "head":
+            ok = _head(rows if isinstance(rows, list) else [], tenant_id)[1] == g["head"]
+        else:
+            found = next((r for r in rows if _matches(r, g["match"])), None) if isinstance(rows, list) else None
+            ok = found == g["expected"]
+        if not ok:
+            raise ConflictError(f"{g['key']}: changed since it was read")
+    for op in ops:
+        rows = doc.get(op[1], [])
+        rows = rows if isinstance(rows, list) else []
+        if op[0] == "swap" and not any(r == op[2] for r in rows):
+            raise ConflictError(f"{op[1]}: the record changed since it was read")
+        if op[0] == "add_unique" and not (len(op) > 4 and op[4]) and any(_matches(r, op[2]) for r in rows):
+            raise ConflictError(f"{op[1]}: a matching record already exists")
 
 
 def _head(rows: list, tenant_id: str) -> Tuple[Optional[dict], int]:
@@ -222,6 +253,10 @@ class FileRepository(Repository):
         # file path -> last journal sequence applied / journal lines on disk.
         self._seq: Dict[str, int] = {}
         self._lines: Dict[str, int] = {}
+        # Id indexes for lookup(); _writes changes on every write by this
+        # instance (another process's write changes the stat token instead).
+        self._indexes: dict = {}
+        self._writes = 0
         if self._durability == DURABILITY_FAST:
             # Best-effort: never lose a batched tail on a clean interpreter exit.
             atexit.register(self.flush)
@@ -322,6 +357,7 @@ class FileRepository(Repository):
     def _commit(self, file_path, data: dict, ops: list) -> None:
         """Persist ``ops`` (already applied to ``data``) as one journal line."""
         key = str(file_path)
+        self._writes += 1
         if self._durability == DURABILITY_FAST or not Path(file_path).exists():
             # The first write creates the JSON file itself, so readers that only
             # check for the file (status, backups) see the collection at once.
@@ -369,23 +405,55 @@ class FileRepository(Repository):
             self._save_folded(file_path, self._cached_document(file_path, default))
 
     @_locked
-    def apply_ops(self, collection: str, ops: list, *, guard=None) -> None:
-        """Apply journal operations to ``collection`` and persist them as one append.
-
-        ``guard = (list key, head)``: refuse with :class:`ConflictError` unless
-        the default tenant's head of that list is still ``head``."""
+    def apply_ops(self, collection: str, ops: list, *, guard=None, tenant_id=None) -> None:
+        """Apply journal operations to ``collection`` and persist them as one append,
+        after the guards and compare-and-set operations hold (else ConflictError)."""
         file_path, _, default = self._resolve(collection)
         data = self._cached_document(file_path, default)
-        if guard is not None and _head(data.get(guard[0], []), DEFAULT_TENANT)[1] != guard[1]:
-            raise ConflictError(f"{collection}: the head of {guard[0]} moved")
+        check_writes(data, ops, guards_of(guard), tenant_id or DEFAULT_TENANT)
         _apply_ops(data, ops)
         self._commit(file_path, data, ops)
 
-    @_locked
-    def peek_document(self, collection: str) -> dict:
-        """The live cached document, NOT a copy: read it, never mutate it."""
+    def _unlocked_document(self, collection: str) -> dict:
+        """The live document without the storage lock when the files are
+        unchanged since the cached read (a stat call), else a locked reload.
+        A write by another process changes the stat token, so it is never missed."""
         file_path, _, default = self._resolve(collection)
-        return self._cached_document(file_path, default)
+        cached = self._doc_cache.get(str(file_path))
+        if cached is not None and (str(file_path) in self._dirty or cached[1] == self._stat_token(file_path)):
+            return cached[0]
+        with self.transaction():
+            return self._cached_document(file_path, default)
+
+    def lookup(self, collection: str, value, *, id_field="id"):
+        """Rows whose ``id_field`` equals ``value`` (the row itself when None),
+        from an id index built once per document version; no lock on a hit."""
+        doc = self._unlocked_document(collection)
+        key = self._resolve(collection)[1]
+        rows = doc.get(key, [])
+        slot = (id(doc), key, id_field)
+        index = self._indexes.get(slot)
+        if index is None or index[0] != len(rows) or index[1] is not doc or index[2] != self._writes:
+            built = {}
+            for row in rows:
+                k = row if id_field is None else (row.get(id_field) if isinstance(row, dict) else None)
+                if isinstance(k, (str, int)) and not isinstance(k, bool):
+                    built.setdefault(k, []).append(row)
+            index = (len(rows), doc, self._writes, built)
+            self._indexes = {slot: index}  # one live index per instance is enough for the hot path
+        return deepcopy(index[3].get(value, []))
+
+    @_locked
+    def find_last(self, collection: str, match: dict, *, tenant_id=None):
+        for row in reversed(self._load_list(collection)[1]):
+            if _matches(row, match):
+                return deepcopy(row)
+        return None
+
+    def peek_document(self, collection: str) -> dict:
+        """The live cached document, NOT a copy: read it, never mutate it.
+        Lock-free while the files are unchanged (see _unlocked_document)."""
+        return self._unlocked_document(collection)
 
     def _cached_document(self, file_path, default: dict) -> dict:
         """Return the *live* cached document for ``file_path`` (reload if stale).
@@ -419,6 +487,7 @@ class FileRepository(Repository):
     def _write_document(self, file_path, data: dict) -> None:
         """Persist ``data`` for ``file_path`` honoring the durability mode."""
         key = str(file_path)
+        self._writes += 1
         if self._durability == DURABILITY_FAST:
             # Defer the disk write; the in-memory doc is authoritative until flush.
             self._doc_cache[key] = (data, None)
@@ -641,7 +710,6 @@ class FileRepository(Repository):
         row, head = _head(self._load_list(collection)[1], tenant_id)
         return deepcopy(row), head
 
-    @_locked
     def scan(self, collection: str, *, tenant_id: str = DEFAULT_TENANT, cursor=None, limit: int = 100):
         """Rows carry no sequence number in the file format, so the cursor names
         records instead of a position: the ids of the page just returned and
@@ -653,7 +721,9 @@ class FileRepository(Repository):
         deleted between two calls, the cursor falls back to the old position.
         """
         field = ID_FIELDS.get(collection)
-        mine = [r for r in self._load_list(collection)[1] if _tenant_of(r) == tenant_id]
+        key = self._resolve(collection)[1]
+        rows = self._unlocked_document(collection).get(key, [])  # read-only: no lock while unchanged
+        mine = [r for r in rows if _tenant_of(r) == tenant_id]
         start = _resume(mine, cursor, field)
         page = mine[start:start + limit]
         if start + limit >= len(mine):

@@ -61,7 +61,64 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     # 0.6.0: signed checkpoint per tenant chain, in the same audit document.
     "audit_checkpoints": ("audit", "checkpoints"),
     "idempotency": ("idempotency", "keys"),
+    # 0.7.0: per-agent action-log checkpoints (with the log's compact range).
+    "provenance_checkpoints": ("provenance", "checkpoints"),
+    # Ids of revoked credentials kept after erasure (scalar rows).
+    "credential_revoked_ids": ("credentials", "revoked_ids"),
+    # Revoked VC 2.0 status list indexes (scalar rows).
+    "status_list_revoked": ("status_list", "revoked"),
 }
+
+#: (document, list key) -> the field a row is looked up by ("" = the row itself,
+#: for scalar rows). SQL backends store it as the indexed ``record_id``.
+ROW_IDS: Dict[Tuple[str, str], str] = {
+    ("identities", "agents"): "agent_id",
+    ("credentials", "credentials"): "id",
+    ("credentials", "revoked_ids"): "",
+    ("status_list", "allocated"): "",
+    ("status_list", "revoked"): "",
+    ("status_list", "urls"): "",
+    ("delegations", "delegations"): "jti",
+    ("compliance", "profiles"): "agent_id",
+    ("compliance", "assessments"): "assessment_id",
+    ("compliance", "declarations"): "declaration_id",
+    ("provenance", "entries"): "entry_id",
+    ("provenance", "audit_log"): "log_id",
+    ("provenance", "checkpoints"): "agent_id",
+    ("provenance", "payloads"): "log_id",
+    ("anchors", "anchors"): "anchor_id",
+    ("audit", "events"): "event_id",
+    ("audit", "checkpoints"): "tenant_id",
+    ("idempotency", "keys"): "key",
+}
+
+
+def row_id(document: str, key: str, row) -> Optional[str]:
+    """The record id of a row (see :data:`ROW_IDS`), or None."""
+    field = ROW_IDS.get((document, key))
+    if field is None:
+        return None
+    value = row if field == "" else (row.get(field) if isinstance(row, dict) else None)
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    return str(value)
+
+
+def guards_of(guard) -> list:
+    """Normalise ``guard`` for :meth:`Repository.apply_ops`: None, a ``(list key,
+    head)`` pair, a ``{"row": key, "match": {...}, "expected": row or None}``
+    dict, or a list of those."""
+    if guard is None:
+        return []
+    if isinstance(guard, dict) or (isinstance(guard, tuple) and len(guard) == 2 and isinstance(guard[0], str)):
+        guard = [guard]
+    out = []
+    for g in guard:
+        if isinstance(g, dict):
+            out.append({"guard": "row", "key": g["row"], "match": dict(g["match"]), "expected": g.get("expected")})
+        else:
+            out.append({"guard": "head", "key": g[0], "head": int(g[1])})
+    return out
 
 #: The field naming a record in each collection (scan cursors of the file
 #: backend anchor on it, so an update in place does not move a cursor).
@@ -73,6 +130,19 @@ ID_FIELDS: Dict[str, str] = {
 
 #: Journal key the file backend keeps inside documents; never copied elsewhere.
 JOURNAL_SEQ_KEY = "_journal_seq"
+
+
+#: Attempts at a compare-and-set that keeps losing to concurrent writers.
+CAS_RETRIES = 64
+
+
+def backoff(attempt: int) -> None:
+    """Jittered exponential wait before retrying a lost compare-and-set, so N
+    writers on one chain spread out instead of colliding again (cap 50 ms)."""
+    import random
+    import time
+
+    time.sleep(random.uniform(0, min(0.05, 0.0005 * (2 ** min(attempt, 10)))))
 
 
 class ConflictError(RuntimeError):
@@ -232,10 +302,27 @@ class Repository(ABC):
         write paths use :meth:`apply_ops` (enforced by the test suite)."""
 
     @abstractmethod
-    def apply_ops(self, collection: str, ops: list, *, guard: Optional[Tuple[str, int]] = None) -> None:
+    def apply_ops(self, collection: str, ops: list, *, guard=None, tenant_id: Optional[str] = None) -> None:
         """Apply journal operations to the document holding ``collection`` as one
-        atomic write. ``guard = (list key, head)`` makes it compare-and-set on
-        that list's head (default tenant), raising :class:`ConflictError`."""
+        atomic write (``tenant_id`` defaults to the document tenant).
+
+        ``guard`` (see :func:`guards_of`) makes the write conditional, raising
+        :class:`ConflictError` and writing nothing when it fails: ``(list key,
+        head)`` on a chain head, ``{"row": key, "match": m, "expected": row}``
+        on one record being exactly as read (or still absent). The operations
+        ``swap`` (replace a row only if it is exactly as read) and
+        ``add_unique`` (insert unless a matching row exists) are themselves
+        compare-and-set. Conditions see the document as it was before the call."""
+
+    @abstractmethod
+    def lookup(self, collection: str, value, *, id_field: Optional[str] = "id") -> List[dict]:
+        """Every row of the collection whose ``id_field`` equals ``value`` (the
+        row itself when ``id_field`` is None), in the document tenant: an
+        indexed read where the backend has an index, never a storage lock."""
+
+    @abstractmethod
+    def find_last(self, collection: str, match: dict, *, tenant_id: Optional[str] = None) -> Optional[dict]:
+        """The last row of the collection whose fields equal ``match``."""
 
     @abstractmethod
     def append_to_document(self, collection: str, record: dict) -> dict:
@@ -279,14 +366,15 @@ class Repository(ABC):
         return type(self).__name__
 
 
-def iter_rows(document: dict) -> Iterable[Tuple[str, str, int, Optional[str], str]]:
-    """Rows ``(key, kind, seq, record_id, body)`` for a document (row backends)."""
+def iter_rows(document: dict, name: Optional[str] = None) -> Iterable[Tuple[str, str, int, Optional[str], str]]:
+    """Rows ``(key, kind, seq, record_id, body)`` for a document (row backends);
+    ``name`` (the document's name) fills in record ids."""
     for key, value in document.items():
         if key == JOURNAL_SEQ_KEY:
             continue
         if isinstance(value, list) and value:
             for seq, item in enumerate(value, 1):
-                yield key, "l", seq, None, dumps(item)
+                yield key, "l", seq, row_id(name, key, item) if name else None, dumps(item)
         elif isinstance(value, dict) and value:
             for seq, (sub, item) in enumerate(value.items(), 1):
                 yield key, "m", seq, str(sub), dumps(item)

@@ -136,5 +136,5 @@ def test_password_from_the_environment_is_redacted_everywhere(url, monkeypatch):
     with pytest.raises(RuntimeError) as e:
         select_repository()
     assert LEAK not in str(e.value)
-    monkeypatch.setattr(native, "open_postgres", lambda *a: object())
+    monkeypatch.setattr(native, "open_postgres", lambda *a: type("Store", (), {"schema_version": lambda self: 2})())
     assert LEAK not in select_repository().describe()

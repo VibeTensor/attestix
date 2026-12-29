@@ -1177,7 +1177,7 @@ def keys_upgrade(key_path):
     if not password:
         _error("set ATTESTIX_KEY_PASSWORD (or [keys] password) first")
     try:
-        with config.storage_transaction():
+        with config.data_dir_lock():
             changed = attestix_core.keys.upgrade_local(path, password)
     except RuntimeError as e:
         _error(str(e))
