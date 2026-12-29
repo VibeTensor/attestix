@@ -9,6 +9,8 @@ import json
 
 import attestix_core
 import pytest
+
+from tests.conftest import file_storage_only
 from click.testing import CliRunner
 
 from attestix import config
@@ -69,6 +71,7 @@ def test_services_checkpoint_with_their_own_signer():
     assert AuditEventEmitter(signer=signer).verify()["checkpoint"]["status"] == "verified"
 
 
+@file_storage_only
 def test_dropping_the_newest_event_is_detected():
     emitter = _events(4)
     _edit(lambda d: d["events"].pop())
@@ -77,18 +80,21 @@ def test_dropping_the_newest_event_is_detected():
     assert report["checkpoint"]["status"] == "truncated"
 
 
+@file_storage_only
 def test_cut_to_zero_events_is_detected():
     emitter = _events(2)
     _edit(lambda d: d.update(events=[]))
     assert emitter.verify()["checkpoint"]["status"] == "truncated"
 
 
+@file_storage_only
 def test_forged_checkpoint_is_rejected():
     emitter = _events(3)
     _edit(lambda d: d["checkpoints"][0]["checkpoint"].update(tree_size=2))
     assert emitter.verify()["checkpoint"]["status"] == "bad_signature"
 
 
+@file_storage_only
 def test_external_copy_catches_rollback_of_the_stored_checkpoint():
     emitter = _events(3)
     kept = json.dumps(emitter.latest_checkpoint())
@@ -106,6 +112,7 @@ def test_checkpoint_names_no_tenant_or_agent():
     assert "default" not in text and "attestix:" not in text and "Ravi" not in text
 
 
+@file_storage_only
 def test_first_checkpoint_covers_events_written_before():
     _events(3, repository=FileRepository())  # injected store: no checkpoint
     assert AuditEventEmitter().verify()["checkpoint"]["status"] == "none"
@@ -132,6 +139,7 @@ def test_provenance_log_action_event_is_checkpointed():
     assert report["valid"] and report["checkpoint"]["status"] == "verified"
 
 
+@file_storage_only
 def test_cli_audit_events_verifies_exports_and_fails_on_truncation(tmp_path):
     _events(3)
     runner = CliRunner()

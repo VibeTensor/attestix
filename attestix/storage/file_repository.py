@@ -18,8 +18,12 @@ that never sets a tenant uses ``"default"`` throughout (FR-014).
 """
 
 import atexit
+import base64
 import os
 import json
+from contextlib import contextmanager
+from functools import wraps
+from threading import RLock, local
 from weakref import WeakSet
 from copy import deepcopy
 from pathlib import Path
@@ -28,13 +32,15 @@ from typing import Dict, List, Optional, Set, Tuple
 from filelock import FileLock
 
 from attestix import config
-from attestix.storage.repository import DEFAULT_TENANT, Repository
+from attestix.storage.repository import (
+    DEFAULT_TENANT, DOCUMENTS, ID_FIELDS, JOURNAL_SEQ_KEY, ConflictError, Repository, record_digest,
+    resolve as _layout, split_by_tenant, tenant_of as _tenant_of,
+)
 
-#: Appends go to ``<file>.journal`` (one fsynced JSON line per change) instead of
-#: rewriting the whole document. The document key below records the last journal
-#: line folded into the JSON file, so a crash between compaction and truncating
-#: the journal never applies a line twice.
-JOURNAL_SEQ_KEY = "_journal_seq"
+# Writes go to ``<file>.journal`` (one fsynced JSON line per change) instead of
+# rewriting the whole document. JOURNAL_SEQ_KEY in the document records the last
+# journal line folded into the JSON file, so a crash between compaction and
+# truncating the journal never applies a line twice.
 #: Fold the journal into the document after this many lines (amortized O(1)).
 JOURNAL_COMPACT_LINES = 4096
 
@@ -47,6 +53,9 @@ def _apply_ops(doc: dict, ops: list) -> None:
     """Apply journal operations to ``doc`` in place (the same code writes and replays)."""
     for op in ops:
         kind, key = op[0], op[1]
+        if kind == "put_key":  # one entry of a map-valued key (0.7.0)
+            doc.setdefault(key, {})[op[2]] = op[3]
+            continue
         rows = doc.setdefault(key, [])
         if kind == "append":
             rows.append(op[2])
@@ -58,6 +67,8 @@ def _apply_ops(doc: dict, ops: list) -> None:
                     break
             else:
                 rows.append(rec)
+        elif kind == "del_by":  # delete every row whose fields match (0.7.0)
+            rows[:] = [row for row in rows if not _matches(row, op[2])]
         elif kind in ("put_row", "del_row"):  # by id field and tenant (legacy rows = default)
             id_field, record_id, tenant_id = op[2], op[3], op[4]
             for i, row in enumerate(rows):
@@ -70,62 +81,71 @@ def _apply_ops(doc: dict, ops: list) -> None:
         else:
             raise config.StorageCorruptionError(f"unknown journal operation {kind!r}")
 
-#: Maps a logical collection name to the metadata needed to read/write it in the
-#: legacy file layout: the ``config`` attribute holding the file path, the
-#: top-level JSON key holding the record list, and the default document written
-#: when the file does not yet exist (mirrors ``config.load_*`` defaults exactly).
-_FILE_REPOSITORIES = WeakSet()
+
+def _anchor(row, field) -> str:
+    """A record's name for scan cursors: its id, else a digest of its content."""
+    if field and isinstance(row, dict) and row.get(field) is not None:
+        return "=" + str(row[field])
+    return "#" + record_digest(row)[:32]
 
 
-_COLLECTIONS = {
-    "identities": ("IDENTITIES_FILE", "agents", {"agents": []}),
-    "credentials": ("CREDENTIALS_FILE", "credentials", {"credentials": []}),
-    # 0.6.0: VC 2.0 status list indexes (ints only), so issuing appends.
-    "status_list": ("STATUS_LIST_FILE", "allocated", {"allocated": [], "revoked": []}),
-    "delegations": ("DELEGATIONS_FILE", "delegations", {"delegations": []}),
-    "compliance": (
-        "COMPLIANCE_FILE",
-        "profiles",
-        {"profiles": [], "assessments": [], "declarations": []},
-    ),
-    "reputation": (
-        "REPUTATION_FILE",
-        "interactions",
-        {"interactions": [], "scores": {}},
-    ),
-    "provenance": (
-        "PROVENANCE_FILE",
-        "entries",
-        {"entries": [], "audit_log": []},
-    ),
-    "anchors": ("ANCHORS_FILE", "anchors", {"anchors": []}),
-    # v0.4.0 US2: structured audit events (one document, hash-chained per tenant).
-    "audit": ("AUDIT_FILE", "events", {"events": []}),
-    # 0.6.0: signed checkpoint per tenant chain, in the same audit.json document.
-    "audit_checkpoints": ("AUDIT_FILE", "checkpoints", {"events": []}),
-    # v0.4.0 US3: idempotency keys (24h TTL, minimal stored representation).
-    "idempotency": ("IDEMPOTENCY_FILE", "keys", {"keys": []}),
+def _resume(rows: list, cursor, field) -> int:
+    if not cursor:
+        return 0
+    try:
+        state = json.loads(base64.urlsafe_b64decode(str(cursor).encode()))
+        anchors, ahead, position = list(state["a"]), state["n"], int(state["p"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError("invalid scan cursor") from e
+    where = {}
+    for i, row in enumerate(rows):
+        where.setdefault(_anchor(row, field), i)
+    for anchor in anchors:  # newest returned record that still exists
+        if anchor in where:
+            return where[anchor] + 1
+    return where.get(ahead, min(position, len(rows)))
+
+
+def _matches(row, match: dict) -> bool:
+    return isinstance(row, dict) and all(row.get(k) == v for k, v in match.items())
+
+
+def _head(rows: list, tenant_id: str) -> Tuple[Optional[dict], int]:
+    """The tenant's last row and its position (1-based) in the whole list."""
+    for i in range(len(rows) - 1, -1, -1):
+        if _tenant_of(rows[i]) == tenant_id:
+            return rows[i], i + 1
+    return None, 0
+
+
+#: Document -> the ``config`` attribute holding its file path (read at call time
+#: so the test suite's monkeypatching of ``config.*_FILE`` is honoured).
+_FILE_ATTRS = {
+    "identities": "IDENTITIES_FILE",
+    "credentials": "CREDENTIALS_FILE",
+    "status_list": "STATUS_LIST_FILE",
+    "delegations": "DELEGATIONS_FILE",
+    "compliance": "COMPLIANCE_FILE",
+    "reputation": "REPUTATION_FILE",
+    "provenance": "PROVENANCE_FILE",
+    "anchors": "ANCHORS_FILE",
+    "audit": "AUDIT_FILE",
+    "idempotency": "IDEMPOTENCY_FILE",
 }
 
-
-def _resolve(collection: str):
-    """Return ``(file_path, list_key, default_doc)`` for a known collection."""
-    if collection not in _COLLECTIONS:
-        raise KeyError(
-            f"Unknown repository collection {collection!r}. "
-            f"Known collections: {sorted(_COLLECTIONS)}"
-        )
-    file_attr, list_key, default = _COLLECTIONS[collection]
-    # Read the path from config at call time so test monkeypatching is honored.
-    # deepcopy the default so the shared template (and its nested lists/dicts) is
-    # never mutated or aliased into loaded data — matching v0.3.0 load_* which
-    # passed a fresh dict literal on every call.
-    return getattr(config, file_attr), list_key, deepcopy(default)
+_THREAD_LOCK = RLock()
+_HELD = local()
 
 
-def _tenant_of(record: dict) -> str:
-    """Return a record's tenant, treating a missing field as ``"default"`` (FR-013)."""
-    return record.get("tenant_id", DEFAULT_TENANT)
+def _locked(method):
+    """Run a read-modify-write method under this repository's storage lock."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self.transaction():
+            return method(self, *args, **kwargs)
+    return wrapped
+
+_FILE_REPOSITORIES = WeakSet()
 
 
 #: Recognized durability modes (``durability`` arg / ``ATTESTIX_DURABILITY`` env).
@@ -186,7 +206,11 @@ class FileRepository(Repository):
     process-wide via ``ATTESTIX_DURABILITY=fast``.
     """
 
-    def __init__(self, durability: Optional[str] = None) -> None:
+    def __init__(self, durability: Optional[str] = None, *, data_dir=None, read_only: bool = False) -> None:
+        # data_dir: another install's files (migration); default is config.DATA_DIR.
+        # read_only: never touch the files, not even to drop a torn journal line.
+        self._data_dir = Path(data_dir) if data_dir is not None else None
+        self._read_only = read_only
         self._durability = _resolve_durability(durability)
         _FILE_REPOSITORIES.add(self)
         # file_path(str) -> (document, stat_token). stat_token is
@@ -201,6 +225,50 @@ class FileRepository(Repository):
         if self._durability == DURABILITY_FAST:
             # Best-effort: never lose a batched tail on a clean interpreter exit.
             atexit.register(self.flush)
+
+    # --- layout and locking ----------------------------------------------------
+
+    def _base(self) -> Path:
+        return self._data_dir if self._data_dir is not None else config.DATA_DIR
+
+    def _path(self, document: str) -> Path:
+        path = getattr(config, _FILE_ATTRS[document])
+        return self._data_dir / path.name if self._data_dir is not None else path
+
+    def _resolve(self, collection: str):
+        """``(file_path, list_key, default_doc)`` for a known collection."""
+        document, key, default = _layout(collection)
+        return self._path(document), key, default
+
+    def describe(self) -> str:
+        return f"file:{self._base()}"
+
+    @contextmanager
+    def transaction(self, scope: str = "global"):
+        """Serialize storage operations across threads and processes (one lock
+        file per data directory; ``scope`` is not split further).
+
+        This synchronous context must never span an asynchronous await.
+        It provides isolation, not rollback of writes to multiple collections.
+        """
+        lock_path = str(self._base().resolve() / ".storage.lock")
+        with _THREAD_LOCK:
+            held = getattr(_HELD, "held", {})
+            depth = held.get(lock_path, 0)
+            held[lock_path] = depth + 1
+            _HELD.held = held
+            try:
+                if depth:
+                    yield
+                else:
+                    self._base().mkdir(parents=True, exist_ok=True)
+                    with FileLock(lock_path, timeout=30):
+                        yield
+            finally:
+                if depth:
+                    held[lock_path] = depth
+                else:
+                    held.pop(lock_path, None)
 
     # --- document cache -------------------------------------------------------
 
@@ -231,7 +299,7 @@ class FileRepository(Repository):
         if path.exists():
             raw = path.read_bytes()
             good = raw.rfind(b"\n") + 1
-            if good < len(raw):
+            if good < len(raw) and not self._read_only:
                 with open(path, "r+b") as stream:
                     stream.truncate(good)
                     stream.flush()
@@ -288,30 +356,35 @@ class FileRepository(Repository):
     def invalidate(self, collection: str) -> None:
         """Drop the cached document, so the next read comes from disk (verify paths).
         Un-flushed fast-mode writes are kept."""
-        key = str(_resolve(collection)[0])
+        key = str(self._resolve(collection)[0])
         if key not in self._dirty:
             self._doc_cache.pop(key, None)
 
-    @config.storage_transactional
+    @_locked
     def compact(self, collection: str) -> None:
         """Fold ``collection``'s journal into its JSON file (backups, erasure)."""
-        file_path, _, default = _resolve(collection)
+        file_path, _, default = self._resolve(collection)
         if _journal_path(file_path).exists():
             # Straight to disk in either durability mode: erasure relies on it.
             self._save_folded(file_path, self._cached_document(file_path, default))
 
-    @config.storage_transactional
-    def apply_ops(self, collection: str, ops: list) -> None:
-        """Apply journal operations to ``collection`` and persist them as one append."""
-        file_path, _, default = _resolve(collection)
+    @_locked
+    def apply_ops(self, collection: str, ops: list, *, guard=None) -> None:
+        """Apply journal operations to ``collection`` and persist them as one append.
+
+        ``guard = (list key, head)``: refuse with :class:`ConflictError` unless
+        the default tenant's head of that list is still ``head``."""
+        file_path, _, default = self._resolve(collection)
         data = self._cached_document(file_path, default)
+        if guard is not None and _head(data.get(guard[0], []), DEFAULT_TENANT)[1] != guard[1]:
+            raise ConflictError(f"{collection}: the head of {guard[0]} moved")
         _apply_ops(data, ops)
         self._commit(file_path, data, ops)
 
-    @config.storage_transactional
+    @_locked
     def peek_document(self, collection: str) -> dict:
         """The live cached document, NOT a copy: read it, never mutate it."""
-        file_path, _, default = _resolve(collection)
+        file_path, _, default = self._resolve(collection)
         return self._cached_document(file_path, default)
 
     def _cached_document(self, file_path, default: dict) -> dict:
@@ -370,7 +443,7 @@ class FileRepository(Repository):
         self._doc_cache[key] = (data, self._stat_token(file_path))
         self._dirty.discard(key)
 
-    @config.storage_transactional
+    @_locked
     def flush(self) -> None:
         """Flush all pending in-memory writes to disk (no-op in ``safe`` mode).
 
@@ -388,7 +461,7 @@ class FileRepository(Repository):
 
     # --- document API (public shims back FR-002 load_*/save_* helpers) --------
 
-    @config.storage_transactional
+    @_locked
     def load_document(self, collection: str) -> dict:
         """Load the entire JSON document for ``collection`` (whole-file load).
 
@@ -399,16 +472,16 @@ class FileRepository(Repository):
         copy is returned so a caller mutating the result cannot corrupt the cache
         (the historical contract: each ``load_*`` returned a fresh dict).
         """
-        file_path, _, default = _resolve(collection)
+        file_path, _, default = self._resolve(collection)
         return deepcopy(self._cached_document(file_path, default))
 
-    @config.storage_transactional
+    @_locked
     def save_document(self, collection: str, data: dict) -> None:
         """Persist the entire JSON document for ``collection`` (whole-file save)."""
-        file_path, _, _ = _resolve(collection)
+        file_path, _, _ = self._resolve(collection)
         self._write_document(file_path, data)
 
-    @config.storage_transactional
+    @_locked
     def append_to_document(self, collection: str, record: dict) -> dict:
         """Append ``record`` to ``collection``'s primary list and persist (O(1)).
 
@@ -429,38 +502,15 @@ class FileRepository(Repository):
         self._commit(file_path, data, [["append", list_key, record]])
         return record
 
-    @config.storage_transactional
-    def last_record(
-        self,
-        collection: str,
-        *,
-        tenant_id: str = DEFAULT_TENANT,
-    ) -> Optional[dict]:
-        """Return the last record for ``tenant_id`` without copying the collection.
-
-        Hot-path accessor for append-chained collections (the audit log): the
-        emitter needs only the chain head to extend the chain, so copying the
-        entire (growing) event list on every emit — as a full :meth:`list` would —
-        is part of what made issuance O(N^2) (issue #108). Walks the live cached
-        list from the tail and returns a copy of just the one matching record (or
-        ``None``). Single-tenant (the self-host default) hits the last element
-        immediately.
-        """
-        _, records, _, _ = self._load_list(collection)
-        for rec in reversed(records):
-            if _tenant_of(rec) == tenant_id:
-                return deepcopy(rec)
-        return None
-
     def _load_list(self, collection: str):
-        file_path, list_key, default = _resolve(collection)
+        file_path, list_key, default = self._resolve(collection)
         data = self._cached_document(file_path, default)
         return data, data.setdefault(list_key, []), file_path, list_key
 
     def _save(self, file_path, data) -> None:
         self._write_document(file_path, data)
 
-    @config.storage_transactional
+    @_locked
     def create(
         self,
         collection: str,
@@ -479,11 +529,11 @@ class FileRepository(Repository):
         # on-disk shape is a strict superset of v0.3.0 (Complexity Tracking item).
         stored["tenant_id"] = tenant_id
         records.append(stored)
-        self._commit(file_path, data, [["append", _resolve(collection)[1], stored]])
+        self._commit(file_path, data, [["append", self._resolve(collection)[1], stored]])
         # The stored dict is now owned by the cache; return a copy.
         return deepcopy(stored)
 
-    @config.storage_transactional
+    @_locked
     def get(
         self,
         collection: str,
@@ -499,7 +549,7 @@ class FileRepository(Repository):
                 return deepcopy(rec)
         return None
 
-    @config.storage_transactional
+    @_locked
     def list(
         self,
         collection: str,
@@ -522,7 +572,7 @@ class FileRepository(Repository):
                 break
         return results
 
-    @config.storage_transactional
+    @_locked
     def update(
         self,
         collection: str,
@@ -547,12 +597,12 @@ class FileRepository(Repository):
                 stored[id_field] = record_id
                 stored["tenant_id"] = tenant_id
                 records[idx] = stored
-                self._commit(file_path, data, [["put_row", _resolve(collection)[1], id_field,
+                self._commit(file_path, data, [["put_row", self._resolve(collection)[1], id_field,
                                                 record_id, tenant_id, stored]])
                 return deepcopy(stored)
         return None
 
-    @config.storage_transactional
+    @_locked
     def delete(
         self,
         collection: str,
@@ -565,15 +615,103 @@ class FileRepository(Repository):
         for idx, rec in enumerate(records):
             if rec.get(id_field) == record_id and _tenant_of(rec) == tenant_id:
                 del records[idx]
-                self._commit(file_path, data, [["del_row", _resolve(collection)[1], id_field,
+                self._commit(file_path, data, [["del_row", self._resolve(collection)[1], id_field,
                                                 record_id, tenant_id]])
                 return True
         return False
 
-    @config.storage_transactional
+    @_locked
+    def append(self, collection: str, record: dict, *, tenant_id: str = DEFAULT_TENANT,
+               expected_head: int, id_field: str = "id") -> int:
+        if id_field not in record:
+            raise ValueError(f"record must include the id field {id_field!r} on append")
+        data, records, file_path, list_key = self._load_list(collection)
+        if _head(records, tenant_id)[1] != expected_head:
+            raise ConflictError(f"{collection}: the head of tenant {tenant_id!r} moved")
+        stored = dict(record)
+        stored["tenant_id"] = tenant_id
+        records.append(stored)
+        self._commit(file_path, data, [["append", list_key, stored]])
+        return len(records)
+
+    @_locked
+    def last(self, collection: str, *, tenant_id: str = DEFAULT_TENANT):
+        """The tenant's last record (copied) and its head, walking from the tail
+        so the single-tenant default is O(1) (issue #108)."""
+        row, head = _head(self._load_list(collection)[1], tenant_id)
+        return deepcopy(row), head
+
+    @_locked
+    def scan(self, collection: str, *, tenant_id: str = DEFAULT_TENANT, cursor=None, limit: int = 100):
+        """Rows carry no sequence number in the file format, so the cursor names
+        records instead of a position: the ids of the page just returned and
+        of the next record. The next page starts after the newest of them that
+        still exists, so deletes and updates between pages never skip or
+        repeat a record.
+
+        ponytail: if every record of a page and the record after it are
+        deleted between two calls, the cursor falls back to the old position.
+        """
+        field = ID_FIELDS.get(collection)
+        mine = [r for r in self._load_list(collection)[1] if _tenant_of(r) == tenant_id]
+        start = _resume(mine, cursor, field)
+        page = mine[start:start + limit]
+        if start + limit >= len(mine):
+            return deepcopy(page), None
+        state = {"p": start + len(page), "a": [_anchor(r, field) for r in reversed(page)],
+                 "n": _anchor(mine[start + limit], field)}
+        return deepcopy(page), base64.urlsafe_b64encode(json.dumps(state).encode()).decode()
+
+    def erase(self, collection: str, record_id: str, *, tenant_id: str = DEFAULT_TENANT,
+              id_field: str = "id") -> bool:
+        key = self._resolve(collection)[1]
+
+        def scrub(document):
+            rows = document.get(key, [])
+            kept = [r for r in rows if not (isinstance(r, dict) and r.get(id_field) == record_id
+                                            and _tenant_of(r) == tenant_id)]
+            document[key] = kept
+            return document, {"erased": len(rows) - len(kept)}
+
+        return self.erase_from_document(collection, scrub)["erased"] > 0
+
+    @_locked
+    def partitions(self):
+        out = []
+        for document in DOCUMENTS:
+            path = self._path(document)
+            if path.exists() or _journal_path(path).exists():
+                doc = self._cached_document(path, deepcopy(DOCUMENTS[document]))
+                out.extend((tenant, document) for tenant in split_by_tenant(doc))
+        return out
+
+    @_locked
+    def load_partition(self, tenant_id: str, document: str) -> dict:
+        doc = self._cached_document(self._path(document), deepcopy(DOCUMENTS[document]))
+        return deepcopy(split_by_tenant(doc).get(tenant_id, {}))
+
+    @_locked
+    def import_partition(self, tenant_id: str, document: str, data: dict) -> None:
+        """Merge one tenant's rows into the one-file document (rows after the
+        rows already there, so each tenant keeps its order)."""
+        path = self._path(document)
+        doc = self._cached_document(path, deepcopy(DOCUMENTS[document]))
+        for key, value in data.items():
+            if key == JOURNAL_SEQ_KEY:
+                continue
+            if isinstance(value, list) and isinstance(doc.get(key, []), list):
+                doc.setdefault(key, []).extend(deepcopy(value))
+            elif doc.get(key) in (None, {}, []) or doc.get(key) == value:
+                doc[key] = deepcopy(value)
+            else:
+                raise ValueError(f"{document}.{key} of tenant {tenant_id!r} cannot be merged "
+                                 "into the one-file layout")
+        self._save_folded(path, doc)
+
+    @_locked
     def recovery_documents(self, collection: str):
         """Read recovery documents for erasure planning; refuse unreadable copies."""
-        file_path, _, _ = _resolve(collection)
+        file_path, _, _ = self._resolve(collection)
         documents = []
         backup = file_path.with_suffix(".json.bak")
         if backup.exists():
@@ -587,14 +725,14 @@ class FileRepository(Repository):
                 continue  # unparseable by construction; erasure deletes it
         return documents
 
-    @config.storage_transactional
+    @_locked
     def erase_from_document(self, collection: str, scrub):
         """Apply erasure to the live document and local recovery copies.
 
         A scrubber returns (sanitized document, live removal counts). Unreadable
         recovery copies raise an error rather than silently claiming erasure.
         """
-        file_path, _, default = _resolve(collection)
+        file_path, _, default = self._resolve(collection)
         for repository in tuple(_FILE_REPOSITORIES):
             repository.flush()
         # Fold the journal in first: it holds records the scrub must reach, and

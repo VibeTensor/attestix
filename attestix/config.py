@@ -6,7 +6,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from functools import wraps
-from threading import RLock, local
+from threading import Lock
 from pathlib import Path
 from typing import Optional
 
@@ -52,7 +52,6 @@ load_dotenv(ENV_FILE)
 # ponytail: drop an entry here once the services honour select_repository /
 # select_signer for that backend.
 _SUPPORTED_BACKENDS = {
-    "ATTESTIX_STORAGE": ("file",),
     "ATTESTIX_SIGNER": ("inprocess", "in_process", "in-process", "ed25519"),
 }
 for _name, _allowed in _SUPPORTED_BACKENDS.items():
@@ -95,35 +94,16 @@ CLOCK_TOLERANCE_SECONDS = 60
 # --- Safe JSON storage helpers ---
 
 
-_STORAGE_THREAD_LOCK = RLock()
-_STORAGE_STATE = local()
-
-
 @contextmanager
 def storage_transaction():
-    """Serialize local storage operations across threads and processes.
+    """Serialize storage operations across threads and processes (and hosts,
+    where the configured backend can): delegates to its ``transaction()``.
 
     This synchronous context must never span an asynchronous await.
     It provides isolation, not rollback of writes to multiple collections.
     """
-    lock_path = str(DATA_DIR.resolve() / ".storage.lock")
-    with _STORAGE_THREAD_LOCK:
-        held = getattr(_STORAGE_STATE, "held", {})
-        depth = held.get(lock_path, 0)
-        held[lock_path] = depth + 1
-        _STORAGE_STATE.held = held
-        try:
-            if depth:
-                yield
-            else:
-                DATA_DIR.mkdir(parents=True, exist_ok=True)
-                with FileLock(lock_path, timeout=30):
-                    yield
-        finally:
-            if depth:
-                held[lock_path] = depth
-            else:
-                held.pop(lock_path, None)
+    with _repo().transaction():
+        yield
 
 
 def storage_transactional(method):
@@ -205,39 +185,55 @@ def _safe_save(filepath: Path, data: dict):
         temp.replace(filepath)
 
 
-# --- Default file Repository backing for the public load_*/save_* shims ---
+# --- The configured Repository behind the public load_*/save_* shims ---
 #
-# v0.4.0 introduces a pluggable storage seam (storage.Repository). The public
-# load_*/save_* functions below are retained as thin shims over the default
-# file-backed Repository so external callers that import them keep working
-# unchanged (backward compatibility, constitution principle II). The Repository
-# is resolved lazily to avoid an import cycle (storage.file_repository imports
-# this module) and so test monkeypatching of the *_FILE paths is still honored
-# (FileRepository reads those paths from this module on each call).
+# Every service reads and writes through one Repository chosen by [storage] in
+# attestix.toml or ATTESTIX_STORAGE (default: the JSON files in DATA_DIR). It is
+# built lazily, so test monkeypatching of DATA_DIR and the *_FILE paths still
+# applies, and storage.default_repository() returns this same instance. Service
+# write paths use apply_ops (record operations); save_* rewrite a whole
+# document and remain for external callers, import and migration only.
 
-_file_repository = None
+_repository = None
+_repository_lock = Lock()
 
 
 def _repo():
-    """Return the process-wide default file Repository (lazy, cycle-safe)."""
-    global _file_repository
-    if _file_repository is None:
-        from attestix.storage.file_repository import FileRepository
-        _file_repository = FileRepository()
-    return _file_repository
+    """The configured Repository (lazy, cycle-safe)."""
+    global _repository
+    if _repository is None:
+        with _repository_lock:
+            if _repository is None:
+                from attestix.storage import select_repository
+                _repository = select_repository()
+    return _repository
+
+
+@contextmanager
+def use_repository(repository):
+    """Route every service through ``repository`` inside the block."""
+    global _repository
+    saved, _repository = _repository, repository
+    try:
+        yield repository
+    finally:
+        _repository = saved
+
+
+def apply_ops(collection: str, ops: list, guard=None) -> None:
+    """Record-level write: journal operations on one document, applied atomically."""
+    _repo().apply_ops(collection, ops, guard=guard)
 
 
 def peek_document(collection: str, read):
-    """Return ``read(document)`` for the live cached document, under the storage lock.
+    """Return ``read(document)`` for the document, under the storage lock.
 
     For hot read-only lookups such as verifier revocation checks: ``load_*``
     deep-copies the whole document on every call. ``read`` must not mutate the
     document or keep any part of it.
     """
-    # ponytail: uses FileRepository._load_list, as last_record does; give the
-    # Repository a public no-copy read if a second backend appears.
     with storage_transaction():
-        return read(_repo()._load_list(collection)[0])
+        return read(_repo().peek_document(collection))
 
 
 # --- Identity storage ---

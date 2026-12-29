@@ -1,0 +1,150 @@
+//! `attestix_core.storage`: the SQL repositories and the object store client.
+//! Calls release the GIL while they wait on the database or the network.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+use crate::blob::{Blob, Version, When};
+use crate::pg::Pg;
+use crate::sqlite::Sqlite;
+use crate::{Error, Op, Repository, Row};
+
+pyo3::create_exception!(storage, StorageError, pyo3::exceptions::PyRuntimeError);
+
+fn err(e: Error) -> PyErr {
+    StorageError::new_err(e.to_string())
+}
+
+type RowT = (String, String, i64, Option<String>, String);
+
+fn tup(r: Row) -> RowT {
+    (r.key, r.kind, r.seq, r.record_id, r.body)
+}
+
+#[pyclass(name = "SqlStore", module = "attestix_core.storage")]
+struct SqlStore {
+    inner: Mutex<Box<dyn Repository>>,
+}
+
+impl SqlStore {
+    fn run<T: Send>(&self, py: Python<'_>, f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send) -> PyResult<T> {
+        py.detach(|| {
+            let mut g = self.inner.lock().map_err(|_| Error::Backend("store lock poisoned".into()))?;
+            f(g.as_mut())
+        })
+        .map_err(err)
+    }
+}
+
+#[pymethods]
+impl SqlStore {
+    fn load(&self, py: Python<'_>, tenant: &str, collection: &str) -> PyResult<Vec<RowT>> {
+        Ok(self.run(py, |r| r.load(tenant, collection))?.into_iter().map(tup).collect())
+    }
+    fn last(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str) -> PyResult<Option<RowT>> {
+        Ok(self.run(py, |r| r.last(tenant, collection, key))?.map(tup))
+    }
+    fn scan(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, after: i64, limit: i64) -> PyResult<Vec<RowT>> {
+        Ok(self.run(py, |r| r.scan(tenant, collection, key, after, limit))?.into_iter().map(tup).collect())
+    }
+    fn find(&self, py: Python<'_>, tenant: &str, collection: &str, key: &str, filter: Vec<(String, String)>) -> PyResult<Option<RowT>> {
+        Ok(self.run(py, |r| r.find(tenant, collection, key, &filter))?.map(tup))
+    }
+    /// Apply ops (JSON list). False when the guard head moved or another writer
+    /// took the sequence number (compare-and-set lost).
+    #[pyo3(signature = (tenant, collection, ops_json, guard_key=None, guard_head=0))]
+    fn apply(&self, py: Python<'_>, tenant: &str, collection: &str, ops_json: &str, guard_key: Option<&str>, guard_head: i64) -> PyResult<bool> {
+        let ops: Vec<Op> = serde_json::from_str(ops_json).map_err(|e| StorageError::new_err(format!("invalid operations: {e}")))?;
+        let guard = guard_key.map(|k| (k, guard_head));
+        match self.run(py, |r| match r.apply(tenant, collection, &ops, guard) {
+            Err(Error::Conflict) => Ok(false),
+            other => other.map(|()| true),
+        }) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(e),
+        }
+    }
+    fn replace(&self, py: Python<'_>, tenant: &str, collection: &str, rows: Vec<RowT>) -> PyResult<()> {
+        let rows: Vec<Row> = rows.into_iter().map(|(key, kind, seq, record_id, body)| Row { key, kind, seq, record_id, body }).collect();
+        self.run(py, |r| r.replace(tenant, collection, &rows))
+    }
+    fn partitions(&self, py: Python<'_>) -> PyResult<Vec<(String, String)>> {
+        self.run(py, |r| r.partitions())
+    }
+    fn lock(&self, py: Python<'_>, scope: &str, timeout_ms: u64) -> PyResult<bool> {
+        self.run(py, |r| r.lock(scope, timeout_ms))
+    }
+    fn unlock(&self, py: Python<'_>, scope: &str) -> PyResult<()> {
+        self.run(py, |r| r.unlock(scope))
+    }
+    fn after_erase(&self, py: Python<'_>) -> PyResult<()> {
+        self.run(py, |r| r.after_erase())
+    }
+}
+
+#[pyfunction]
+fn open_sqlite(py: Python<'_>, path: &str) -> PyResult<SqlStore> {
+    let s = py.detach(|| Sqlite::open(path)).map_err(err)?;
+    Ok(SqlStore { inner: Mutex::new(Box::new(s)) })
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, password=None, schema=None, ca_file=None))]
+fn open_postgres(py: Python<'_>, url: &str, password: Option<&str>, schema: Option<&str>, ca_file: Option<&str>) -> PyResult<SqlStore> {
+    let s = py.detach(|| Pg::open(url, password, schema, ca_file)).map_err(err)?;
+    Ok(SqlStore { inner: Mutex::new(Box::new(s)) })
+}
+
+#[pyclass(name = "BlobStore", module = "attestix_core.storage")]
+struct BlobStore {
+    inner: Blob,
+}
+
+type Ver = (Option<String>, Option<String>);
+
+#[pymethods]
+impl BlobStore {
+    /// `(data, e_tag, version)` or None when absent.
+    fn get<'py>(&self, py: Python<'py>, path: &str) -> PyResult<Option<(Bound<'py, PyBytes>, Option<String>, Option<String>)>> {
+        let got = py.detach(|| self.inner.get(path)).map_err(err)?;
+        Ok(got.map(|(d, v)| (PyBytes::new(py, &d), v.e_tag, v.version)))
+    }
+    /// `when` is always, absent or match. Returns `(e_tag, version)`, or None
+    /// when the object exists (absent) or changed (match).
+    #[pyo3(signature = (path, data, when, e_tag=None, version=None))]
+    fn put(&self, py: Python<'_>, path: &str, data: Vec<u8>, when: &str, e_tag: Option<String>, version: Option<String>) -> PyResult<Option<Ver>> {
+        let when = match when {
+            "always" => When::Always,
+            "absent" => When::Absent,
+            "match" => When::Matches(Version { e_tag, version }),
+            _ => return Err(StorageError::new_err("when must be always, absent or match")),
+        };
+        let r = py.detach(|| self.inner.put(path, data, when)).map_err(err)?;
+        Ok(r.map(|v| (v.e_tag, v.version)))
+    }
+    fn delete(&self, py: Python<'_>, path: &str) -> PyResult<()> {
+        py.detach(|| self.inner.delete(path)).map_err(err)
+    }
+    fn list(&self, py: Python<'_>, prefix: &str) -> PyResult<Vec<String>> {
+        py.detach(|| self.inner.list(prefix)).map_err(err)
+    }
+}
+
+#[pyfunction]
+fn open_object(py: Python<'_>, kind: &str, options: HashMap<String, String>) -> PyResult<BlobStore> {
+    let b = py.detach(|| Blob::open(kind, &options)).map_err(err)?;
+    Ok(BlobStore { inner: b })
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<SqlStore>()?;
+    m.add_class::<BlobStore>()?;
+    m.add_function(wrap_pyfunction!(open_sqlite, m)?)?;
+    m.add_function(wrap_pyfunction!(open_postgres, m)?)?;
+    m.add_function(wrap_pyfunction!(open_object, m)?)?;
+    m.add("StorageError", m.py().get_type::<StorageError>())?;
+    Ok(())
+}

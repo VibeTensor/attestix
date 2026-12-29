@@ -337,6 +337,6 @@ class TestAnchorTransaction:
         from attestix import config
         provenance_service.log_action("agent1", "inference")
         blockchain_service_mock.anchor_audit_batch("agent1")
-        stored = config._safe_load(config.ANCHORS_FILE, {})["anchors"][0]
+        stored = config.load_anchors()["anchors"][0]  # journal included (record-level writes)
         assert stored["batch_metadata"]["agent_id"] == "agent1"
         assert blockchain_service_mock.get_anchor_status("agent1")["total_anchors"] == 1

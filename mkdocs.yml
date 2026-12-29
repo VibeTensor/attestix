@@ -75,6 +75,7 @@ nav:
       - API Reference: api-reference.md
       - Concepts: concepts.md
       - Configuration: configuration.md
+      - Storage: storage.md
       - FAQ: faq.md
   - Project:
       - Research Paper: research.md

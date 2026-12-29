@@ -19,8 +19,8 @@ from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.auth.crypto import load_or_create_signing_key, _normalize_for_signing
 from attestix.config import (
     _get_env,
+    apply_ops,
     load_anchors,
-    save_anchors,
     BLOCKCHAIN_CONFIG_FILE,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -507,9 +507,7 @@ class BlockchainService:
             }
 
             with storage_transaction():
-                data = load_anchors()
-                data["anchors"].append(anchor)
-                save_anchors(data)
+                apply_ops("anchors", [["append", "anchors", anchor]])
 
                 safe_emit(
                     self._emitter,
@@ -684,7 +682,8 @@ class BlockchainService:
                 for anchor in data["anchors"]:
                     if anchor.get("anchor_id") == result["anchor_id"]:
                         anchor["batch_metadata"] = result["batch_metadata"]
-                save_anchors(data)
+                        apply_ops("anchors", [["put_by", "anchors", {"anchor_id": anchor["anchor_id"]}, anchor]])
+                        break
 
             return result
         except Exception as e:

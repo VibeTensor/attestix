@@ -26,6 +26,8 @@ counts that the RC validation would have caught.
 
 from __future__ import annotations
 
+from tests.conftest import file_storage_only
+
 import json
 
 import attestix.config as _attestix_config
@@ -35,6 +37,7 @@ from attestix.services.identity_service import IdentityService
 from attestix.services.provenance_service import ProvenanceService
 
 
+@file_storage_only
 def test_grc_quickstart_audit_chain_is_nonempty(tmp_attestix):
     """End-to-end GRC workflow produces a non-empty audit chain.
 

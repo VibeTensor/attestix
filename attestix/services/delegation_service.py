@@ -27,7 +27,7 @@ from attestix.auth.crypto import (
     strict_json_loads,
 )
 from attestix.config import (
-    CLOCK_TOLERANCE_SECONDS, load_delegations, load_identities, peek_document, save_delegations,
+    CLOCK_TOLERANCE_SECONDS, apply_ops, load_delegations, load_identities, peek_document,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
@@ -316,9 +316,7 @@ class DelegationService:
                 "revoked": False,
             }
 
-            data = load_delegations()
-            data["delegations"].append(delegation_record)
-            save_delegations(data)
+            apply_ops("delegations", [["append", "delegations", delegation_record]])
 
             safe_emit(
                 self._emitter,
@@ -551,7 +549,7 @@ class DelegationService:
                     d["revoked"] = True
                     d["revocation_reason"] = reason
                     d["revoked_at"] = datetime.now(timezone.utc).isoformat()
-                    save_delegations(data)
+                    apply_ops("delegations", [["put_by", "delegations", {"jti": jti}, d]])
                     safe_emit(
                         self._emitter,
                         action="delegation.revoke",

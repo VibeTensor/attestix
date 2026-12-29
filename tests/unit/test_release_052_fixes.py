@@ -19,7 +19,6 @@ def _import_config(**env):
 
 
 @pytest.mark.parametrize("name,value", [
-    ("ATTESTIX_STORAGE", "postgres"), ("ATTESTIX_STORAGE", "memory"),
     ("ATTESTIX_SIGNER", "kms"), ("ATTESTIX_SIGNER", "nonsense"),
 ])
 def test_unsupported_backend_refused_at_startup(tmp_path, name, value):
@@ -30,6 +29,9 @@ def test_unsupported_backend_refused_at_startup(tmp_path, name, value):
 
 @pytest.mark.parametrize("env", [
     {}, {"ATTESTIX_STORAGE": "file"}, {"ATTESTIX_SIGNER": "inprocess"}, {"ATTESTIX_STORAGE": ""},
+    # 0.7.0: storage backends are real; an unknown one fails when selected
+    # (tests/contract/test_storage_config.py), not at import.
+    {"ATTESTIX_STORAGE": "postgres"}, {"ATTESTIX_STORAGE": "memory"},
 ])
 def test_supported_backend_settings_start(tmp_path, env):
     assert _import_config(**env, ATTESTIX_DATA_DIR=str(tmp_path)).returncode == 0

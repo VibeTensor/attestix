@@ -31,7 +31,6 @@ from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix import config
 from attestix.config import (
     CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, load_status_list,
-    save_credentials, save_status_list,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.signing import InProcessSigner, Signer
@@ -311,8 +310,7 @@ class CredentialService:
 
             # Append-only write (issue #108): avoid the O(N) load+copy+rewrite of
             # the whole credential store on every issuance. The on-disk shape is
-            # unchanged. revoke_credential still uses load/save (it mutates an
-            # existing record), so the read-modify-write path is untouched.
+            # unchanged. Revocation replaces the one record (put_by).
             append_credential(credential)
 
             safe_emit(
@@ -406,7 +404,7 @@ class CredentialService:
                         "revocation_reason": reason,
                         "revoked_at": datetime.now(timezone.utc).isoformat(),
                     }
-                    save_credentials(data)
+                    config.apply_ops("credentials", [["put_by", "credentials", {"id": credential_id}, cred]])
                     safe_emit(
                         self._emitter,
                         action="credential.revoke",
@@ -789,12 +787,12 @@ class CredentialService:
         index = secrets.randbelow(STATUS_LIST_BITS)
         while index in taken:
             index = secrets.randbelow(STATUS_LIST_BITS)
-        state["allocated"].append(index)
+        ops = [["append", "allocated", index]]
         # Every list URL this instance has written into a credential, so changing
         # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
-        if self.status_list_url not in state.setdefault("urls", []):
-            state["urls"].append(self.status_list_url)
-        save_status_list(state)
+        if self.status_list_url not in state.get("urls", []):
+            ops.append(["append", "urls", self.status_list_url])
+        config.apply_ops("status_list", ops)
         return index
 
     def status_list_urls(self) -> List[str]:
@@ -869,10 +867,9 @@ class CredentialService:
         state = load_status_list()
         index = int(entry["statusListIndex"])
         if index not in state["revoked"]:
-            state["revoked"].append(index)
-            save_status_list(state)
-        data["revoked_ids"] = sorted({*data.get("revoked_ids", []), credential_id})
-        save_credentials(data)
+            config.apply_ops("status_list", [["append", "revoked", index]])
+        if credential_id not in data.get("revoked_ids", []):
+            config.apply_ops("credentials", [["append", "revoked_ids", credential_id]])
         safe_emit(
             self._emitter,
             action="credential.revoke",

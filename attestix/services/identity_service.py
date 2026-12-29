@@ -22,7 +22,7 @@ from attestix.config import (
     DEFAULT_EXPIRY_DAYS,
     UAIT_VERSION,
     load_identities,
-    save_identities,
+    apply_ops,
 )
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.errors import ErrorCategory, log_and_format_error
@@ -144,10 +144,8 @@ class IdentityService:
         signable = self._signable_payload(uait)
         uait["signature"] = self._signer.sign(signable)
 
-        # Persist
-        data = load_identities()
-        data["agents"].append(uait)
-        save_identities(data)
+        # Persist (one record, not the whole document)
+        apply_ops("identities", [["append", "agents", uait]])
 
         safe_emit(
             self._emitter,
@@ -271,7 +269,7 @@ class IdentityService:
                 agent["revoked"] = True
                 agent["revocation_reason"] = reason
                 agent["revoked_at"] = datetime.now(timezone.utc).isoformat()
-                save_identities(data)
+                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
                 safe_emit(
                     self._emitter,
                     action="identity.revoke",
@@ -375,10 +373,11 @@ class IdentityService:
             raise ValueError("agent_id must be a non-empty string")
         import json
         from attestix import config
-        from attestix.storage.file_repository import _COLLECTIONS
+        from attestix.storage.repository import DOCUMENTS
 
         repository = config._repo()
-        documents = {name: repository.load_document(name) for name in _COLLECTIONS}
+        # One pass per document (document names are also collection names).
+        documents = {name: repository.load_document(name) for name in DOCUMENTS}
 
         def mentions(value, references):
             if isinstance(value, str):
@@ -517,7 +516,7 @@ class IdentityService:
         for agent in data["agents"]:
             if agent["agent_id"] == agent_id:
                 agent["eu_compliance"] = profile_id
-                save_identities(data)
+                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
                 safe_emit(
                     self._emitter,
                     action="identity.update",
@@ -537,7 +536,7 @@ class IdentityService:
         for agent in data["agents"]:
             if agent["agent_id"] == agent_id:
                 agent["reputation_score"] = round(score, 4)
-                save_identities(data)
+                apply_ops("identities", [["put_by", "agents", {"agent_id": agent_id}, agent]])
                 safe_emit(
                     self._emitter,
                     action="identity.update",

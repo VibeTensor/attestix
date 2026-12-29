@@ -20,7 +20,6 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from attestix.config import (
-    AUDIT_FILE,
     DATA_DIR,
     load_compliance,
     load_credentials,
@@ -732,6 +731,33 @@ def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id
 # attestix status
 # ---------------------------------------------------------------------------
 
+
+@cli.command(name="migrate")
+@click.option("--from", "source", required=True,
+              help="Source storage: a .toml file with a [storage] table, or a URL (file:///dir, "
+                   "sqlite:///path.db, postgres://user@host/db, s3://bucket/prefix, az://container/prefix, "
+                   "gs://bucket/prefix). Only read, never modified.")
+@click.option("--to", "dest", required=True, help="Destination storage, same forms. Must be empty.")
+def migrate_command(source, dest):
+    """Copy every collection and tenant to another storage backend, then verify.
+
+    Checks record digests (sha256 of the RFC 8785 form) in per-tenant order,
+    chain heads, checkpoints and signatures on both sides. Prints a JSON report
+    and exits 1 on any mismatch (2 when a store cannot be opened). Passwords
+    belong in a TOML file as env: references, never on the command line.
+    """
+    from attestix.storage import open_spec
+    from attestix.storage.migrate import migrate
+
+    try:
+        report = migrate(open_spec(source, read_only=True), open_spec(dest))
+    except (ValueError, RuntimeError, OSError) as e:
+        click.echo(click.style(f"Error: {e}", fg="red"), err=True)
+        sys.exit(2)
+    _print_json(report)
+    sys.exit(0 if report["ok"] else 1)
+
+
 @cli.command()
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON (CI/CD).")
 def status(as_json):
@@ -775,12 +801,11 @@ def status(as_json):
     # which silently reported 0 after every `attestix import` because the
     # importer writes to audit.json.
     audit_data: dict = {}
-    if AUDIT_FILE.exists():
-        try:
-            from attestix import config as _config
-            audit_data = _config._repo().load_document("audit")
-        except (ValueError, OSError):
-            audit_data = {}
+    try:
+        from attestix import config as _config
+        audit_data = _config._repo().load_document("audit")
+    except (ValueError, OSError):
+        audit_data = {}
     audit_entries = audit_data.get("events", [])
 
     if as_json:

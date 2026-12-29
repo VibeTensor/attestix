@@ -32,7 +32,7 @@ from attestix.audit import checkpoint as cp
 from attestix.audit.events import ERASURE_ACTION, GENESIS_HASH, AuditEvent, compute_change_digest, verify_chain
 from attestix.config import storage_transaction
 from attestix.storage import Repository, default_repository
-from attestix.storage.repository import DEFAULT_TENANT
+from attestix.storage.repository import DEFAULT_TENANT, ConflictError
 
 #: The collection AuditEvents are persisted to by the default local sink.
 AUDIT_COLLECTION = "audit"
@@ -40,6 +40,8 @@ AUDIT_COLLECTION = "audit"
 #: range (frontier) that lets the next emit sign a new one in O(log n).
 CHECKPOINT_COLLECTION = "audit_checkpoints"
 _INSTANCE_KEY = object()
+#: Attempts at extending a chain when another writer extends it first.
+CHAIN_RETRIES = 8
 logger = logging.getLogger(__name__)
 
 
@@ -65,35 +67,20 @@ class AuditEventEmitter:
         # (loaded on first use). An injected repository checkpoints only when a
         # signer is given, as it may not have the checkpoint collection.
         self._signer = signer if signer is not None else (_INSTANCE_KEY if repository is None else None)
-        # Serialize chain computation within this process so two threads reading
-        # the same tenant's last hash cannot both append off the same prev_hash.
-        # (The file Repository's own filelock guards cross-process atomicity; this
-        # guards in-process emitters sharing one Repository instance.)
+        # Serialize chain computation within this process; across processes and
+        # hosts the compare-and-set append keeps the chain linear.
         self._lock = threading.Lock()
 
-    def _last_chain_hash(self, tenant_id: str) -> str:
-        """Return the chain_hash of the most recent event in ``tenant_id``'s chain.
+    def _chain_head(self, tenant_id: str):
+        """``(chain_hash of the tenant's last event or GENESIS_HASH, head)``.
 
-        Falls back to :data:`GENESIS_HASH` when the tenant has no events yet. The
-        Repository scopes ``list`` by tenant, so cross-tenant events never enter
-        this chain (each tenant has its own chain, data-model §4).
+        ``head`` goes back to :meth:`Repository.append`, which refuses it once
+        another writer has extended the chain (compare-and-set), so two hosts
+        cannot both chain off the same event. ``last`` reads only the tail
+        (issue #108), never the whole event list.
         """
-        # Performance (issue #108): use the backend's ``last_record`` fast-path
-        # when available (the default FileRepository exposes it) so finding the
-        # chain head is O(1)-from-tail instead of copying the entire, ever-growing
-        # event list on every emit. Fall back to a full ``list`` otherwise.
-        last_record = getattr(self._repo, "last_record", None)
-        if callable(last_record):
-            last = last_record(AUDIT_COLLECTION, tenant_id=tenant_id)
-        else:
-            events = self._repo.list(
-                AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id"
-            )
-            last = events[-1] if events else None
-        if not last:
-            return GENESIS_HASH
-        # Events are appended in order; the last persisted is the chain head.
-        return last.get("chain_hash", GENESIS_HASH)
+        last, head = self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)
+        return (last or {}).get("chain_hash", GENESIS_HASH), head
 
     def emit(
         self,
@@ -115,31 +102,34 @@ class AuditEventEmitter:
         # Only the chain-head read and append hold the storage lock; a slow
         # external sink must not block every other storage operation.
         with storage_transaction(), self._lock:
-            prev_hash = self._last_chain_hash(tenant_id)
-            row = None
-            if self._signer is not None:
-                row = self._repo.get(CHECKPOINT_COLLECTION, tenant_id, tenant_id=tenant_id, id_field="tenant_id")
-            event = AuditEvent.create(
-                action=action,
-                target_id=target_id,
-                target_collection=target_collection,
-                actor=actor,
-                tenant_id=tenant_id,
-                before=before,
-                after=after,
-                prev_hash=prev_hash,
-                # An event that extends a checkpointed chain says so inside its
-                # hashed body, so deleting the checkpoint reads as MISSING.
-                event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
-            )
-            # Persist to the local sink (the audit collection) first so the
-            # chain is durable, then forward to any external sink.
-            self._repo.create(
-                AUDIT_COLLECTION,
-                event.to_dict(),
-                tenant_id=tenant_id,
-                id_field="event_id",
-            )
+            for attempt in range(CHAIN_RETRIES):
+                prev_hash, head = self._chain_head(tenant_id)
+                row = None
+                if self._signer is not None:
+                    row = self._repo.get(CHECKPOINT_COLLECTION, tenant_id, tenant_id=tenant_id, id_field="tenant_id")
+                event = AuditEvent.create(
+                    action=action,
+                    target_id=target_id,
+                    target_collection=target_collection,
+                    actor=actor,
+                    tenant_id=tenant_id,
+                    before=before,
+                    after=after,
+                    prev_hash=prev_hash,
+                    # An event that extends a checkpointed chain says so inside its
+                    # hashed body, so deleting the checkpoint reads as MISSING.
+                    event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
+                )
+                # Persist to the local sink (the audit collection) first so the
+                # chain is durable, then forward to any external sink.
+                try:
+                    self._repo.append(AUDIT_COLLECTION, event.to_dict(), tenant_id=tenant_id,
+                                      expected_head=head, id_field="event_id")
+                except ConflictError:
+                    if attempt + 1 == CHAIN_RETRIES:
+                        raise
+                    continue  # another writer extended the chain: re-read the head
+                break
             if self._signer is not None:
                 self._checkpoint(tenant_id, event, row)
         if self._sink is not None:
