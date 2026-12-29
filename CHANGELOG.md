@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.7.0] - unreleased
 
+Upgrading from 0.6: see `docs/migration-0.7.0.md` (attestix-core 0.2.0 first; back up `attestix.journal` and `attestix.journal.base` with the JSON files; no downgrade; new gating variables).
+
 Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 
 ### Added
@@ -47,8 +49,20 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - `eu-ai-act` pack 1.1.0 flags Article 9 and the 12 Annex IV items for legal review (lawyer_review), as the claims most central to high-risk systems.
 - Records for EU AI Act Article 9 (risk management), Article 72 (post-market monitoring plan) and Article 73 (incident procedure, serious incidents with report deadlines and overdue alerts).
 
+### Security (independent review of the integrated branch)
+- Decision log, approvals, revocations and budgets are locked with an OS file lock on the log's directory whatever the storage backend; before, only the file backend serialised them, so on SQLite, Postgres, object storage and memory one approval could allow several calls, a budget could be overspent and concurrent appends forked the log.
+- CrewAI hook fails closed: any error (a signer or KMS outage, a storage failure) blocks the tool instead of reaching CrewAI, which swallows hook exceptions. Any failure to write the decision record now refuses the call on every surface.
+- Rule conditions compare JSON types strictly (`"true"` no longer dodges a deny on `true`); MCP Guard validates arguments against the upstream `inputSchema` and CrewAI against the tool's `args_schema` before the check.
+- Disclosures and redacted exports of a hybrid log key require both signatures, like the action-log verifier.
+- Effects are bound to the decision with a per-decision `effect_token`; REST and MCP verify surfaces list counts, not pending ids.
+- The CLI gate is skipped only when Click really prints help (`--help` as an option value no longer bypasses it).
+- MCP Guard passes the upstream only the SDK's default environment plus `--env` names, never `ATTESTIX_` secrets.
+- Alert text in Slack and Telegram is escaped and kept to one line per field; webhook and Slack sinks need https (http only to localhost).
+- File backend: a lost `attestix.journal.base` no longer hides new writes; the directory is fsynced between the base rename and the WAL unlink.
+
 ### Changed
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
+- `crewai` extra: `>=1.15,<2` (the gate needs `crewai.hooks`); `hypothesis` and `jsonschema` in the dev extra and the CI lock.
 - EU AI Act gap checks, obligation lists, Article 43 routes and Annex III labels are read from the signed `eu-ai-act` pack instead of code.
 - Corrections: Annex III points 5(b) and 8(b) exclusions warn instead of forcing a notified body; point 1 may use internal control when harmonised standards are applied in full; Article 49 registration and the conformity, declaration, training-data and lineage checks apply to high-risk profiles only; the draft declaration lists the 8 Annex V items and the recorded system version.
 

@@ -34,16 +34,19 @@ def register(mcp):
         return json.dumps(_svc().evaluate(req), indent=2)
 
     @mcp.tool()
-    async def record_action_effect(evaluation_id: str, outcome: str = "committed", result_digest: str = "") -> str:
+    async def record_action_effect(evaluation_id: str, effect_token: str, outcome: str = "committed",
+                                   result_digest: str = "") -> str:
         """Record what an allowed call did: committed, not_run or unknown (once per decision).
 
         Args:
             evaluation_id: The evaluation_id evaluate_action returned.
+            effect_token: The context.effect_token evaluate_action returned.
             outcome: committed, not_run or unknown.
             result_digest: Optional sha256 digest of the call result (no raw result).
         """
         try:
-            out = _svc().after_action(evaluation_id, outcome, result={"digest": result_digest} if result_digest else None)
+            out = _svc().after_action(evaluation_id, outcome, effect_token=effect_token,
+                                      result={"digest": result_digest} if result_digest else None)
         except ValueError as e:
             out = {"error": str(e)}
         return json.dumps(out, indent=2, default=str)
@@ -55,8 +58,9 @@ def register(mcp):
         Args:
             operators: Comma-separated operator did:keys to trust (default: this instance).
         """
+        from attestix.services.policy_service import public_log_summary
         ops = [o.strip() for o in operators.split(",") if o.strip()] or None
-        return json.dumps(_svc().verify_log(ops), indent=2)
+        return json.dumps(public_log_summary(_svc().verify_log(ops)), indent=2)
 
     @mcp.tool()
     async def verify_delegation_chain(token: str, root_principals: str, revocations: str = "",

@@ -86,6 +86,7 @@ nav:
       - Roadmap: roadmap.md
       - Changelog: changelog.md
       - Upgrading to 0.6.0: migration-0.6.0.md
+      - Upgrading to 0.7.0: migration-0.7.0.md
       - Contributing: contributing.md
       - Releasing: releasing.md
 

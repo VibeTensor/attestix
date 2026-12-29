@@ -96,18 +96,52 @@ class AttestixCrewAdapter:
     def before_tool_call(self, context) -> Optional[bool]:
         """CrewAI before-tool-call hook: returns False (block) unless the
         pre-action check allows the call. ``context`` needs ``tool_name`` and
-        ``tool_input``, as CrewAI's hook context has."""
-        from attestix.services.policy_service import tool_request
-        args = context.tool_input if isinstance(context.tool_input, dict) else {"input": context.tool_input}
-        decision = self._guard.before_action(
-            tool_request(self.agent_id, context.tool_name, args, delegation=self._delegation,
-                         session_id=self.session_id))
+        ``tool_input``, as CrewAI's hook context has.
+
+        Fails closed: CrewAI 1.x swallows every exception a hook raises (except
+        HookAborted) and runs the tool, so any error here blocks by returning
+        False instead of raising. When the tool has an ``args_schema``, the
+        arguments are validated with it first and the validated values are the
+        ones checked and written back to ``tool_input``, so the tool runs with
+        exactly what the check saw.
+        """
+        try:
+            from attestix.services.policy_service import tool_request
+            args = self._validated_args(context)
+            if args is None:
+                return False
+            decision = self._guard.before_action(
+                tool_request(self.agent_id, context.tool_name, args, delegation=self._delegation,
+                             session_id=self.session_id))
+        except Exception:  # noqa: BLE001 - never let CrewAI fail open
+            from attestix.services.policy_service import METRICS
+            METRICS["hook_error_blocked"] += 1
+            return False
         if not decision.allowed:
             return False
         # ponytail: keyed by tool name, first in first out; key by call id if
         # CrewAI exposes one for parallel calls of the same tool.
         self._open.setdefault(context.tool_name, []).append(decision)
         return None
+
+    @staticmethod
+    def _validated_args(context) -> Optional[dict]:
+        """The arguments the tool will receive: validated by the tool's
+        args_schema when it has one (written back to tool_input), else the raw
+        dict. None (block) when they do not validate."""
+        raw = context.tool_input if isinstance(context.tool_input, dict) else {"input": context.tool_input}
+        schema = getattr(getattr(context, "tool", None), "args_schema", None)
+        if schema is None or not hasattr(schema, "model_validate"):
+            return raw
+        try:
+            model = schema.model_validate(raw)
+        except Exception:  # noqa: BLE001 - arguments the tool would refuse are not run
+            return None
+        args = model.model_dump(mode="json")
+        if isinstance(context.tool_input, dict):
+            context.tool_input.clear()
+            context.tool_input.update(args)
+        return args
 
     def after_tool_call(self, context) -> None:
         """CrewAI after-tool-call hook: records the effect of the allowed call."""

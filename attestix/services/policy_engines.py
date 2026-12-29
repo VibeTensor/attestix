@@ -63,15 +63,57 @@ def _path(request: dict, dotted: str):
     return value
 
 
+def _jtype(v) -> str:
+    """The JSON type of a value: Python's True == 1 and "true" != True must not
+    decide a rule, so values are compared only within one JSON type."""
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, (int, float)):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if v is None:
+        return "null"
+    return "array" if isinstance(v, list) else "object" if isinstance(v, dict) else "other"
+
+
+class _Undecidable(Exception):
+    """A condition whose argument has another JSON type than its value."""
+
+
+def _same(a, b) -> bool:
+    if _jtype(a) != _jtype(b):
+        raise _Undecidable
+    return a == b
+
+
+def _ordered(a, b):
+    if _jtype(a) != _jtype(b) or _jtype(a) not in ("number", "string"):
+        raise _Undecidable
+    return a, b
+
+
+def _member(a, b) -> bool:
+    if not isinstance(b, list) or not any(_jtype(x) == _jtype(a) for x in b):
+        raise _Undecidable
+    return any(_jtype(x) == _jtype(a) and x == a for x in b)
+
+
+def _glob(a, b) -> bool:
+    if not isinstance(a, str):
+        raise _Undecidable
+    return fnmatch.fnmatchcase(a, b)
+
+
 _OPS = {
-    "eq": lambda a, b: a == b,
-    "ne": lambda a, b: a != b,
-    "lt": lambda a, b: a < b,
-    "lte": lambda a, b: a <= b,
-    "gt": lambda a, b: a > b,
-    "gte": lambda a, b: a >= b,
-    "in": lambda a, b: a in b,
-    "glob": lambda a, b: isinstance(a, str) and fnmatch.fnmatchcase(a, b),
+    "eq": _same,
+    "ne": lambda a, b: not _same(a, b),
+    "lt": lambda a, b: (lambda x, y: x < y)(*_ordered(a, b)),
+    "lte": lambda a, b: (lambda x, y: x <= y)(*_ordered(a, b)),
+    "gt": lambda a, b: (lambda x, y: x > y)(*_ordered(a, b)),
+    "gte": lambda a, b: (lambda x, y: x >= y)(*_ordered(a, b)),
+    "in": _member,
+    "glob": _glob,
 }
 _RULE_KEYS = {"id", "effect", "action", "resource", "subject", "role", "when", "unless"}
 _UNLESS_KEYS = {"action", "resource", "subject", "role", "when"}
@@ -89,8 +131,11 @@ class RuleEngine(PolicyEngine):
     and every ``when`` condition (``path``, ``op``, ``value``), unless one of
     its ``unless`` entries (same fields) matches; this carries Pro's
     allow-exceptions to deny rules. A condition
-    that cannot be evaluated (missing input, wrong type) fails closed: it
-    holds for deny and ask rules and does not hold for allow rules.
+    that cannot be evaluated (missing input, or an argument of another JSON
+    type than the condition's value: no "true" for true, no 1 for true, no
+    "5" for 5) fails closed: it holds for deny and ask rules and does not hold
+    for allow rules. Rules see the arguments as sent; surfaces that can
+    (MCP Guard, CrewAI) validate them against the tool's schema first.
     """
 
     def __init__(self, policy: dict):
@@ -138,7 +183,10 @@ class RuleEngine(PolicyEngine):
             return fail_closed
         try:
             return bool(_OPS[cond["op"]](value, cond["value"]))
-        except TypeError:
+        except (TypeError, _Undecidable):
+            # Another JSON type than the rule's value (for example "true" for a
+            # boolean, which a tool's lax validation would turn into True):
+            # cannot be evaluated, so it holds for deny and ask rules.
             return fail_closed
 
     def _matches(self, rule: dict, request: dict) -> bool:

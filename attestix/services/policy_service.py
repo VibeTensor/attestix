@@ -30,6 +30,8 @@ principal, the tool call and the decision. Errors anywhere deny.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -55,6 +57,13 @@ METRICS = defaultdict(int)
 
 def metrics() -> dict:
     return dict(METRICS)
+
+
+def public_log_summary(result: dict) -> dict:
+    """``verify_log`` for API and MCP clients: lists of decision ids become
+    counts, so no client learns the id of another client's pending decision."""
+    return {(f"{k}_count" if isinstance(v, list) and k in ("pending", "open") else k):
+            (len(v) if isinstance(v, list) and k in ("pending", "open") else v) for k, v in result.items()}
 
 
 RECORD_TYP = "attestix-decision/v1"
@@ -93,6 +102,9 @@ class Decision:
     response: dict         # the AuthZEN evaluation response
     enforced: bool = True
     record: Optional[dict] = field(default=None, repr=False)
+    # Secret that lets only the enforcement point that made this decision record
+    # its effect (never logged, never listed; only its SHA-256 is kept).
+    effect_token: Optional[str] = field(default=None, repr=False)
 
 
 def _iso(ts: int) -> str:
@@ -229,6 +241,7 @@ class PolicyService:
             allow_unrecorded = os.environ.get("ATTESTIX_POLICY_ALLOW_UNRECORDED") == "1"
         self._allow_unrecorded = bool(allow_unrecorded)
         self._index: Optional[_Index] = None
+        self._effect_keys: dict = {}  # decision id -> SHA-256 of its effect token
         # Human-facing alerts, outside anything the model writes (see notifiers_from_env).
         self._notifiers = list(notifiers) if notifiers is not None else notifiers_from_env()
         self._queue = None
@@ -238,6 +251,38 @@ class PolicyService:
     @property
     def log_path(self) -> Path:
         return self._log_path or Path(config.DATA_DIR) / "decisions.jsonl"
+
+    def _log_lock(self):
+        """Exclusive lock for the decision log and its approvals and revocations,
+        across threads and processes, whatever the storage backend: they are
+        local files next to the log, so an OS file lock on that directory, not
+        the backend's transaction (which takes no lock on SQL and object
+        backends), makes check-and-append, single-use approvals and budgets
+        atomic. Per host: hosts that share a database do not share this log."""
+        from attestix.storage.file_repository import dir_lock
+        return dir_lock(self.log_path.parent)
+
+    @property
+    def _effect_key_path(self) -> Path:
+        return self.log_path.with_name(self.log_path.stem + ".effect-keys.jsonl")
+
+    def _effect_key_ok(self, eid: str, token) -> bool:
+        """True when ``token`` is the effect token issued with decision ``eid``."""
+        if not isinstance(token, str) or not token:
+            return False
+        want = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        have = self._effect_keys.get(eid)
+        if have is None:
+            # Another process of the same enforcement point (a CLI run, a hook).
+            # ponytail: linear scan of a small file; index it if pending decisions pile up.
+            for line in self._lines(self._effect_key_path):
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("id") == eid:
+                    have = row.get("key")
+        return isinstance(have, str) and hmac.compare_digest(have, want)
 
     @property
     def _revocation_path(self) -> Path:
@@ -329,7 +374,7 @@ class PolicyService:
         its signer may revoke the hop it names."""
         if not isinstance(statement, str) or len(statement) > 4096 or statement.count(".") != 2:
             raise ValueError("a revocation is a compact JWS of at most 4096 characters")
-        with config.storage_transaction():
+        with self._log_lock():
             self._append_line(self._revocation_path, statement)
         return {"stored": True, "rev": cd.claims(statement).get("rev")}
 
@@ -351,7 +396,7 @@ class PolicyService:
         bnd = cd.claims(approval["state"]).get("bnd")
         if not isinstance(bnd, dict):
             raise ValueError("the approval does not name a call")
-        with config.storage_transaction():
+        with self._log_lock():
             self._append_line(self._approval_path, json.dumps(approval, separators=(",", ":")))
         return {"stored": True, "id": approval["id"], "binding": bnd}
 
@@ -382,8 +427,14 @@ class PolicyService:
     # --- the check ----------------------------------------------------------
 
     def evaluate(self, request: dict) -> dict:
-        """AuthZEN evaluation response for ``request`` (records the decision)."""
-        return self.before_action(request).response
+        """AuthZEN evaluation response for ``request`` (records the decision).
+
+        For a decision that takes an effect, ``context.effect_token`` is the
+        secret the caller must present to record it (REST, MCP, CLI)."""
+        d = self.before_action(request)
+        if d.effect_token is None:
+            return d.response
+        return {**d.response, "context": {**d.response["context"], "effect_token": d.effect_token}}
 
     def _notify(self, decision: Decision, rec: Optional[dict], request=None) -> None:
         """Tell a human about a deny, ask or refused replay. Best effort: a sink that
@@ -445,13 +496,23 @@ class PolicyService:
         outcome, reason, extra = self._decide(request, now, body)
         body.update(result=outcome, reason_code=reason)
         try:
-            with config.storage_transaction():
+            with self._log_lock():
                 idx = self._sync()
                 outcome, reason = self._stateful_checks(idx, body, extra, outcome, reason)
                 body.update(result=outcome, reason_code=reason)
                 rec = self._append(idx, body)
+                token = None
+                if eid in idx.open:
+                    token = secrets.token_urlsafe(24)
+                    key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                    self._append_line(self._effect_key_path, json.dumps({"id": eid, "key": key}), sync=False)
+                    if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the file
+                        self._effect_keys.clear()
+                    self._effect_keys[eid] = key
             self._flush()
-        except (OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - storage, signer (KMS, HSM) or log failure
+            # Any failure to write the signed record (a full disk, a corrupt log, a
+            # signer or KMS outage) refuses the call: no surface may run it unrecorded.
             self._index = None  # disk state unknown: read the log again next time
             # The decision record could not be written. Record-only means policy
             # verdicts never block, not that evidence may have gaps: refuse,
@@ -479,7 +540,7 @@ class PolicyService:
         # decision tells the PEP to proceed, so nothing is blocked.
         allowed = outcome == "allow" or not enforce
         resp = {"decision": allowed, "context": ctx}
-        decision = Decision(allowed, outcome, reason, eid, resp, enforce, rec)
+        decision = Decision(allowed, outcome, reason, eid, resp, enforce, rec, token)
         if outcome != "allow":
             self._notify(decision, rec)
         return decision
@@ -608,20 +669,31 @@ class PolicyService:
         return outcome, reason
 
     def after_action(self, decision, outcome: str = "committed", result=None, *,
+                     effect_token: Optional[str] = None,
                      trace_id: Optional[str] = None, span_id: Optional[str] = None,
-                     parent_entry: Optional[str] = None) -> dict:
-        """Record the observed effect of an allowed call, once."""
+                     parent_entry: Optional[str] = None, _trusted: bool = False) -> dict:
+        """Record the observed effect of an allowed call, once.
+
+        Only the enforcement point that made the decision may: pass the
+        :class:`Decision` (it carries its effect token), or its id with
+        ``effect_token``. Anyone else, for example a client that read the id
+        from a log listing, is refused, so a call that ran cannot be closed as
+        ``not_run`` (which would refund its budget)."""
         if outcome not in ("committed", "not_run", "unknown"):
             raise ValueError("outcome must be committed, not_run or unknown")
         eid = decision.evaluation_id if isinstance(decision, Decision) else decision
+        token = decision.effect_token if isinstance(decision, Decision) else effect_token
         result_digest = None if result is None else digest(json.loads(json.dumps(result, default=str)))
-        with config.storage_transaction():
+        with self._log_lock():
             idx = self._sync()
             if eid in idx.closed:
                 raise ValueError("the effect of this decision is already recorded")
             dec = idx.open.get(eid)
             if dec is None:
                 raise ValueError("only an allowed decision has an effect")
+            if not _trusted and not self._effect_key_ok(eid, token):
+                raise ValueError("the effect of a decision can only be recorded with its effect_token, "
+                                 "by the enforcement point that made it")
             try:
                 eff = self._append(idx, {"kind": "effect", "id": secrets.token_urlsafe(16), "decision_id": eid,
                                          "call_id": dec.get("call_id"), "outcome": outcome,
@@ -648,9 +720,12 @@ class PolicyService:
     def after_call(self, call_id: str, outcome: str = "committed", result=None) -> Optional[dict]:
         """``after_action`` for the open decision whose ``call_id`` is the caller's
         id; for hosts where the effect arrives in another process (hooks)."""
-        with config.storage_transaction():
-            dec = next((d for d in self._sync().open.values() if d.get("call_id") == call_id), None)
-        return None if dec is None else self.after_action(dec["id"], outcome, result=result)
+        with self._log_lock():
+            # Only a call id the caller supplied (for example Claude Code's
+            # tool_use_id); a bare decision id is not a call id.
+            dec = next((d for d in self._sync().open.values()
+                        if d.get("call_id") == call_id and d.get("call_id") != d.get("id")), None)
+        return None if dec is None else self.after_action(dec["id"], outcome, result=result, _trusted=True)
 
     def _entries(self):
         if self._queue is None:
@@ -798,8 +873,8 @@ def webhook_sink(url: str, secret: bytes, timeout: float = 2.0) -> Callable[[dic
     import hashlib
     import hmac
     import urllib.request
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("webhook url must be http or https")
+    if not _https_or_loopback(url):
+        raise ValueError("webhook url must be https (http only to localhost)")
     if not secret:
         raise ValueError("a webhook sink needs a secret (ATTESTIX_ALERT_WEBHOOK_SECRET)")
 
@@ -832,14 +907,37 @@ class _RateLimit:
         return True
 
 
-def alert_text(event: dict, title: str = "Attestix alert") -> str:
+def _field(value, slack: bool, cap: int = 200) -> str:
+    """One alert field as inert text: control characters and newlines become
+    spaces (no spoofed lines), Slack's &, < and > are escaped (no <!channel> or
+    disguised links), and the length is capped. Agent, tool and resource names
+    come from the caller, not from Attestix."""
+    text = "".join(" " if (ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u2028\u2029") else c for c in str(value))
+    if slack:
+        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text if len(text) <= cap else text[: cap - 3] + "..."
+
+
+def alert_text(event: dict, title: str = "Attestix alert", slack: bool = False) -> str:
     """Plain text for chat sinks: the decision, tool, agent, session and signed record.
     Never the call arguments (the event does not carry them)."""
     rec = event.get("record") or {}
-    return (f"{title}: {str(event.get('outcome')).upper()} {event.get('action')}\n"
-            f"agent: {event.get('agent')}\nsession: {event.get('session')}\nreason: {event.get('reason')}\n"
-            f"decision: {event.get('evaluation_id')}\nrecord: seq {rec.get('seq')} {rec.get('hash')}\n"
-            f"enforced: {event.get('enforced')}")
+    f = lambda v: _field(v, slack)  # noqa: E731
+    return (f"{f(title)}: {f(str(event.get('outcome')).upper())} {f(event.get('action'))}\n"
+            f"agent: {f(event.get('agent'))}\nsession: {f(event.get('session'))}\nreason: {f(event.get('reason'))}\n"
+            f"decision: {f(event.get('evaluation_id'))}\nrecord: seq {f(rec.get('seq'))} {f(rec.get('hash'))}\n"
+            f"enforced: {f(event.get('enforced'))}")
+
+
+def _https_or_loopback(url: str) -> bool:
+    """https, or http only to this host (a local relay or a test receiver)."""
+    from urllib.parse import urlsplit
+    if url.startswith("https://"):
+        return True
+    if not url.startswith("http://"):
+        return False
+    host = (urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
 
 
 def _post_json(url: str, payload: dict, timeout: float, what: str) -> bytes:
@@ -881,13 +979,13 @@ def telegram_sink(token: str, chat_id: str, *, title: str = "Attestix alert", pe
 def slack_sink(webhook_url: str, *, title: str = "Attestix alert", per_minute: int = 20,
                timeout: float = 5.0) -> Callable[[dict], None]:
     """Post each alert to a Slack incoming webhook (the URL is a secret; never logged)."""
-    if not webhook_url.startswith(("https://", "http://")):
-        raise ValueError("a Slack sink needs an http(s) incoming-webhook URL")
+    if not _https_or_loopback(webhook_url):
+        raise ValueError("a Slack sink needs an https incoming-webhook URL (http only to localhost)")
     limit = _RateLimit(per_minute, 60)
 
     def sink(event: dict) -> None:
         if limit.allow():
-            _post_json(webhook_url, {"text": alert_text(event, title)}, timeout, "Slack")
+            _post_json(webhook_url, {"text": alert_text(event, title, slack=True)}, timeout, "Slack")
     sink.__name__ = "slack"
     return sink
 

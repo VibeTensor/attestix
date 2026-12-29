@@ -76,10 +76,48 @@ def guard_fastmcp(mcp, guard: PolicyService, *, subject: Optional[str] = None,
     return wrapped
 
 
+def upstream_env(allow=()) -> dict:
+    """Environment for the guarded upstream server: the MCP SDK's default
+    (HOME, PATH and the like) plus the names in ``allow``. Never the guard's own
+    secrets: the upstream is the server being guarded, so alert tokens, webhook
+    secrets, API keys and key passwords (every ATTESTIX_ variable) stay here."""
+    from mcp.client.stdio import get_default_environment
+    env = get_default_environment()
+    for name in allow:
+        if name.upper().startswith("ATTESTIX_"):
+            raise ValueError(f"--env {name}: Attestix settings and secrets are never passed to the upstream")
+        if name in os.environ:
+            env[name] = os.environ[name]
+    return env
+
+
+def schema_problem(schema, arguments) -> Optional[str]:
+    """None when ``arguments`` match the tool's JSON Schema, else the reason.
+    Strict JSON types: "true" is not a boolean and "5" is not an integer, so the
+    upstream runs with exactly the values the check saw."""
+    if not isinstance(schema, dict):
+        return None
+    import jsonschema
+    try:
+        cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        cls.check_schema(schema)
+        err = next(iter(sorted(cls(schema).iter_errors(arguments), key=lambda e: e.path)), None)
+    except jsonschema.SchemaError:
+        return "the upstream tool's input schema is not valid JSON Schema"
+    if err is None:
+        return None
+    where = "/".join(str(p) for p in err.path) or "arguments"
+    return f"{where}: {err.message}"[:300]
+
+
 async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *,
                     guard: Optional[PolicyService] = None, subject: Optional[str] = None,
-                    delegation: Optional[str] = None, session: Optional[str] = None) -> None:
-    """Serve on stdio the tools of an upstream MCP server, each call checked first."""
+                    delegation: Optional[str] = None, session: Optional[str] = None,
+                    env_allow=()) -> None:
+    """Serve on stdio the tools of an upstream MCP server, each call checked first.
+
+    Arguments are validated against the upstream tool's ``inputSchema`` before
+    the check; a call that does not match is refused and never forwarded."""
     from contextlib import AsyncExitStack
 
     import mcp.types as types
@@ -97,7 +135,7 @@ async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *
             read, write, _ = await stack.enter_async_context(streamable_http_client(url))
         else:
             from mcp.client.stdio import StdioServerParameters, stdio_client
-            params = StdioServerParameters(command=command[0], args=list(command[1:]), env=dict(os.environ))
+            params = StdioServerParameters(command=command[0], args=list(command[1:]), env=upstream_env(env_allow))
             read, write = await stack.enter_async_context(stdio_client(params))
         upstream = await stack.enter_async_context(ClientSession(read, write))
         await upstream.initialize()
@@ -110,9 +148,17 @@ async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *
         def text(t: str, error: bool) -> types.CallToolResult:
             return types.CallToolResult(content=[types.TextContent(type="text", text=t)], isError=error)
 
+        schemas: dict = {}
+
+        async def refresh() -> list:
+            tools = (await upstream.list_tools()).tools
+            schemas.clear()
+            schemas.update({t.name: t.inputSchema for t in tools})
+            return tools
+
         @server.list_tools()
         async def list_tools():
-            return (await upstream.list_tools()).tools + [approval_tool]
+            return (await refresh()) + [approval_tool]
 
         @server.call_tool(validate_input=False)
         async def call_tool(name: str, arguments: dict):
@@ -121,7 +167,14 @@ async def run_proxy(command: Optional[list] = None, url: Optional[str] = None, *
                     return text(json.dumps(guard.add_approval(json.loads(arguments.get("approval", "")))), False)
                 except ValueError as e:
                     return text(json.dumps({"error": str(e)}), True)
-            decision = guarded_call(guard, who, name, arguments or {},
+            arguments = arguments or {}
+            if name not in schemas:
+                await refresh()
+            problem = schema_problem(schemas.get(name), arguments)
+            if problem:
+                return text(json.dumps({"error": "arguments do not match the tool's input schema",
+                                        "detail": problem}), True)
+            decision = guarded_call(guard, who, name, arguments,
                                     delegation=delegation or os.environ.get("ATTESTIX_GUARD_DELEGATION"),
                                     context=_session(session))
             if not decision.allowed:

@@ -68,7 +68,7 @@ An agent can leave a refusal out of its answer. In the full agent runs, a prompt
 
 The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action` (`name`), `resource` (`type`, `id`), and `context`. Attestix reads `context.args` (the call arguments), `context.delegation` (a delegation v2 token, see [delegation v2](delegation-v2.md)) and `context.approval`. The response is `{"decision": true|false, "context": {...}}`, where `context.outcome` is `allow`, `deny` or `ask`, `context.reason` is the reason code and `context.evaluation_id` is the decision record id. REST serves it at `POST /access/v1/evaluation`.
 
-`ask` follows the AuthZEN Access Request and Approval Profile (Working Group Draft 1). The response has `decision: false`, `context.reason: "approval_required"` and a `context.access_request` with `expires_at` and a `binding`. The binding holds the subject, the action, the resource and the SHA-256 of the RFC 8785 arguments. The approver signs a grant over that binding (`attestix authz approve`, or `approve()` in Python). The caller then evaluates the same call again with `context.approval = {"id", "approved_at", "approved_until", "state"}`, where `state` is the signed grant. Attestix allows the call once. It refuses a second use (`approval_used`), changed arguments (`approval_arguments_changed`), an approver it does not trust (`approval_untrusted_approver`; trusted are the `approvers` of the trust file and, for a delegated call, the chain's root principal), an expired grant (`approval_expired`) and an `id` that does not match the grant (`approval_id_mismatch`). Single use is an Attestix rule; the draft leaves it open. Consumption is a check-and-append under the storage lock, so parallel uses of one approval allow exactly one.
+`ask` follows the AuthZEN Access Request and Approval Profile (Working Group Draft 1). The response has `decision: false`, `context.reason: "approval_required"` and a `context.access_request` with `expires_at` and a `binding`. The binding holds the subject, the action, the resource and the SHA-256 of the RFC 8785 arguments. The approver signs a grant over that binding (`attestix authz approve`, or `approve()` in Python). The caller then evaluates the same call again with `context.approval = {"id", "approved_at", "approved_until", "state"}`, where `state` is the signed grant. Attestix allows the call once. It refuses a second use (`approval_used`), changed arguments (`approval_arguments_changed`), an approver it does not trust (`approval_untrusted_approver`; trusted are the `approvers` of the trust file and, for a delegated call, the chain's root principal), an expired grant (`approval_expired`) and an `id` that does not match the grant (`approval_id_mismatch`). Single use is an Attestix rule; the draft leaves it open. Consumption is a check-and-append under the decision log's own file lock (taken whatever the storage backend), so parallel uses of one approval, from threads or processes on one host, allow exactly one.
 
 ## Order of checks
 
@@ -76,7 +76,7 @@ The request is an AuthZEN evaluation request: `subject` (`type`, `id`), `action`
 2. The delegation chain, when present. The Rust core verifies it offline with the trusted root principals, the stored revocations and the presenting agent as audience. It then checks the call against every hop's capabilities and constraint set. Without a chain, `require_delegation=True` denies with `delegation_required`.
 3. The engine. Any exception, timeout or unknown outcome denies with `engine_error`.
 4. For `ask` with an approval: the approval signature and binding (Rust core).
-5. Under the storage lock: single use of the approval, then the budgets of every hop.
+5. Under the decision log's file lock: single use of the approval, then the budgets of every hop.
 6. The record is appended and fsynced. If that fails, the call is refused with `record_write_failed` (see the opt-out above).
 
 `on_unknown` (`refuse` by default, or `warn`) decides what happens when the revocation store cannot be read. The record notes `revocation.result` as `fresh`, `revoked`, `unknown` or `not_requested`, together with `checked_at`. The record says which `mode` applied. In record-only mode the effect of a call may follow any verdict.
@@ -113,7 +113,7 @@ The services read `ATTESTIX_POLICY_FILE` (rules) and `ATTESTIX_TRUST_FILE` (see 
 
 ## Cost
 
-The decision record is written and fsynced before the decision is returned, in both modes. The write happens under the storage lock and the fsync after it, so concurrent callers' fsyncs overlap instead of queueing. The approval, budget and effect checks use an index that reads only the records appended since the last call, so a call costs the same at 10 records as at 100,000.
+The decision record is written and fsynced before the decision is returned, in both modes. The write happens under the decision log's file lock and the fsync after it, so concurrent callers' fsyncs overlap instead of queueing. The approval, budget and effect checks use an index that reads only the records appended since the last call, so a call costs the same at 10 records as at 100,000.
 
 Measured on the Azure VM, 29 December 2026 (`benchmarks/policy_overhead.py`, Python 3.12, 4 CPUs, a shared host):
 1. One `before_action` plus `after_action` with a 3,100-record log took 9 to 11 ms p50, against 72 ms before the index.
@@ -126,5 +126,9 @@ The action log entry v2 written by `after_action` costs about 17 ms, because `lo
 ## Limits
 
 1. Budgets are counted per decision log. Two operators with separate logs can together exceed a budget, so share one log (one operator) per budget.
-2. A remote decision point (OPA) cannot be replayed from the record. The record names the version and bundle revisions only.
-3. `revocation.result` is `fresh` for the local store at the time of the check. A revocation kept elsewhere and never submitted is not known to it.
+2. The decision log, its approvals, revocations and budgets are local files next to the log (`decisions.jsonl` in the data directory), locked with an OS file lock on that directory whatever the storage backend (file, SQLite, Postgres, object storage, memory). They are per host: two hosts that share a Postgres database or a bucket do not share a decision log, so run one decision point per budget and approval.
+3. Effects are bound to the decision: the evaluation response carries `context.effect_token` (only its SHA-256 is kept, in `decisions.effect-keys.jsonl`), and `POST /v1/policy/effects`, the `record_action_effect` tool and `attestix authz effect --effect-token` refuse an effect without it. The REST and MCP verify surfaces return counts of pending decisions, not their ids.
+4. Rule conditions compare JSON types strictly: `"true"` is not `true`, `1` is not `true` and `"5"` is not `5`. A condition on an argument of another type cannot be evaluated and holds for deny and ask rules. MCP Guard validates arguments against the upstream tool's `inputSchema`, and the CrewAI hook against the tool's `args_schema` (writing the validated values back), before the check; LangChain's callback sees the raw arguments, so write rules on raw values there.
+5. Alerts are sent inline, before the decision returns: a slow sink delays the call (each send has its own timeout; Telegram and Slack are rate limited, the webhook, file and stderr sinks are not). A bounded background queue is not built yet.
+6. A remote decision point (OPA) cannot be replayed from the record. The record names the version and bundle revisions only.
+7. `revocation.result` is `fresh` for the local store at the time of the check. A revocation kept elsewhere and never submitted is not known to it.

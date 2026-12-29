@@ -80,9 +80,25 @@ class _GuardedGroup(click.Group):
     Exit 3 means denied, 4 means a person must approve (see attestix authz).
     """
 
+    @staticmethod
+    def _prints_help(ctx, name, cmd, rest) -> bool:
+        """True only when Click would print help: a --help token that parsing
+        reads as the flag, not as the value of an option or an argument
+        (``init --name --help`` creates an agent named "--help")."""
+        if "--help" not in rest:
+            return False
+        try:
+            sub = cmd.make_context(name, list(rest), parent=ctx, resilient_parsing=True)
+        except click.ClickException:
+            return False  # the command cannot run anyway; gate it like any other
+        values = []
+        for v in [*sub.params.values(), *sub.args]:
+            values.extend(v if isinstance(v, (list, tuple)) else [v])
+        return rest.count("--help") > sum(1 for v in values if v == "--help")
+
     def resolve_command(self, ctx, args):
         name, cmd, rest = super().resolve_command(ctx, args)
-        if name in _UNGATED_COMMANDS or ctx.resilient_parsing or "--help" in rest:
+        if name in _UNGATED_COMMANDS or ctx.resilient_parsing or self._prints_help(ctx, name, cmd, rest):
             return name, cmd, rest
         from attestix.services.policy_service import guard_from_env, guarded_call
         guard = guard_from_env()
@@ -1265,12 +1281,13 @@ def authz_evaluate(request_file):
 
 @authz.command(name="effect")
 @click.argument("evaluation_id")
+@click.option("--effect-token", required=True, help="context.effect_token from `attestix authz evaluate`.")
 @click.option("--outcome", type=click.Choice(["committed", "not_run", "unknown"]), default="committed", show_default=True)
-def authz_effect(evaluation_id, outcome):
+def authz_effect(evaluation_id, effect_token, outcome):
     """Record the effect of an allowed call (once)."""
     from attestix.services.policy_service import PolicyService
     try:
-        _print_json(get_service(PolicyService).after_action(evaluation_id, outcome))
+        _print_json(get_service(PolicyService).after_action(evaluation_id, outcome, effect_token=effect_token))
     except ValueError as e:
         _error(str(e))
         sys.exit(1)
@@ -1384,8 +1401,10 @@ def decisions_summary(since, as_json):
 @click.option("--subject", default=None, help="Agent id the calls are evaluated for (default ATTESTIX_GUARD_SUBJECT).")
 @click.option("--delegation", default=None, help="Delegation v2 chain presented with every call.")
 @click.option("--session", default=None, help="Session id for alerts and `attestix decisions summary`.")
+@click.option("--env", "env_allow", multiple=True,
+              help="Environment variable to pass to the upstream (repeatable); ATTESTIX_ names are refused.")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
-def guard_proxy(url, subject, delegation, session, command):
+def guard_proxy(url, subject, delegation, session, env_allow, command):
     """MCP Guard: serve an upstream MCP server's tools on stdio, each call checked first.
 
     attestix guard-proxy -- python my_server.py   |   attestix guard-proxy --url http://host/mcp
@@ -1395,7 +1414,10 @@ def guard_proxy(url, subject, delegation, session, command):
     if not url and not command:
         _error("give an upstream command after -- or --url")
         sys.exit(2)
-    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation, session=session))
+    if any(n.upper().startswith("ATTESTIX_") for n in env_allow):
+        _error("--env: Attestix settings and secrets are never passed to the upstream")
+    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation, session=session,
+                          env_allow=env_allow))
 
 
 @authz.command(name="verify-log")

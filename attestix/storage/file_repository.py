@@ -247,6 +247,16 @@ def _stat(path) -> os.stat_result:
         os.close(fd)
 
 
+def _fsync_dir(path) -> None:
+    """fsync a directory where the OS allows it (not on Windows)."""
+    if hasattr(os, "O_DIRECTORY"):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def _pread(fd: int, n: int, offset: int) -> bytes:
     """os.pread where it exists; on Windows a seek and read (the fd is private
     to the caller, which holds the storage lock)."""
@@ -269,6 +279,38 @@ def _fsync_pending() -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+@contextmanager
+def dir_lock(base):
+    """Exclusive across threads and processes for one directory, whatever the
+    storage backend (one ``.storage.lock`` per directory, re-entrant per thread).
+    The file backend's ``transaction`` and the decision log both use it."""
+    base = Path(base)
+    lock_path = str(base.resolve() / ".storage.lock")
+    outer = False
+    try:
+        with _THREAD_LOCK:
+            held = getattr(_HELD, "held", {})
+            depth = held.get(lock_path, 0)
+            held[lock_path] = depth + 1
+            _HELD.held = held
+            outer = depth == 0
+            try:
+                if depth:
+                    yield
+                else:
+                    base.mkdir(parents=True, exist_ok=True)
+                    with _flock(lock_path):
+                        yield
+            finally:
+                if depth:
+                    held[lock_path] = depth
+                else:
+                    held.pop(lock_path, None)
+    finally:
+        if outer:
+            _fsync_pending()  # outside every lock: durable before returning
 
 
 def _locked(method):
@@ -395,30 +437,8 @@ class FileRepository(Repository):
         This synchronous context must never span an asynchronous await.
         It provides isolation, not rollback of writes to multiple collections.
         """
-        lock_path = str(self._base().resolve() / ".storage.lock")
-        outer = False
-        try:
-            with _THREAD_LOCK:
-                held = getattr(_HELD, "held", {})
-                depth = held.get(lock_path, 0)
-                held[lock_path] = depth + 1
-                _HELD.held = held
-                outer = depth == 0
-                try:
-                    if depth:
-                        yield
-                    else:
-                        self._base().mkdir(parents=True, exist_ok=True)
-                        with _flock(lock_path):
-                            yield
-                finally:
-                    if depth:
-                        held[lock_path] = depth
-                    else:
-                        held.pop(lock_path, None)
-        finally:
-            if outer:
-                _fsync_pending()  # outside every lock: durable before returning
+        with dir_lock(self._base()):
+            yield
 
     # --- document cache -------------------------------------------------------
 
@@ -616,8 +636,16 @@ class FileRepository(Repository):
 
     def _next_wal_seq(self) -> int:
         if self._wal_seq is None:
-            base = self._base() / WAL_BASE
-            self._wal_seq = int(base.read_text().strip() or 0) if base.exists() else 0
+            # The base file alone is not enough: if it was lost (a restore without
+            # it), restarting below the documents' _wal_seq would make every new
+            # acknowledged line look already folded and vanish on restart.
+            newest = self._current_wal_seq()
+            for name in _FILE_ATTRS:
+                path = self._path(name)
+                if path.exists():
+                    doc = self._cached_document(path, deepcopy(DOCUMENTS[name]))
+                    newest = max(newest, int(doc.get(WAL_SEQ_KEY, 0) or 0))
+            self._wal_seq = max(newest, self._wal_seq or 0)
         return self._wal_seq + 1
 
     def _compact_wal(self) -> None:
@@ -638,6 +666,7 @@ class FileRepository(Repository):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, base)
+        _fsync_dir(base.parent)  # the base is durable before the WAL it replaces goes
         wal.unlink()
         if hasattr(os, "O_DIRECTORY"):
             dir_fd = os.open(wal.parent, os.O_RDONLY | os.O_DIRECTORY)

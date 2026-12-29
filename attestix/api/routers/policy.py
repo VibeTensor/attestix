@@ -34,6 +34,7 @@ async def evaluation(request: Request, svc: PolicyService = Depends(get_policy_s
 
 class EffectRequest(BaseModel):
     evaluation_id: str
+    effect_token: str = Field("", description="context.effect_token from the evaluation response")
     outcome: str = Field("committed", description="committed, not_run or unknown")
     result_digest: Optional[str] = None
 
@@ -41,7 +42,7 @@ class EffectRequest(BaseModel):
 @router.post("/v1/policy/effects", status_code=201)
 def record_effect(body: EffectRequest, svc: PolicyService = Depends(get_policy_service)):
     try:
-        return svc.after_action(body.evaluation_id, body.outcome,
+        return svc.after_action(body.evaluation_id, body.outcome, effect_token=body.effect_token,
                                 result={"digest": body.result_digest} if body.result_digest else None)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -56,7 +57,9 @@ def policy_metrics():
 
 @router.get("/v1/policy/decisions/verify")
 def verify_decisions(svc: PolicyService = Depends(get_policy_service)):
-    return svc.verify_log()
+    """Counts only: pending decision ids are not listed to API clients."""
+    from attestix.services.policy_service import public_log_summary
+    return public_log_summary(svc.verify_log())
 
 
 @router.post("/v1/policy/approvals", status_code=201)

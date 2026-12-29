@@ -202,14 +202,48 @@ def open_payload(keys: KeyStore, subject: str, log_id: str, commitment: str, sea
     return inner
 
 
-def _pk(did: str, checkpoint: Optional[dict] = None) -> bytes:
-    from attestix.signing.history import resolve_did
+def _configured_log_key(did: str):
+    """This instance's log key when it is ``did``'s and a hybrid is configured
+    for logs (a hybrid is named by its classical did:key, so the did:key alone
+    would downgrade it to the classical half)."""
+    try:
+        from attestix.signing import resolve_reference, select_signer
+        _ref, opts, _scope = resolve_reference("log")
+        if not (os.environ.get("ATTESTIX_SIGNER_LOG_PQ") or opts.get("pq")):
+            return None
+        signer = select_signer(purpose="log")
+        return signer.public_key() if signer.did == did else None
+    except Exception:  # noqa: BLE001 - no usable configured key: resolve from history or did:key
+        return None
 
-    at = checkpoint.get("timestamp") if isinstance(checkpoint, dict) else None
-    key = resolve_did(did, at=at, purpose="log")
+
+def _log_key(did: str, at, slack_seconds: int = 0):
+    """The log key of ``did`` at ``at``, resolved as verify_audit_trail does:
+    the key history, else this process's key for the DID (a hybrid needs both
+    halves), else the did:key. Raises ValueError when none is valid or the
+    in-process keys for the DID disagree."""
+    from attestix.signing import history
+
+    current = _configured_log_key(did)
+    if current is None:
+        keys = {public_key_to_bytes(k): k for (p, d, _kid), k in history._current.items()
+                if d == did and p == "log"}
+        if len(keys) > 1:
+            raise ValueError("ambiguous log key for the signer: several keys are registered for this DID")
+        current = next(iter(keys.values()), None)
+    try:
+        key = history.trusted_key(did, at, "log", current_did=did, slack_seconds=slack_seconds,
+                                  current_key=current)
+    except history.KeyHistoryError as e:
+        raise ValueError(f"key history: {e}") from None
     if key is None:
-        raise ValueError("no key of the signer is valid for logs at the checkpoint's time")
-    return public_key_to_bytes(key)
+        raise ValueError("no key of the signer is valid for logs at that time")
+    return key
+
+
+def _pk(did: str, checkpoint: Optional[dict] = None) -> bytes:
+    at = checkpoint.get("timestamp") if isinstance(checkpoint, dict) else None
+    return public_key_to_bytes(_log_key(did, at))
 
 
 # --- selective disclosure ---------------------------------------------------
@@ -242,13 +276,18 @@ def verify_disclosure(disclosure: dict, signer_did: str) -> dict:
     body = {k: v for k, v in entry.items() if k not in ("chain_hash", "signature")}
     if ProvenanceService._chain_hash(entry.get("prev_hash", ""), body) != entry.get("chain_hash"):
         problems.append("entry does not match its chain_hash")
+    from attestix.auth.crypto import SUPPORTED_ALGS, canonical_alg, key_alg
     try:
-        signed = verify_json_signature(did_key_to_public_key(signer_did),
-                                       {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"])
+        # The signer's log key at the entry's time, and the entry's alg must be
+        # that key's: a hybrid key never verifies with its classical half alone.
+        key = _log_key(signer_did, entry.get("timestamp"), 86400 if "commitment" in entry else 0)
+        alg = canonical_alg(entry.get("alg", "EdDSA"))
+        signed = alg in SUPPORTED_ALGS and alg == key_alg(key) and verify_json_signature(
+            key, {**body, "chain_hash": entry.get("chain_hash")}, entry["signature"])
     except Exception:
         signed = False
     if not signed:
-        problems.append("entry signature does not verify")
+        problems.append("entry signature does not verify with the signer's log key and algorithm")
     if "commitment" in entry:
         try:
             ok = _commit_hex(bytes.fromhex(disclosure["salt"]), disclosure["payload"]) == entry["commitment"]
