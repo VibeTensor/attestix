@@ -166,8 +166,18 @@ def test_no_private_material_in_reprs_errors_or_describe(tmp_path, caplog):
             K.open_local(str(p), "wrong password", alg)
         except Exception as e:  # noqa: BLE001
             out.append(str(e))
-        text = p.read_text()
-        assert "private_key_b64" not in text and "seed" not in text.replace("kdf", "").lower()
+        # release/0.7.0: check field names, not substrings of the random ciphertext
+        # (base64 text lowercased contained "seed" by chance once in a run).
+        def names(v):
+            if isinstance(v, dict):
+                for key, val in v.items():
+                    yield key.lower()
+                    yield from names(val)
+            elif isinstance(v, list):
+                for val in v:
+                    yield from names(val)
+        fields = set(names(json.loads(p.read_text())))
+        assert not [f for f in fields if "private_key" in f or "seed" in f], fields
     # plaintext legacy seed must not appear in any of the above strings
     p = tmp_path / "legacy.json"
     k = K.open_local(str(p), None, "EdDSA")
