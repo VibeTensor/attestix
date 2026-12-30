@@ -46,6 +46,7 @@ from typing import Callable, Optional
 import attestix_core
 
 from attestix import config
+from attestix.storage.repository import ConflictError
 from attestix.services import chain_delegation as cd
 from attestix.services.policy_engines import OUTCOMES, PolicyEngine, engine_from_env
 
@@ -358,9 +359,9 @@ class PolicyService:
         """
         ledger = self._ledger()
         if ledger is not None:
+            # A ledger restored or cut below the cursor shows up as a head conflict
+            # on the next write, which reads it again from the start (_append).
             idx = self._index if self._index is not None and self._index.path is ledger else _Index(ledger)
-            if ledger.head() < idx.cursor:
-                idx = _Index(ledger)  # the ledger was restored or cut: read it again
             while True:
                 rows = ledger.rows_after(idx.cursor)
                 if not rows:
@@ -463,10 +464,16 @@ class PolicyService:
                 guards += b_guards
             if effect_key is not None:
                 ops.append(["append", "effect_keys", effect_key])
-            ledger.write(ops, guards)
+            try:
+                ledger.write(ops, guards)
+            except ConflictError:
+                # The ledger moved without the lock (or was restored): never write on
+                # a stale view; the next call reads it again from the start.
+                self._index = None
+                raise
             raw = line.encode("utf-8")
             idx.add(rec, raw)
-            idx.cursor = ledger.head()
+            idx.cursor += 1  # appends take the next sequence (SQL MAX+1, object list length)
             return rec
         self._append_line(self.log_path, line, sync=False)
         if effect_key is not None:

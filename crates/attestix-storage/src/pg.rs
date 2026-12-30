@@ -7,7 +7,6 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
@@ -510,24 +509,27 @@ impl Repository for Pg {
         if self.locks.contains(scope) {
             return Ok(true);
         }
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        loop {
-            let got: bool = self
-                .client
-                .query_one(
-                    "SELECT pg_try_advisory_lock(hashtextextended($1, 1))",
-                    &[&scope],
-                )
-                .map_err(be)?
-                .get(0);
-            if got {
+        // A blocking wait bounded by lock_timeout, not a 20 ms poll: the next
+        // waiter gets the lock as soon as it is released (threads of one process
+        // are already serialized above this, so the shared client never waits on
+        // itself).
+        self.client
+            .batch_execute(&format!("SET lock_timeout = {}", timeout_ms.max(1)))
+            .map_err(be)?;
+        let got = self.client.execute(
+            "SELECT pg_advisory_lock(hashtextextended($1, 1))",
+            &[&scope],
+        );
+        self.client
+            .batch_execute("SET lock_timeout = 0")
+            .map_err(be)?;
+        match got {
+            Ok(_) => {
                 self.locks.insert(scope.into());
-                return Ok(true);
+                Ok(true)
             }
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            std::thread::sleep(Duration::from_millis(20));
+            Err(e) if e.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => Ok(false),
+            Err(e) => Err(be(e)),
         }
     }
     fn unlock(&mut self, scope: &str) -> Result<()> {
