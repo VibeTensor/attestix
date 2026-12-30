@@ -134,7 +134,7 @@ def test_one_database_write_per_log_append(tmp_attestix, monkeypatch):
     config._repository = None
     prov = _appender()
     repo = config._repo()
-    real, writes = repo._store, []
+    real, writes = repo._pool, []  # _store is the pool, or the thread's open section
 
     class Counting:
         def __getattr__(self, name):
@@ -146,7 +146,7 @@ def test_one_database_write_per_log_append(tmp_attestix, monkeypatch):
                 return counted
             return attr
 
-    monkeypatch.setattr(repo, "_store", Counting())
+    monkeypatch.setattr(repo, "_pool", Counting())
     assert "error" not in prov.log_action("agent:d", "inference", input_summary="counted")
     assert writes == ["apply_many"], writes
 
