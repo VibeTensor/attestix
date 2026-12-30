@@ -35,7 +35,17 @@ def test_local_mldsa65_against_dilithium_py(tmp_path):
     assert attestix_core.verify_signature("ML-DSA-65", vk, b"m", other)
     assert not attestix_core.verify_signature("ML-DSA-65", vk, b"n", other)
     assert crypto.did_key_to_public_key(s.did) == s.public_key()
-    assert "seed" not in (tmp_path / "ml.json").read_text().lower().replace("kdf", "")
+    # Field names, not substrings: the random base64 ciphertext, lowercased, can contain "seed".
+    def names(v):
+        if isinstance(v, dict):
+            for key, val in v.items():
+                yield key.lower()
+                yield from names(val)
+        elif isinstance(v, list):
+            for val in v:
+                yield from names(val)
+    fields = set(names(json.loads((tmp_path / "ml.json").read_text())))
+    assert not [f for f in fields if "seed" in f.replace("kdf", "") or "private_key" in f], fields
 
 
 def _hybrid_toml(tmp):
