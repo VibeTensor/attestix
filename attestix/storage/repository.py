@@ -321,6 +321,12 @@ class Repository(ABC):
         hosts where the backend can (Postgres advisory lock, object-store
         lease). Isolation only: writes inside are not rolled back together."""
 
+    def locked(self, keys, *, tenant_id: Optional[str] = None) -> ContextManager[None]:
+        """One transaction holding the locks of ``keys`` (``(document, list key
+        [, tenant])``) for the block, where the backend has them (Postgres);
+        elsewhere a plain block (writes stay compare-and-set)."""
+        return nullcontext()
+
     # --- documents -------------------------------------------------------------
 
     @abstractmethod

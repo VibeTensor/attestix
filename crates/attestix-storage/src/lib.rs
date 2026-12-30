@@ -230,6 +230,20 @@ pub trait Repository: Send {
     fn unlock(&mut self, scope: &str) -> Result<()>;
     /// Make deleted rows unreadable from backend files where possible.
     fn after_erase(&mut self) -> Result<()>;
+    /// Start a locked section (Postgres): one transaction on this connection
+    /// holding the transaction-scoped locks of these `(tenant, collection,
+    /// key)`s until `end`. Other backends have none.
+    fn begin(&mut self, _keys: &[(String, String, String)], _timeout_ms: u64) -> Result<()> {
+        Err(Error::Invalid("this backend has no locked sections".into()))
+    }
+    /// End the section: commit (a conflict if it cannot) or roll back.
+    fn end(&mut self, _commit: bool) -> Result<()> {
+        Ok(())
+    }
+    /// More locks inside an open section (nested sections).
+    fn lock_more(&mut self, _keys: &[(String, String, String)]) -> Result<()> {
+        Err(Error::Invalid("this backend has no locked sections".into()))
+    }
 
     /// Compare-and-set append: insert `body` as the next list row of `key` only
     /// if the head is still `expected_head`. Returns the new head.

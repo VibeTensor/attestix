@@ -25,6 +25,9 @@ const COMMON: &[&str] = &[
     "time",
     "signed_by",
     "sig",
+    // Shared ledger: the newest tenant checkpoint the writer knew
+    // ({"seq", "hash"}), so deleting it later shows as a gap.
+    "cp",
 ];
 const DECISION: &[&str] = &[
     "parties",
@@ -91,6 +94,18 @@ fn check_record(
     only_keys(m, &allowed).map_err(|e| p("malformed", e))?;
     if m.get("typ").and_then(Value::as_str) != Some(RECORD_TYP) {
         return Err(p("malformed", "typ".into()));
+    }
+    if let Some(cp) = m.get("cp") {
+        let ok = cp.as_object().is_some_and(|c| {
+            c.len() == 2
+                && c.get("seq").and_then(Value::as_i64).is_some_and(|n| n >= 0)
+                && c.get("hash")
+                    .and_then(Value::as_str)
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        if !ok {
+            return Err(p("malformed", "cp must be {seq, hash}".into()));
+        }
     }
     if get_int(m, "seq").ok() != Some(seq as i64) {
         return Err(p("sequence_gap", format!("expected seq {seq}")));

@@ -14,7 +14,7 @@ use rustls::pki_types::CertificateDer;
 use postgres::config::{Host, SslMode};
 use postgres::error::SqlState;
 use postgres::types::ToSql;
-use postgres::{Client, Config, IsolationLevel, NoTls, Statement, Transaction};
+use postgres::{Client, Config, GenericClient, IsolationLevel, NoTls, Statement};
 
 use crate::sql::{self, numbered, Tx, P};
 use crate::{Batch, Error, Guard, Op, Repository, Result, Row};
@@ -25,10 +25,29 @@ pub struct Pg {
     /// Prepared statements of this connection: a write is one round trip per
     /// statement instead of two (prepare, then execute).
     stmts: HashMap<String, Statement>,
+    /// Database and schema: part of every advisory-lock key, so deployments
+    /// that share a database (other schemas) never wait on each other's locks.
+    ns: String,
+    /// In a locked section (`begin` .. `end`): the tenant set for it, and
+    /// whether a statement failed (Postgres then refuses the rest, and COMMIT
+    /// would silently roll back).
+    tx_tenant: Option<String>,
+    tx_failed: bool,
+    /// Tenants whose row this section already made sure of.
+    tx_seen: HashSet<String>,
 }
 
 fn be(e: postgres::Error) -> Error {
-    if e.code() == Some(&SqlState::UNIQUE_VIOLATION) {
+    // A lost race, a lock wait over lock_timeout or a deadlock: the caller
+    // retries (each is a conflict, not a broken store).
+    if [
+        SqlState::UNIQUE_VIOLATION,
+        SqlState::LOCK_NOT_AVAILABLE,
+        SqlState::T_R_DEADLOCK_DETECTED,
+    ]
+    .iter()
+    .any(|c| e.code() == Some(c))
+    {
         return Error::Conflict;
     }
     match e.as_db_error() {
@@ -49,12 +68,9 @@ fn boxed(p: &[P]) -> Vec<Box<dyn ToSql + Sync>> {
         .collect()
 }
 
-struct PTx<'a, 'b>(
-    &'a mut Transaction<'b>,
-    Option<&'a mut HashMap<String, Statement>>,
-);
+struct PTx<'a, C: GenericClient>(&'a mut C, Option<&'a mut HashMap<String, Statement>>);
 
-impl PTx<'_, '_> {
+impl<C: GenericClient> PTx<'_, C> {
     fn stmt(&mut self, sql: &str) -> Result<Statement> {
         let n = numbered(sql);
         if let Some(c) = self.1.as_deref() {
@@ -79,7 +95,7 @@ impl PTx<'_, '_> {
     }
 }
 
-impl Tx for PTx<'_, '_> {
+impl<C: GenericClient> Tx for PTx<'_, C> {
     fn pg(&self) -> bool {
         true
     }
@@ -239,6 +255,10 @@ impl Pg {
             client,
             locks: HashSet::new(),
             stmts: HashMap::new(),
+            ns: String::new(),
+            tx_tenant: None,
+            tx_failed: false,
+            tx_seen: HashSet::new(),
         };
         let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
         if row.get::<_, bool>(0) {
@@ -281,7 +301,245 @@ impl Pg {
         }
         tx.batch_execute(POLICY).map_err(be)?;
         tx.commit().map_err(be)?;
+        let row = s
+            .client
+            .query_one(
+                "SELECT current_database()::text || '.' || coalesce(current_schema()::text, '')",
+                &[],
+            )
+            .map_err(be)?;
+        s.ns = row.get(0);
         Ok(s)
+    }
+
+    /// The advisory-lock key of a partition (database, schema, tenant, collection).
+    fn part_key(&self, tenant: &str, collection: &str) -> String {
+        format!("{}\u{1f}{tenant}\u{1f}{collection}", self.ns)
+    }
+
+    /// Start a locked section: one transaction on this connection, holding
+    /// the exclusive transaction-scoped advisory lock of every `(tenant,
+    /// collection, key)` (in one sorted order, after the shared partition
+    /// locks). Every call until `end` runs inside it and sees the latest
+    /// committed rows. Lock waits end after `timeout_ms` (a conflict).
+    pub fn begin_section(
+        &mut self,
+        keys: &[(String, String, String)],
+        timeout_ms: u64,
+    ) -> Result<()> {
+        let Some(first) = keys.first() else {
+            return Err(Error::Invalid(
+                "a locked section needs at least one key".into(),
+            ));
+        };
+        for (t, _, _) in keys {
+            crate::check_name("tenant", t)?;
+        }
+        if self.tx_tenant.is_some() {
+            return Err(Error::Invalid(
+                "a locked section is already open on this connection".into(),
+            ));
+        }
+        let mut parts: Vec<String> = keys.iter().map(|(t, c, _)| self.part_key(t, c)).collect();
+        let mut full: Vec<String> = keys
+            .iter()
+            .map(|(t, c, k)| format!("{}\u{1f}{k}", self.part_key(t, c)))
+            .collect();
+        parts.sort();
+        parts.dedup();
+        full.sort();
+        full.dedup();
+        let tenant = first.0.clone();
+        self.client.batch_execute("BEGIN").map_err(be)?;
+        self.tx_tenant = Some(tenant.clone());
+        self.tx_failed = false;
+        let r = (|| -> Result<()> {
+            let Pg { client, stmts, .. } = &mut *self;
+            let mut t = PTx(client, Some(stmts));
+            t.exec(
+                "SELECT set_config('attestix.tenant', ?, true), set_config('lock_timeout', ?, true)",
+                &[P::T(tenant.clone()), P::T(format!("{}ms", timeout_ms.max(1)))],
+            )?;
+            let mut tenants: Vec<&String> = keys.iter().map(|(tn, _, _)| tn).collect();
+            tenants.sort();
+            tenants.dedup();
+            for tn in &tenants {
+                t.exec(
+                    "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                    &[P::T((*tn).clone())],
+                )?;
+            }
+            let lists = |v: &Vec<String>| {
+                serde_json::to_string(v).map_err(|e| Error::Backend(e.to_string()))
+            };
+            t.exec(
+                "SELECT count(pg_advisory_xact_lock_shared(hashtextextended(k, 0))) FROM \
+                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                &[P::T(lists(&parts)?)],
+            )?;
+            t.exec(
+                "SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                &[P::T(lists(&full)?)],
+            )?;
+            Ok(())
+        })();
+        if r.is_err() {
+            let _ = self.client.batch_execute("ROLLBACK");
+            self.tx_tenant = None;
+        } else {
+            self.tx_seen = keys.iter().map(|(tn, _, _)| tn.clone()).collect();
+        }
+        r
+    }
+
+    /// Take more locks inside an open section (a nested one): the same
+    /// shared-then-exclusive sorted order, before the nested block reads.
+    pub fn lock_more(&mut self, keys: &[(String, String, String)]) -> Result<()> {
+        if self.tx_tenant.is_none() {
+            return Err(Error::Invalid(
+                "no locked section is open on this connection".into(),
+            ));
+        }
+        if self.tx_failed {
+            return Err(Error::Conflict);
+        }
+        for (t, _, _) in keys {
+            crate::check_name("tenant", t)?;
+        }
+        let mut parts: Vec<String> = keys.iter().map(|(t, c, _)| self.part_key(t, c)).collect();
+        let mut full: Vec<String> = keys
+            .iter()
+            .map(|(t, c, k)| format!("{}\u{1f}{k}", self.part_key(t, c)))
+            .collect();
+        parts.sort();
+        parts.dedup();
+        full.sort();
+        full.dedup();
+        let unseen: Vec<String> = keys
+            .iter()
+            .map(|(t, _, _)| t.clone())
+            .filter(|t| !self.tx_seen.contains(t))
+            .collect();
+        let r = (|| -> Result<()> {
+            let Pg { client, stmts, .. } = &mut *self;
+            let mut t = PTx(client, Some(stmts));
+            for tn in &unseen {
+                t.exec(
+                    "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                    &[P::T(tn.clone())],
+                )?;
+            }
+            let lists = |v: &Vec<String>| {
+                serde_json::to_string(v).map_err(|e| Error::Backend(e.to_string()))
+            };
+            t.exec(
+                "SELECT count(pg_advisory_xact_lock_shared(hashtextextended(k, 0))) FROM \
+                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                &[P::T(lists(&parts)?)],
+            )?;
+            t.exec(
+                "SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                &[P::T(lists(&full)?)],
+            )?;
+            Ok(())
+        })();
+        match &r {
+            Ok(()) => self.tx_seen.extend(unseen),
+            Err(_) => {
+                if self.client.simple_query("SELECT 1").is_err() {
+                    self.tx_failed = true;
+                }
+            }
+        }
+        r
+    }
+
+    /// End the locked section: COMMIT (refused if a statement in it failed:
+    /// Postgres would have rolled it back silently) or ROLLBACK.
+    pub fn end_section(&mut self, commit: bool) -> Result<()> {
+        if self.tx_tenant.take().is_none() {
+            return Ok(());
+        }
+        self.tx_seen.clear();
+        let failed = std::mem::take(&mut self.tx_failed);
+        if commit && !failed {
+            return self.client.batch_execute("COMMIT").map_err(be);
+        }
+        self.client.batch_execute("ROLLBACK").map_err(be)?;
+        if commit {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    /// One call inside a locked section: no transaction of its own, the
+    /// tenant switched if needed, write locks taken as outside (re-entrant).
+    fn in_section<T>(
+        &mut self,
+        tenant: &str,
+        collection: &str,
+        write: Option<Vec<String>>,
+        f: impl FnOnce(&mut dyn Tx) -> Result<T>,
+    ) -> Result<T> {
+        if self.tx_failed {
+            return Err(Error::Conflict);
+        }
+        let partition = self.part_key(tenant, collection);
+        let switch = self.tx_tenant.as_deref() != Some(tenant);
+        let unseen = !self.tx_seen.contains(tenant);
+        let r = (|| -> Result<T> {
+            let Pg { client, stmts, .. } = &mut *self;
+            let mut t = PTx(client, Some(stmts));
+            if switch {
+                t.exec(
+                    "SELECT set_config('attestix.tenant', ?, true)",
+                    &[P::T(tenant.to_string())],
+                )?;
+            }
+            if let Some(mut keys) = write {
+                if unseen {
+                    t.exec(
+                        "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                        &[P::T(tenant.to_string())],
+                    )?;
+                }
+                if keys.is_empty() {
+                    t.exec(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                        &[P::T(partition.clone())],
+                    )?;
+                } else {
+                    keys.sort();
+                    keys.dedup();
+                    let full: Vec<String> = keys
+                        .iter()
+                        .map(|k| format!("{partition}\u{1f}{k}"))
+                        .collect();
+                    let list =
+                        serde_json::to_string(&full).map_err(|e| Error::Backend(e.to_string()))?;
+                    t.exec(
+                        "SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0)), count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                         (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                        &[P::T(partition.clone()), P::T(list)],
+                    )?;
+                }
+            }
+            f(&mut t)
+        })();
+        if switch {
+            self.tx_tenant = Some(tenant.to_string());
+        }
+        if unseen && r.is_ok() {
+            self.tx_seen.insert(tenant.to_string());
+        }
+        if r.is_err() && self.client.simple_query("SELECT 1").is_err() {
+            // The statement aborted the transaction: everything after it fails
+            // and COMMIT would roll back, so the section must be retried whole.
+            self.tx_failed = true;
+        }
+        r
     }
 
     /// `write`: None for a read; Some(keys) for a write touching those list keys,
@@ -297,6 +555,10 @@ impl Pg {
         f: impl FnOnce(&mut dyn Tx) -> Result<T>,
     ) -> Result<T> {
         crate::check_name("tenant", tenant)?;
+        if self.tx_tenant.is_some() {
+            return self.in_section(tenant, collection, write, f);
+        }
+        let partition = self.part_key(tenant, collection);
         let Pg { client, stmts, .. } = self;
         let mut tx = if write.is_some() {
             client.transaction().map_err(be)?
@@ -323,7 +585,6 @@ impl Pg {
         // Three statements before the write: the tenant setting with the
         // partition lock, the tenant row, and every list lock in one sorted pass
         // (one global order, so writers of overlapping lists cannot deadlock).
-        let partition = format!("{tenant}\u{1f}{collection}");
         let whole = keys.is_empty();
         t.exec(
             if whole {
@@ -416,16 +677,33 @@ impl Repository for Pg {
         for b in batch {
             crate::check_name("tenant", &b.tenant)?;
         }
+        if self.tx_tenant.is_some() {
+            // In a locked section that holds these keys (or takes them now,
+            // re-entrant); one transaction already.
+            for b in batch {
+                let keys = b
+                    .ops
+                    .iter()
+                    .map(|o| o.key().to_string())
+                    .chain(b.guards.iter().map(|g| g.key().to_string()))
+                    .collect();
+                self.in_section(&b.tenant, &b.collection, Some(keys), |tx| {
+                    sql::apply(tx, &b.tenant, &b.collection, &b.ops, &b.guards)
+                })?;
+            }
+            return Ok(());
+        }
+        let ns = self.ns.clone();
         let mut tx = self.client.transaction().map_err(be)?;
         // Every lock up front, in one global order (no deadlock between batches).
         let mut parts: Vec<String> = batch
             .iter()
-            .map(|b| format!("{}\u{1f}{}", b.tenant, b.collection))
+            .map(|b| format!("{ns}\u{1f}{}\u{1f}{}", b.tenant, b.collection))
             .collect();
         let mut keys: Vec<String> = batch
             .iter()
             .flat_map(|b| {
-                let base = format!("{}\u{1f}{}", b.tenant, b.collection);
+                let base = format!("{ns}\u{1f}{}\u{1f}{}", b.tenant, b.collection);
                 b.ops
                     .iter()
                     .map(|o| o.key().to_string())
@@ -558,10 +836,10 @@ impl Repository for Pg {
         // next waiter gets the lock as soon as it is released. Threads of one
         // process are serialized above this, so the client never waits on itself.
         let _ = timeout_ms;
-        let got = self.client.execute(
-            "SELECT pg_advisory_lock(hashtextextended($1, 1))",
-            &[&scope],
-        );
+        let key = format!("{}\u{1f}{scope}", self.ns);
+        let got = self
+            .client
+            .execute("SELECT pg_advisory_lock(hashtextextended($1, 1))", &[&key]);
         match got {
             Ok(_) => {
                 self.locks.insert(scope.into());
@@ -573,14 +851,24 @@ impl Repository for Pg {
     }
     fn unlock(&mut self, scope: &str) -> Result<()> {
         if self.locks.remove(scope) {
+            let key = format!("{}\u{1f}{scope}", self.ns);
             self.client
                 .execute(
                     "SELECT pg_advisory_unlock(hashtextextended($1, 1))",
-                    &[&scope],
+                    &[&key],
                 )
                 .map_err(be)?;
         }
         Ok(())
+    }
+    fn begin(&mut self, keys: &[(String, String, String)], timeout_ms: u64) -> Result<()> {
+        self.begin_section(keys, timeout_ms)
+    }
+    fn end(&mut self, commit: bool) -> Result<()> {
+        self.end_section(commit)
+    }
+    fn lock_more(&mut self, keys: &[(String, String, String)]) -> Result<()> {
+        Pg::lock_more(self, keys)
     }
     fn after_erase(&mut self) -> Result<()> {
         // Dead tuples stay in the table files until VACUUM reuses them and in

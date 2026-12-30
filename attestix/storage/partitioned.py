@@ -12,13 +12,14 @@ The document API (``load_document`` and friends) reads and writes the
 repository's own tenant (``default``); the record API takes ``tenant_id``.
 """
 
+import hashlib
 import json
 import re
 import time
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
-from threading import Lock, RLock
+from threading import Lock, RLock, local
 from typing import List, Optional, Tuple
 
 from attestix.storage.file_repository import _apply_ops, _matches, check_writes
@@ -102,7 +103,19 @@ class PartitionRepository(Repository):
             yield
             return
         with self._rlock:
-            lock = self._scope_locks.setdefault(scope, RLock())  # ponytail: one RLock per scope ever used
+            # [RLock, users]: dropped when its last user leaves, so the table
+            # holds only scopes in use (callers may name unbounded scopes).
+            entry = self._scope_locks.setdefault(scope, [RLock(), 0])
+            entry[1] += 1
+        try:
+            yield from self._scoped(scope, entry[0])
+        finally:
+            with self._rlock:
+                entry[1] -= 1
+                if entry[1] == 0 and self._scope_locks.get(scope) is entry:
+                    del self._scope_locks[scope]
+
+    def _scoped(self, scope, lock):
         with lock:
             depth = self._depth.get(scope, 0)
             self._depth[scope] = depth + 1
@@ -341,13 +354,61 @@ class SqlRepository(PartitionRepository):
 
     def __init__(self, store, *, name: str, tenant_id: str = DEFAULT_TENANT) -> None:
         super().__init__(tenant_id=tenant_id)
-        self._store = store
+        self._pool = store
+        self._section = local()  # this thread's open locked section, if any
         self._name = name
         if store.schema_version() < 3:  # 0.7.0 pre-release stores: index the record ids
             store.backfill_ids([(doc, key, field) for (doc, key), field in ROW_IDS.items()])
 
     def describe(self) -> str:
         return self._name
+
+    @property
+    def _store(self):
+        """The thread's locked section while one is open, else the pool."""
+        return getattr(self._section, "store", None) or self._pool
+
+    #: A lock wait in a section longer than this is a conflict (the caller retries).
+    SECTION_LOCK_MS = 5000
+
+    @contextmanager
+    def locked(self, keys, *, tenant_id=None):
+        """Run the block as one transaction that first takes the
+        transaction-scoped locks of ``keys`` (``(collection, list key)`` or
+        ``(collection, list key, tenant)``) on a connection of its own:
+        reads inside see the newest committed rows and nobody else writes
+        those lists until it commits. Postgres only (SQLite: a plain block,
+        it writes one transaction at a time anyway). A lock wait over
+        SECTION_LOCK_MS or a deadlock raises ConflictError (nothing written).
+        Sections do not nest: an inner one runs inside the outer one."""
+        if not hasattr(self._pool, "begin") or self._name.startswith("sqlite"):
+            yield
+            return
+        triples = []
+        for k in keys:
+            collection, key = k[0], k[1]
+            tenant = k[2] if len(k) > 2 and k[2] else (tenant_id or self._tenant)
+            triples.append((tenant, collection, key))  # collection: the document name
+        outer = getattr(self._section, "store", None)
+        if outer is not None:
+            # Nested: the outer transaction takes these locks now, before the block reads.
+            if not outer.lock_more(triples):
+                raise ConflictError(f"{self._name}: a lock of {[t[2] for t in triples]} was not acquired in time")
+            yield
+            return
+        section = self._pool.begin(triples, self.SECTION_LOCK_MS)
+        if section is None:
+            raise ConflictError(f"{self._name}: a lock of {[t[2] for t in triples]} was not acquired in time")
+        self._section.store = section
+        try:
+            yield
+        except BaseException:
+            self._section.store = None
+            section.end(False)
+            raise
+        self._section.store = None
+        if not section.end(True):
+            raise ConflictError(f"{self._name}: the locked section could not commit; nothing was written")
 
     def _load(self, tenant, document):
         return assemble(self._store.load(tenant, document), deepcopy(DOCUMENTS[document]))
@@ -487,6 +548,13 @@ class ObjectRepository(PartitionRepository):
 
     #: Conditional-write attempts before a contended write gives up.
     RETRIES = 16
+    #: Append-only lists rolled into sealed segment objects (document -> list
+    #: names, or prefixes ending in "/"), so the object rewritten on every write
+    #: stays small. Segments are immutable, written before the index that names
+    #: them, and cached once read.
+    SEALED = {"policy": ("decisions/", "effect_keys/", "calls", "checkpoints")}
+    #: Rows per sealed segment; a list's tail is rolled once it holds more.
+    SEGMENT_ROWS = 256
     #: A lock lease left by a crashed holder is taken over after this long.
     LEASE_SECONDS = 30.0
 
@@ -499,6 +567,7 @@ class ObjectRepository(PartitionRepository):
         self._name = name
         self._owner = uuid.uuid4().hex
         self._leases = {}  # scope -> version of the lease object we wrote
+        self._segments = {}  # segment path -> (rows, seqs); immutable, so cached
         if probe and not single_writer:
             self._probe()
 
@@ -526,7 +595,8 @@ class ObjectRepository(PartitionRepository):
             raise ValueError(
                 f"{self._name}: the endpoint does not enforce conditional writes (create-if-absent and "
                 "version match), so concurrent writers could lose records. Use an endpoint that does, or "
-                "set single_writer = true if exactly one process ever writes."
+                "set single_writer = true if exactly one process ever writes (the pre-action check then also "
+                "needs ATTESTIX_POLICY_SINGLE_WRITER=1, and refuses a second writer it can see)."
             )
 
     def _path(self, tenant, document):
@@ -565,34 +635,110 @@ class ObjectRepository(PartitionRepository):
             return self._blobs.put(path, body, "absent") is not None
         return self._blobs.put(path, body, "match", *version) is not None
 
+    # --- sealed segments ----------------------------------------------------
+
+    def _sealable(self, document, key) -> bool:
+        return any(key == n or (n.endswith("/") and key.startswith(n)) for n in self.SEALED.get(document, ()))
+
+    def _segment_rows(self, path):
+        got = self._segments.get(path)
+        if got is None:
+            blob = self._blobs.get(path)
+            if blob is None:
+                raise ConflictError(f"{self._name}: sealed segment {path} is missing")
+            obj = json.loads(bytes(blob[0]))
+            got = (obj["rows"], obj["seqs"])
+            if len(self._segments) >= 1024:  # ponytail: bounded cache, re-read on a miss
+                self._segments.clear()
+            self._segments[path] = got
+        return got
+
+    def _full(self, doc, seqs, key, after=0):
+        """``(rows, seq numbers)`` of one list, sealed segments (those past
+        ``after``) and tail together."""
+        rows, nums = [], []
+        for seg in seqs.get("sealed", {}).get(key, []):
+            if seg["last"] > after:
+                r, n = self._segment_rows(seg["path"])
+                rows += r
+                nums += n
+        tail = doc.get(key, [])
+        rows += tail
+        nums += seqs.get("rows", {}).get(key) or list(range(1, len(tail) + 1))
+        return rows, nums
+
+    def _count(self, doc, seqs, key) -> int:
+        return sum(seg["n"] for seg in seqs.get("sealed", {}).get(key, [])) + len(doc.get(key, []))
+
+    def _seal(self, tenant, document, doc, seqs, committed) -> None:
+        """Roll the oldest committed rows of long append-only lists into
+        segment objects (written first; the index names them only after)."""
+        for key, n_committed in committed.items():
+            tail = doc.get(key)
+            if not isinstance(tail, list) or n_committed <= self.SEGMENT_ROWS:
+                continue
+            nums = seqs.setdefault("rows", {}).get(key) or list(range(1, len(tail) + 1))
+            rows, numbers = tail[:self.SEGMENT_ROWS], nums[:self.SEGMENT_ROWS]
+            body = dumps({"rows": rows, "seqs": numbers}).encode("utf-8")
+            digest = hashlib.sha256(body).hexdigest()[:16]
+            path = (f"{self._prefix}data/{_segment(tenant)}/{_segment(document)}.seg/"
+                    f"{_segment(key.replace('/', '_'))}/{numbers[0]}-{numbers[-1]}-{digest}.json")
+            self._blobs.put(path, body, "absent")  # an identical one may exist already: fine
+            self._segments[path] = (rows, numbers)
+            seqs.setdefault("sealed", {}).setdefault(key, []).append(
+                {"path": path, "n": len(rows), "first": numbers[0], "last": numbers[-1]})
+            doc[key] = tail[self.SEGMENT_ROWS:]
+            seqs["rows"][key] = nums[self.SEGMENT_ROWS:]
+
     def _load(self, tenant, document):
-        return self._read(tenant, document)[0]
+        doc, seqs, _ = self._read(tenant, document)
+        for key in seqs.get("sealed", {}):
+            doc[key] = self._full(doc, seqs, key)[0]
+        return doc
 
     def _apply(self, tenant, document, ops, guards):
         for _ in range(self.RETRIES):
             doc, seqs, version = self._read(tenant, document)
             # The head of a partition list is its length here (see _last).
-            if any(g["guard"] == "head" and len(doc.get(g["key"], [])) != g["head"] for g in guards):
+            if any(g["guard"] == "head" and self._count(doc, seqs, g["key"]) != g["head"] for g in guards):
                 return False
             check_writes(doc, ops, [g for g in guards if g["guard"] == "row"], tenant)
+            touched = {op[1] for op in ops}
+            committed = {k: len(doc.get(k) or []) for k in touched if self._sealable(document, k)}
             for op in ops:
                 _track(doc, seqs, op)
+            self._seal(tenant, document, doc, seqs, committed)
             if self._put(tenant, document, doc, seqs, version):
                 return True
         return False
 
     def _last(self, tenant, document, key):
-        rows = self._load(tenant, document).get(key, [])
-        return (rows[-1], len(rows)) if rows else (None, 0)
+        doc, seqs, _ = self._read(tenant, document)
+        rows = doc.get(key, [])
+        total = self._count(doc, seqs, key)
+        if rows:
+            return rows[-1], total
+        sealed = seqs.get("sealed", {}).get(key)
+        if sealed:
+            return self._segment_rows(sealed[-1]["path"])[0][-1], total
+        return None, 0
 
     def _scan(self, tenant, document, key, after, limit):
         doc, seqs, _ = self._read(tenant, document)
-        rows = doc.get(key, [])
-        numbers = seqs.get("rows", {}).get(key) or list(range(1, len(rows) + 1))
+        rows, numbers = self._full(doc, seqs, key, after)
         return [(n, row) for n, row in zip(numbers, rows) if n > after][:limit]
+
+    def _find(self, tenant, document, key, match):
+        doc, seqs, _ = self._read(tenant, document)
+        for row in self._full(doc, seqs, key)[0]:
+            if isinstance(row, dict) and all(row.get(k) == v for k, v in match.items()):
+                return row
+        return None
 
     def _snapshot(self, tenant, document):
         doc, seqs, version = self._read(tenant, document)
+        for key in seqs.get("sealed", {}):
+            doc[key] = self._full(doc, seqs, key)[0]
         return doc, (seqs, version)
 
     def _replace_if(self, tenant, document, data, token):

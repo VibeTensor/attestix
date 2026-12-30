@@ -32,13 +32,20 @@ type Opener = Box<dyn Fn() -> crate::Result<Box<dyn Repository>> + Send + Sync>;
 /// A small pool of connections (one for SQLite): a call takes a free
 /// connection, so threads of one process do not queue behind one connection.
 /// Connections after the first open only when every open one is busy, so a
-/// single-threaded process (or each forked worker) holds one. Named locks are
-/// session locks, so a scope always uses the same connection.
+/// single-threaded process (or each forked worker) holds one.
+///
+/// Postgres named locks and locked sections never use a pooled connection: each
+/// held lock or open section has a dedicated connection (reused from `spare`),
+/// so a thread waiting for a lock never holds a connection another thread needs
+/// to release one. A section is itself an `SqlStore` over its one connection.
 #[pyclass(name = "SqlStore", module = "attestix_core.storage")]
 struct SqlStore {
     slots: Vec<Mutex<Option<Box<dyn Repository>>>>,
     open: Option<Opener>,
     next: AtomicUsize,
+    spare: Mutex<Vec<Box<dyn Repository>>>,
+    held: Mutex<HashMap<String, Box<dyn Repository>>>,
+    parent: Option<Py<SqlStore>>,
 }
 
 fn poisoned() -> Error {
@@ -53,6 +60,27 @@ impl SqlStore {
             slots,
             open,
             next: AtomicUsize::new(0),
+            spare: Mutex::new(Vec::new()),
+            held: Mutex::new(HashMap::new()),
+            parent: None,
+        }
+    }
+
+    /// A connection of its own (a spare one, else a new one).
+    fn dedicated(&self) -> crate::Result<Box<dyn Repository>> {
+        if let Some(c) = self.spare.lock().map_err(|_| poisoned())?.pop() {
+            return Ok(c);
+        }
+        let open = self.open.as_ref().ok_or_else(poisoned)?;
+        open()
+    }
+
+    /// Keep a dedicated connection for reuse (at most as many as the pool).
+    fn give_back(&self, conn: Box<dyn Repository>) {
+        if let Ok(mut spare) = self.spare.lock() {
+            if spare.len() < self.slots.len() {
+                spare.push(conn);
+            }
         }
     }
 
@@ -258,10 +286,103 @@ impl SqlStore {
         self.run(py, |r| r.partitions())
     }
     fn lock(&self, py: Python<'_>, scope: &str, timeout_ms: u64) -> PyResult<bool> {
-        self.run_on(py, scope, |r| r.lock(scope, timeout_ms))
+        if self.open.is_none() {
+            return self.run_on(py, scope, |r| r.lock(scope, timeout_ms));
+        }
+        if self
+            .held
+            .lock()
+            .map_err(|_| err(poisoned()))?
+            .contains_key(scope)
+        {
+            return Ok(true);
+        }
+        let mut conn = py.detach(|| self.dedicated()).map_err(err)?;
+        let got = py.detach(|| conn.lock(scope, timeout_ms));
+        match got {
+            Ok(true) => {
+                self.held
+                    .lock()
+                    .map_err(|_| err(poisoned()))?
+                    .insert(scope.to_string(), conn);
+                Ok(true)
+            }
+            Ok(false) => {
+                self.give_back(conn);
+                Ok(false)
+            }
+            Err(e) => Err(err(e)),
+        }
     }
     fn unlock(&self, py: Python<'_>, scope: &str) -> PyResult<()> {
-        self.run_on(py, scope, |r| r.unlock(scope))
+        if self.open.is_none() {
+            return self.run_on(py, scope, |r| r.unlock(scope));
+        }
+        let conn = self.held.lock().map_err(|_| err(poisoned()))?.remove(scope);
+        if let Some(mut conn) = conn {
+            py.detach(|| conn.unlock(scope)).map_err(err)?;
+            self.give_back(conn);
+        }
+        Ok(())
+    }
+    /// Open a locked section on a dedicated connection: one transaction that
+    /// holds the transaction-scoped locks of `keys` (`(tenant, collection,
+    /// key)`). Returns the section (a store over that connection) or None when
+    /// a lock wait ran over `timeout_ms` or hit a deadlock (retry).
+    fn begin(
+        slf: &Bound<'_, Self>,
+        keys: Vec<(String, String, String)>,
+        timeout_ms: u64,
+    ) -> PyResult<Option<SqlStore>> {
+        let py = slf.py();
+        let guard = slf.borrow();
+        let me: &SqlStore = &guard;
+        let mut conn = py.detach(|| me.dedicated()).map_err(err)?;
+        match py.detach(|| conn.begin(&keys, timeout_ms)) {
+            Ok(()) => {
+                let mut section = SqlStore::new(conn, 1, None);
+                section.parent = Some(slf.clone().unbind());
+                Ok(Some(section))
+            }
+            Err(Error::Conflict) => {
+                me.give_back(conn);
+                Ok(None)
+            }
+            Err(e) => Err(err(e)),
+        }
+    }
+    /// Inside a section: take the locks of more keys now (a nested section).
+    /// False when a lock wait ran over the section's timeout or deadlocked.
+    fn lock_more(&self, py: Python<'_>, keys: Vec<(String, String, String)>) -> PyResult<bool> {
+        self.run(py, |r| match r.lock_more(&keys) {
+            Err(Error::Conflict) => Ok(false),
+            other => other.map(|()| true),
+        })
+    }
+    /// End a section: commit (False when it could not and rolled back, so the
+    /// caller retries) or roll back. The connection goes back to the store.
+    fn end(&self, py: Python<'_>, commit: bool) -> PyResult<bool> {
+        let conn = self.slots[0].lock().map_err(|_| err(poisoned()))?.take();
+        let Some(mut conn) = conn else {
+            return Ok(false);
+        };
+        let r = py.detach(|| conn.end(commit));
+        let give = |c: Box<dyn Repository>| {
+            if let Some(p) = &self.parent {
+                p.borrow(py).give_back(c);
+            }
+        };
+        match r {
+            Ok(()) => {
+                give(conn);
+                Ok(true)
+            }
+            Err(Error::Conflict) => {
+                give(conn);
+                Ok(false)
+            }
+            Err(e) => Err(err(e)),
+        }
     }
     fn after_erase(&self, py: Python<'_>) -> PyResult<()> {
         self.run(py, |r| r.after_erase())

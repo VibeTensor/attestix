@@ -266,6 +266,13 @@ class ProvenanceService:
                 "prev_hash": self._get_last_chain_hash(agent_log, agent_id)}
 
     @storage_transactional
+    def _log_keys(self) -> list:
+        """The lists one action-log append writes (for its locked section)."""
+        keys = [("provenance", "audit_log"), ("provenance", "checkpoints"), ("provenance", "payloads")]
+        if self._emitter is not None:
+            keys += [("audit", "events", self._tenant_id), ("audit", "checkpoints", self._tenant_id)]
+        return keys
+
     def log_action(
         self,
         agent_id: str,
@@ -298,131 +305,143 @@ class ProvenanceService:
                 }
 
             for attempt in range(_CHAIN_RETRIES):
-                # O(log n) per append: the agent's checkpoint row carries the log's
-                # compact range; it must still match the signed checkpoint and end
-                # at the log's newest entry, or nothing is signed (a cut or edited
-                # log is never signed into validity).
                 repo = config_module._repo()
-                row = repo.get("provenance_checkpoints", agent_id, id_field="agent_id")
-                state = self._log_state(repo, agent_id, row)
-                if "error" in state:
-                    return state
-                if state.get("retry"):
-                    backoff(attempt)
-                    continue
-                log_id = f"audit:{uuid.uuid4().hex[:12]}"
-                now = datetime.now(timezone.utc).isoformat()
-
-                policy = self._privacy
-                text = policy.scrub({
-                    "input_summary": input_summary,
-                    "output_summary": output_summary,
-                    "decision_rationale": decision_rationale,
-                })
-                log_entry = {
-                    "log_id": log_id,
-                    "agent_id": agent_id,
-                    "action_type": action_type,
-                    "human_override": human_override,
-                    "timestamp": now,
-                    "logged_by": self._server_did,
-                    **({"alg": self._signer.alg} if self._signer.alg != "EdDSA" else {}),
-                    cp.REQUIRED_FIELD: True,
-                }
-                if v2:
-                    log_entry.update(v2, entry_version=2)
-                payload = sealed = None
-                if policy.private:
-                    # Free text and exact time go to the encrypted store; the entry
-                    # keeps a salted commitment and a coarse time bucket.
-                    payload = {k: v for k, v in text.items() if k not in policy.clear_fields}
-                    payload["timestamp"] = now
-                    log_entry.update({k: v for k, v in text.items() if k in policy.clear_fields})
-                    log_entry["timestamp"] = policy.bucket(now)
-                    log_entry["commitment"], sealed = privacy.seal_payload(
-                        privacy.KeyStore(), agent_id, log_id, payload)
-                else:
-                    log_entry.update(text)
-
-                # Hash-chain: link this entry to the previous one for tamper evidence.
-                prev_hash = state["prev_hash"]
-                log_entry["prev_hash"] = prev_hash
-                log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
-
-                signable = {k: v for k, v in log_entry.items() if k != "signature"}
-                log_entry["signature"] = self._signer.sign(signable)
-
-                # Extend the compact range by this one leaf and sign the new head,
-                # so cutting the newest entry off is detected (the chain alone cannot).
-                frontier = cp.extend(state["frontier"], state["size"], log_entry)
-                log_name = state["log_id"] or cp.log_id_for([log_entry])
-                new_row = {"agent_id": agent_id,
-                           "checkpoint": cp.sign_head(self._signer, log_name, state["size"] + 1,
-                                                      cp.frontier_root(frontier)),
-                           "log_id": log_name, "size": state["size"] + 1, "frontier": frontier,
-                           "head": log_entry["chain_hash"], "last_log_id": log_id}
-                ops = [["append", "audit_log", log_entry]]
-                if sealed is not None:
-                    ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
-                ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, new_row])
-                # Conditional on this agent's checkpoint row being exactly as read:
-                # another writer on the same agent makes it lose (retry), writers
-                # on other agents never conflict.
-                guard = {"row": "checkpoints", "match": {"agent_id": agent_id}, "expected": row}
-                emitter = self._emitter
-                if emitter is not None and emitter._repo is repo and repo.atomic_batches:
-                    # The entry, its checkpoint, its audit event and the event's
-                    # checkpoint as ONE durable record (one WAL line or one SQL
-                    # transaction, one fsync): all of it is stored, or none.
-                    try:
-                        event, event_ops, event_guards = emitter.prepare(
-                            action="provenance.log_action", target_id=log_id, target_collection="provenance",
-                            actor=self._server_did, tenant_id=self._tenant_id,
-                            after={"log_id": log_id, "agent_id": agent_id, "action_type": action_type})
-                        repo.apply_many([("provenance", ops, guard, None),
-                                         ("audit", event_ops, event_guards, self._tenant_id)])
-                    except ConflictError:
-                        if attempt + 1 == _CHAIN_RETRIES:
-                            raise
-                        backoff(attempt)
-                        continue  # re-read both heads and chain again
-                    emitter.forward(event)
-                    return {**log_entry, "payload": payload} if payload is not None else log_entry
+                # One locked section per attempt (Postgres): the state is read and the
+                # entry, its checkpoint, its audit event and the event's checkpoint are
+                # written under the locks of those lists, so writers queue first come,
+                # first served instead of losing compare-and-sets (no starved replica).
                 try:
-                    repo.apply_ops("provenance", ops, guard=guard)
+                    with repo.locked(self._log_keys()):
+                        # O(log n) per append: the agent's checkpoint row carries the log's
+                        # compact range; it must still match the signed checkpoint and end
+                        # at the log's newest entry, or nothing is signed (a cut or edited
+                        # log is never signed into validity).
+                        row = repo.get("provenance_checkpoints", agent_id, id_field="agent_id")
+                        state = self._log_state(repo, agent_id, row)
+                        if "error" in state:
+                            return state
+                        if state.get("retry"):
+                            backoff(attempt)
+                            continue
+                        log_id = f"audit:{uuid.uuid4().hex[:12]}"
+                        now = datetime.now(timezone.utc).isoformat()
+
+                        policy = self._privacy
+                        text = policy.scrub({
+                            "input_summary": input_summary,
+                            "output_summary": output_summary,
+                            "decision_rationale": decision_rationale,
+                        })
+                        log_entry = {
+                            "log_id": log_id,
+                            "agent_id": agent_id,
+                            "action_type": action_type,
+                            "human_override": human_override,
+                            "timestamp": now,
+                            "logged_by": self._server_did,
+                            **({"alg": self._signer.alg} if self._signer.alg != "EdDSA" else {}),
+                            cp.REQUIRED_FIELD: True,
+                        }
+                        if v2:
+                            log_entry.update(v2, entry_version=2)
+                        payload = sealed = None
+                        if policy.private:
+                            # Free text and exact time go to the encrypted store; the entry
+                            # keeps a salted commitment and a coarse time bucket.
+                            payload = {k: v for k, v in text.items() if k not in policy.clear_fields}
+                            payload["timestamp"] = now
+                            log_entry.update({k: v for k, v in text.items() if k in policy.clear_fields})
+                            log_entry["timestamp"] = policy.bucket(now)
+                            log_entry["commitment"], sealed = privacy.seal_payload(
+                                privacy.KeyStore(), agent_id, log_id, payload)
+                        else:
+                            log_entry.update(text)
+
+                        # Hash-chain: link this entry to the previous one for tamper evidence.
+                        prev_hash = state["prev_hash"]
+                        log_entry["prev_hash"] = prev_hash
+                        log_entry["chain_hash"] = self._chain_hash(prev_hash, log_entry)
+
+                        signable = {k: v for k, v in log_entry.items() if k != "signature"}
+                        log_entry["signature"] = self._signer.sign(signable)
+
+                        # Extend the compact range by this one leaf and sign the new head,
+                        # so cutting the newest entry off is detected (the chain alone cannot).
+                        frontier = cp.extend(state["frontier"], state["size"], log_entry)
+                        log_name = state["log_id"] or cp.log_id_for([log_entry])
+                        new_row = {"agent_id": agent_id,
+                                   "checkpoint": cp.sign_head(self._signer, log_name, state["size"] + 1,
+                                                              cp.frontier_root(frontier)),
+                                   "log_id": log_name, "size": state["size"] + 1, "frontier": frontier,
+                                   "head": log_entry["chain_hash"], "last_log_id": log_id}
+                        ops = [["append", "audit_log", log_entry]]
+                        if sealed is not None:
+                            ops.append(["append", "payloads", {"log_id": log_id, "agent_id": agent_id, "sealed": sealed}])
+                        ops.append(["put_by", "checkpoints", {"agent_id": agent_id}, new_row])
+                        # Conditional on this agent's checkpoint row being exactly as read:
+                        # another writer on the same agent makes it lose (retry), writers
+                        # on other agents never conflict.
+                        guard = {"row": "checkpoints", "match": {"agent_id": agent_id}, "expected": row}
+                        emitter = self._emitter
+                        if emitter is not None and emitter._repo is repo and repo.atomic_batches:
+                            # The entry, its checkpoint, its audit event and the event's
+                            # checkpoint as ONE durable record (one WAL line or one SQL
+                            # transaction, one fsync): all of it is stored, or none.
+                            try:
+                                event, event_ops, event_guards = emitter.prepare(
+                                    action="provenance.log_action", target_id=log_id, target_collection="provenance",
+                                    actor=self._server_did, tenant_id=self._tenant_id,
+                                    after={"log_id": log_id, "agent_id": agent_id, "action_type": action_type})
+                                repo.apply_many([("provenance", ops, guard, None),
+                                                 ("audit", event_ops, event_guards, self._tenant_id)])
+                            except ConflictError:
+                                if attempt + 1 == _CHAIN_RETRIES:
+                                    raise
+                                backoff(attempt)
+                                continue  # re-read both heads and chain again
+                            emitter.forward(event)
+                            return {**log_entry, "payload": payload} if payload is not None else log_entry
+                        try:
+                            repo.apply_ops("provenance", ops, guard=guard)
+                        except ConflictError:
+                            if attempt + 1 == _CHAIN_RETRIES:
+                                raise
+                            backoff(attempt)
+                            continue  # re-read the head and chain again
+                        # The action log is itself the audit record: its audit.json event
+                        # must exist too, so if the event cannot be written (a full disk can
+                        # let the small journal line through), the entry is taken back out.
+                        if self._emitter is not None:
+                            try:
+                                self._emitter.emit(
+                                    action="provenance.log_action",
+                                    target_id=log_id,
+                                    target_collection="provenance",
+                                    actor=self._server_did,
+                                    tenant_id=self._tenant_id,
+                                    after={"log_id": log_id, "agent_id": agent_id,
+                                           "action_type": action_type},
+                                )
+                            except Exception:
+                                undo = [["del_by", "audit_log", {"log_id": log_id}],
+                                        ["del_by", "payloads", {"log_id": log_id}],
+                                        ["put_by", "checkpoints", {"agent_id": agent_id}, row] if row
+                                        else ["del_by", "checkpoints", {"agent_id": agent_id}]]
+                                # Only while this entry is still the agent's newest one (guarded).
+                                try:
+                                    repo.apply_ops("provenance", undo, guard={"row": "checkpoints", "match": {"agent_id": agent_id},
+                                                                              "expected": new_row})
+                                except ConflictError:
+                                    pass  # a newer entry follows it: it stays, without its event
+                                raise
+
+                        return {**log_entry, "payload": payload} if payload is not None else log_entry
                 except ConflictError:
                     if attempt + 1 == _CHAIN_RETRIES:
                         raise
                     backoff(attempt)
-                    continue  # re-read the head and chain again
-                # The action log is itself the audit record: its audit.json event
-                # must exist too, so if the event cannot be written (a full disk can
-                # let the small journal line through), the entry is taken back out.
-                if self._emitter is not None:
-                    try:
-                        self._emitter.emit(
-                            action="provenance.log_action",
-                            target_id=log_id,
-                            target_collection="provenance",
-                            actor=self._server_did,
-                            tenant_id=self._tenant_id,
-                            after={"log_id": log_id, "agent_id": agent_id,
-                                   "action_type": action_type},
-                        )
-                    except Exception:
-                        undo = [["del_by", "audit_log", {"log_id": log_id}],
-                                ["del_by", "payloads", {"log_id": log_id}],
-                                ["put_by", "checkpoints", {"agent_id": agent_id}, row] if row
-                                else ["del_by", "checkpoints", {"agent_id": agent_id}]]
-                        # Only while this entry is still the agent's newest one (guarded).
-                        try:
-                            repo.apply_ops("provenance", undo, guard={"row": "checkpoints", "match": {"agent_id": agent_id},
-                                                                      "expected": new_row})
-                        except ConflictError:
-                            pass  # a newer entry follows it: it stays, without its event
-                        raise
+                    continue
 
-                return {**log_entry, "payload": payload} if payload is not None else log_entry
         except Exception as e:
             msg = log_and_format_error(
                 "log_action", e, ErrorCategory.PROVENANCE,
@@ -602,6 +621,13 @@ class ProvenanceService:
         with storage_transaction():
             data = load_provenance()
             checkpoints = [r["checkpoint"] for r in data.get("checkpoints", [])]
+            # The pre-action check's ledger (Postgres, object storage): its newest
+            # signed tenant checkpoints too, so deleting them is detected.
+            from attestix.services.policy_service import policy_checkpoint_heads
+            try:
+                checkpoints += policy_checkpoint_heads(config_module._repo())
+            except Exception:  # noqa: BLE001 - a backend without partitions has no ledger
+                pass
             public, private = privacy.anchor_tick(self._signer, checkpoints, witnesses)
             apply_ops("provenance", [["append", "anchor_ticks", private]])
         if publish is not None:

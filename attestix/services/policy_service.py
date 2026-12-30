@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -261,8 +262,10 @@ class PolicyService:
         if self._chain_scope not in CHAIN_SCOPES:
             raise ValueError(f"chain_scope must be one of {CHAIN_SCOPES}")
         self._chains: dict = {}  # chain id -> _Index (shared ledger)
+        self._stripes = [threading.Lock() for _ in range(64)]
         self._shared_chains: set = set()  # chains other writers appended to lately
         self._checkpoint_every, self._last_checkpoint = checkpoint_every, time.monotonic()
+        self._known_cp = False  # newest tenant checkpoint known here: False = not read yet
         self._announced = False
         self._effect_keys: dict = {}  # decision id -> SHA-256 of its effect token
         if log_path is None:
@@ -424,7 +427,8 @@ class PolicyService:
         # A torn or edited line raises here, so nothing is appended after it.
         ledger = self._ledger()
         if ledger is not None:
-            return [r for c in self.chain_ids() for r in ledger.rows(ledger.chain_key(c))]
+            doc = ledger.snapshot()
+            return [r for c in self._chains_in(doc) for r in doc.get(ledger.chain_key(c), [])]
         return [json.loads(ln) for ln in self._lines(self.log_path)]
 
     @staticmethod
@@ -446,11 +450,20 @@ class PolicyService:
         idx.size += len(raw) + 1
         return rec
 
-    def verify_log(self, operators: Optional[list] = None) -> dict:
-        """Offline check of the whole log with the operators' did:keys."""
+    def verify_log(self, operators: Optional[list] = None, *, expected_checkpoint: Optional[dict] = None,
+                   witness: bool = True) -> dict:
+        """Offline check of the whole log with the operators' did:keys.
+
+        Shared ledger: ``expected_checkpoint`` (``{"seq", "hash"}``, from a copy
+        kept outside the database, for example an anchor receipt's opening or
+        an earlier export) must still be in the ledger. So must the newest
+        checkpoint this host wrote (its local witness file) and the newest one
+        in an anchor tick, unless ``witness=False``. Without one of these, a
+        rollback of the newest checkpoint together with every record after the
+        one before it cannot be told from a ledger that never had them."""
         ops = operators or self._trust["operators"] or [self.operator_did]
         if self._ledger() is not None:
-            return self._verify_shared(list(ops))
+            return self._verify_shared(list(ops), expected_checkpoint, witness)
         text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
         return json.loads(attestix_core.decision_log_verify(text, list(ops)))
 
@@ -640,6 +653,10 @@ class PolicyService:
         ledger = self._ledger()
         return [] if ledger is None else sorted(r["chain"] for r in ledger.rows("chains") if "chain" in r)
 
+    @staticmethod
+    def _chains_in(doc: dict) -> list:
+        return sorted(r["chain"] for r in doc.get("chains", []) if isinstance(r, dict) and "chain" in r)
+
     def _sync_chain(self, ledger, chain: str, cached_ok: bool = False) -> "_Index":
         """The chain's index, read up to the newest record. ``cached_ok``: use the
         cached view as it is (the optimistic first attempt; a stale view loses
@@ -676,7 +693,10 @@ class PolicyService:
                        limits: Optional[dict] = None, call_id: Optional[str] = None) -> dict:
         """One conditional write: the chain head as read, a new approval id (unique
         index), each budget row as read and within its limit, the effect key."""
-        rec = self._sign_record(idx, body)
+        # The newest tenant checkpoint this writer knows, inside the signed record:
+        # deleting that checkpoint (or all of them) later shows as a gap.
+        cp_ref = self._newest_checkpoint(ledger)
+        rec = self._sign_record(idx, {**body, "cp": cp_ref} if cp_ref else body)
         key = ledger.chain_key(chain)
         ops, guards = [["append", key, rec]], [(key, idx.cursor)]
         if idx.cursor == 0:  # a new chain: register it for checkpoints (no conflict if known)
@@ -698,9 +718,20 @@ class PolicyService:
         if call_id is not None:
             ops.append(["append", "calls", {"call_id": call_id, "id": rec["id"]}])
         ledger.write(ops, guards)
-        idx.add(rec, json.dumps(rec, separators=(",", ":")).encode("utf-8"))
-        idx.cursor += 1  # appends take the next sequence (SQL MAX+1, object list length)
         return rec
+
+    @staticmethod
+    def _cache_written(idx: "_Index", rec: dict) -> None:
+        """After the section committed: the written record joins the cached view
+        (unless a read already brought it in)."""
+        if idx.seq == rec["seq"]:
+            idx.add(rec, json.dumps(rec, separators=(",", ":")).encode("utf-8"))
+            idx.cursor += 1  # appends take the next sequence (SQL MAX+1, object list length)
+
+    def _chain_mutex(self, chain: str):
+        """Threads of this process take turns on a chain's cached view (one of
+        64 striped locks), before the database lock and never after it."""
+        return self._stripes[int(hashlib.sha256(chain.encode()).hexdigest()[:8], 16) % len(self._stripes)]
 
     def _retry(self, chain: str, attempt: int, deadline: float) -> None:
         """A lost compare-and-set: read the chain again (at once the first time:
@@ -722,22 +753,28 @@ class PolicyService:
         call_id = base["call_id"] if base["call_id"] != eid else None
         limits = {b["jti"]: b["value"] for b in extra.get("budgets") or []}
         deadline = time.monotonic() + 10
-        # Writers of one chain queue on its lock (first come, first served, so
-        # none starves); other chains do not wait. Under the lock the cached
-        # chain view is tried first: when this process wrote last, that is one
-        # transaction; a lost compare-and-set (a writer that took no lock) reads
-        # the chain again.
-        with ledger.chain_lock(chain):
-            attempt = 0
+        # One section per attempt (Postgres: one transaction on a connection of
+        # its own that holds the chain's transaction lock; writers of one chain
+        # queue first come, first served, other chains do not wait). The cached
+        # view is tried first; a lost compare-and-set, a lock wait over the
+        # section's timeout or a deadlock rolls the attempt back and retries.
+        attempt = 0
+        with self._chain_mutex(chain):
             while True:
                 try:
-                    out = self._write_shared_once(ledger, chain, eid, base, call_id, limits, extra, outcome,
-                                                  reason, mode, attempt == 0)
+                    with ledger.section(chain):
+                        out, idx = self._write_shared_once(ledger, chain, eid, base, call_id, limits, extra,
+                                                           outcome, reason, mode, attempt == 0)
                     break
                 except ConflictError:
                     attempt += 1
                     self._retry(chain, attempt, deadline)
-        self._maybe_checkpoint()  # outside the chain lock: it reads every chain's head
+            self._cache_written(idx, out[3])
+        if out[4]:
+            if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the store
+                self._effect_keys.clear()
+            self._effect_keys[eid] = hashlib.sha256(out[4].encode("utf-8")).hexdigest()
+        self._maybe_checkpoint()  # outside the section: it reads every chain's head
         return out
 
     def _write_shared_once(self, ledger, chain, eid, base, call_id, limits, extra, outcome, reason, mode,
@@ -771,38 +808,47 @@ class PolicyService:
                 token = key = None
             rec = self._append_shared(ledger, chain, idx, b, {"id": eid, "key": key} if key else None,
                                       limits, call_id if key else None)
-        if key:
-            if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the store
-                self._effect_keys.clear()
-            self._effect_keys[eid] = key
-        return eid, o, r, rec, token
+        return (eid, o, r, rec, token), idx
 
-    def _effect_shared(self, ledger, eid: str, outcome: str, token, result_digest, trusted: bool):
+    def _effect_shared(self, ledger, eid: str, outcome: str, token, result_digest, trusted: bool, trace=None):
         if not isinstance(eid, str) or "." not in eid:
             raise ValueError("only an allowed decision has an effect")
         chain = eid.split(".", 1)[0]
         deadline, attempt = time.monotonic() + 10, 0
-        with ledger.chain_lock(chain):
-            while True:
-                # The decision must be in view: an unknown id reads the chain once more.
-                idx = self._sync_chain(ledger, chain, cached_ok=attempt == 0 and eid in
-                                       getattr(self._chains.get(chain), "open", {}))
-                if eid in idx.closed:
-                    raise ValueError("the effect of this decision is already recorded")
-                dec = idx.open.get(eid)
-                if dec is None:
-                    raise ValueError("only an allowed decision has an effect")
-                if not trusted and not self._effect_key_ok(eid, token):
-                    raise ValueError("the effect of a decision can only be recorded with its effect_token, "
-                                     "by the enforcement point that made it")
-                try:
+        with self._chain_mutex(chain):
+            return self._effect_shared_locked(ledger, chain, eid, outcome, token, result_digest, trusted,
+                                              deadline, attempt, trace)
+
+    def _effect_shared_locked(self, ledger, chain, eid, outcome, token, result_digest, trusted, deadline, attempt,
+                              trace=None):
+        sync_log = trace is not None and self._log_actions in (True, "sync")
+        while True:
+            try:
+                with ledger.section(chain):
+                    # The decision must be in view: an unknown id reads the chain once more.
+                    idx = self._sync_chain(ledger, chain, cached_ok=attempt == 0 and eid in
+                                           getattr(self._chains.get(chain), "open", {}))
+                    if eid in idx.closed:
+                        raise ValueError("the effect of this decision is already recorded")
+                    dec = idx.open.get(eid)
+                    if dec is None:
+                        raise ValueError("only an allowed decision has an effect")
+                    if not trusted and not self._effect_key_ok(eid, token):
+                        raise ValueError("the effect of a decision can only be recorded with its effect_token, "
+                                         "by the enforcement point that made it")
                     eff = self._append_shared(ledger, chain, idx, {
                         "kind": "effect", "id": f"{chain}.{secrets.token_urlsafe(16)}", "decision_id": eid,
                         "call_id": dec.get("call_id"), "outcome": outcome, "result_digest": result_digest})
-                    return dec, eff
-                except ConflictError:
-                    attempt += 1
-                    self._retry(chain, attempt, deadline)
+                    # The action log entry v2 (and its audit event) in the same
+                    # transaction: one commit per effect instead of two, and both or
+                    # neither are stored.
+                    entry = self._log_entry(dec, eff, *trace) if sync_log else None
+                break
+            except ConflictError:
+                attempt += 1
+                self._retry(chain, attempt, deadline)
+        self._cache_written(idx, eff)
+        return dec, eff, entry
 
     def _maybe_checkpoint(self) -> None:
         if self._checkpoint_every and time.monotonic() - self._last_checkpoint >= self._checkpoint_every:
@@ -816,50 +862,120 @@ class PolicyService:
     def _cp_bytes(body: dict) -> bytes:
         return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
+    @classmethod
+    def _cp_hash(cls, cp: dict) -> str:
+        return hashlib.sha256(cls._cp_bytes(cp)).hexdigest()
+
+    def _newest_checkpoint(self, ledger) -> Optional[dict]:
+        """``{"seq", "hash"}`` of the newest tenant checkpoint known here (read
+        from the ledger once, then kept current by our own checkpoints)."""
+        if self._known_cp is False:
+            row, _ = ledger.last("checkpoints")
+            self._known_cp = {"seq": row["seq"], "hash": self._cp_hash(row)} if isinstance(row, dict) else None
+        return self._known_cp
+
+    #: Chains per tenant above which every checkpoint logs a warning (session ids
+    #: and self-asserted agent ids are caller-chosen, so chains are unbounded).
+    MAX_CHAINS = int(os.environ.get("ATTESTIX_POLICY_MAX_CHAINS", "10000"))
+
     def checkpoint(self) -> Optional[dict]:
         """Sign the tenant's chains as they are now (each chain's size and head
         record hash) and append it to the tenant's checkpoint chain, so a reviewer
         can prove that no record was dropped or reordered and no chain went
         missing up to that point. Shared ledger only (None with local files);
-        taken every ``checkpoint_every`` seconds by a writer, or on demand."""
+        taken every ``checkpoint_every`` seconds by a writer, or on demand.
+
+        The checkpoint chain itself lives in the same database: every decision
+        record names the newest checkpoint its writer knew, this host keeps the
+        newest one it wrote in a local witness file, and an anchor tick
+        (``ProvenanceService.anchor_tick``) carries the newest one to the
+        anchoring providers, so deleting checkpoints is detected by
+        ``verify_log``."""
         ledger = self._ledger()
         if ledger is None:
             return None
+        doc = ledger.snapshot()  # one read of the ledger, not one per chain
+        chain_ids = self._chains_in(doc)
+        if len(chain_ids) > self.MAX_CHAINS:
+            logger.warning("pre-action check: tenant %s has %d decision chains (over %d): session or agent ids "
+                           "are creating chains without bound", self._tenant, len(chain_ids), self.MAX_CHAINS)
         chains = []
-        for c in self.chain_ids():
-            row, _ = ledger.last(ledger.chain_key(c))
-            if row is not None:
-                chains.append({"chain": c, "size": row["seq"] + 1, "head": self.record_hash(row)})
+        for c in chain_ids:
+            rows = doc.get(ledger.chain_key(c)) or []
+            if rows:
+                chains.append({"chain": c, "size": rows[-1]["seq"] + 1, "head": self.record_hash(rows[-1])})
         for _attempt in range(5):
             prev, head = ledger.last("checkpoints")
             body = {"typ": CHECKPOINT_TYP, "tenant": self._tenant, "seq": (prev or {}).get("seq", -1) + 1,
-                    "prev": hashlib.sha256(self._cp_bytes(prev)).hexdigest() if prev else GENESIS,
+                    "prev": self._cp_hash(prev) if prev else GENESIS,
                     "time": int(self._clock()), "chains": chains,
                     "signed_by": {"did": self.operator_did, "role": "operator", "alg": self._alg}}
             cp = {**body, "sig": cd._b64(self._sign(self._cp_bytes(body)))}
             try:
                 ledger.write([["append", "checkpoints", cp]], [("checkpoints", head)])
-                return cp
             except ConflictError:
                 continue  # another writer checkpointed at the same moment: read its head, sign again
+            self._known_cp = {"seq": cp["seq"], "hash": self._cp_hash(cp)}
+            self._witness(ledger, cp)
+            return cp
         return None
 
-    def _verify_shared(self, operators: list) -> dict:
+    # --- the local witness of written checkpoints ------------------------------
+
+    @property
+    def _witness_path(self) -> Path:
+        return Path(config.DATA_DIR) / "policy-checkpoints.witness.jsonl"
+
+    def _ledger_id(self, ledger, first: Optional[dict]) -> Optional[str]:
+        """A ledger is known by its first checkpoint (a recreated ledger has another)."""
+        return self._cp_hash(first) if first else None
+
+    def _witness(self, ledger, cp: dict) -> None:
+        """Append the checkpoint just written to this host's witness file."""
+        try:
+            first = cp if cp["seq"] == 0 else (ledger.rows_after("checkpoints", 0, 1) or [(0, None)])[0][1]
+            row = {"store": ledger.repo.describe(), "tenant": self._tenant, "ledger": self._ledger_id(ledger, first),
+                   "seq": cp["seq"], "hash": self._cp_hash(cp), "time": cp["time"]}
+            self._append_line(self._witness_path, json.dumps(row, sort_keys=True), sync=False)
+        except Exception as exc:  # noqa: BLE001 - the witness never decides a call
+            logger.warning("pre-action check: checkpoint witness not written: %s", exc)
+
+    def _expected_checkpoints(self, ledger, first: Optional[dict], expected: Optional[dict], witness: bool) -> list:
+        out = []
+        if expected:
+            out.append(("expected", {"seq": expected.get("seq"), "hash": expected.get("hash")}))
+        if not witness:
+            return out
+        lid = self._ledger_id(ledger, first)
+        if lid and self._witness_path.exists():
+            mine = [json.loads(ln) for ln in self._lines(self._witness_path)]
+            mine = [w for w in mine if w.get("ledger") == lid and w.get("tenant") == self._tenant]
+            if mine:
+                newest = max(mine, key=lambda w: w.get("seq", -1))
+                out.append(("witness", {"seq": newest["seq"], "hash": newest["hash"]}))
+        anchored = anchored_policy_checkpoint(self._tenant, lid)
+        if anchored:
+            out.append(("anchor", anchored))
+        return out
+
+    def _verify_shared(self, operators: list, expected: Optional[dict] = None, witness: bool = True) -> dict:
         """Every chain on its own (as ``decision_log_verify`` checks a log file),
-        single use of approvals across the tenant, and every signed checkpoint
-        against the chains it names."""
+        single use of approvals across the tenant, every signed checkpoint
+        against the chains it names, every checkpoint a record names, and the
+        expected newest checkpoints (argument, witness file, anchor tick)."""
         from attestix.auth.crypto import did_key_to_public_key, verify_raw
         ledger = self._ledger()
+        doc = ledger.snapshot()  # one read: verify cost is linear in the ledger, whatever the chain count
         out = {"valid": True, "chains": 0, "count": 0, "decisions": 0, "effects": 0, "pending": [],
                "problem": None, "checkpoints": 0}
-        hashes, approvals = {}, set()
+        hashes, approvals, named = {}, set(), {}
 
         def fail(problem):
             if out["valid"]:
                 out["valid"], out["problem"] = False, problem
 
-        for c in self.chain_ids():
-            rows = ledger.rows(ledger.chain_key(c))
+        for c in self._chains_in(doc):
+            rows = [r for r in doc.get(ledger.chain_key(c), []) if isinstance(r, dict)]
             text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
             res = json.loads(attestix_core.decision_log_verify(text, list(operators)))
             out["chains"] += 1
@@ -870,6 +986,9 @@ class PolicyService:
                 fail({"chain": c, **(res.get("problem") or {})})
             hashes[c] = [self.record_hash(r) for r in rows]
             for r in rows:
+                ref = r.get("cp")
+                if isinstance(ref, dict) and isinstance(ref.get("seq"), int):
+                    named[ref["seq"]] = (ref.get("hash"), c)
                 aid = (r.get("approval") or {}).get("id") if r.get("result") == "allow" else None
                 if aid:
                     if aid in approvals:
@@ -881,8 +1000,9 @@ class PolicyService:
                 keys[d] = did_key_to_public_key(d)
             except Exception:  # noqa: BLE001 - an operator id that is not a did:key cannot sign checkpoints
                 pass
-        prev = GENESIS
-        for i, cp in enumerate(ledger.rows("checkpoints")):
+        prev, have = GENESIS, {}
+        cps = [c for c in doc.get("checkpoints", []) if isinstance(c, dict)]
+        for i, cp in enumerate(cps):
             out["checkpoints"] += 1
             body = {k: v for k, v in cp.items() if k != "sig"}
             did = (cp.get("signed_by") or {}).get("did")
@@ -898,7 +1018,16 @@ class PolicyService:
                 if h is None or not isinstance(size, int) or size < 1 or len(h) < size or h[size - 1] != e.get("head"):
                     fail({"checkpoint": i, "chain": e.get("chain"), "code": "dropped_or_reordered",
                           "reason": "a chain no longer holds the records a signed checkpoint covered"})
-            prev = hashlib.sha256(self._cp_bytes(cp)).hexdigest()
+            prev = self._cp_hash(cp)
+            have[cp.get("seq")] = prev
+        for seq, (h, c) in sorted(named.items()):
+            if have.get(seq) != h:
+                fail({"checkpoint": seq, "chain": c, "code": "checkpoint_missing",
+                      "reason": "a record names a tenant checkpoint that is no longer in the ledger"})
+        for source, e in self._expected_checkpoints(ledger, cps[0] if cps else None, expected, witness):
+            if have.get(e.get("seq")) != e.get("hash"):
+                fail({"checkpoint": e.get("seq"), "code": "checkpoint_missing", "source": source,
+                      "reason": f"the newest checkpoint known from the {source} is no longer in the ledger"})
         out["pending"].sort()
         return out
 
@@ -1081,8 +1210,9 @@ class PolicyService:
         result_digest = None if result is None else digest(json.loads(json.dumps(result, default=str)))
         ledger = self._ledger()
         if ledger is not None:
-            dec, eff = self._effect_shared(ledger, eid, outcome, token, result_digest, _trusted)
-            return self._after_effect(dec, eff, trace_id, span_id, parent_entry)
+            dec, eff, entry = self._effect_shared(ledger, eid, outcome, token, result_digest, _trusted,
+                                                  (trace_id, span_id, parent_entry))
+            return self._after_effect(dec, eff, trace_id, span_id, parent_entry, entry)
         with self._log_lock():
             idx = self._sync()
             if eid in idx.closed:
@@ -1107,10 +1237,12 @@ class PolicyService:
             raise
         return self._after_effect(dec, eff, trace_id, span_id, parent_entry)
 
-    def _after_effect(self, dec, eff, trace_id, span_id, parent_entry) -> dict:
+    def _after_effect(self, dec, eff, trace_id, span_id, parent_entry, entry=None) -> dict:
         out = dict(eff)
         args = (dec, eff, trace_id, span_id, parent_entry)
-        if self._log_actions == "background":
+        if entry is not None:  # written with the effect, in the same transaction
+            out["entry"] = entry
+        elif self._log_actions == "background":
             # The signed effect record above is the evidence; the action log
             # entry v2 that mirrors it is written off the caller's path.
             self._entries().put(args)
@@ -1226,12 +1358,55 @@ class _SharedLedger:
         return self.repo._find(self.tenant, self.DOC, key, match)
 
     def write(self, ops: list, guards: list) -> None:
+        if self.single_writer:
+            self._claim_single_writer()
         self.repo.apply_ops("policy_decisions", ops, guard=guards or None, tenant_id=self.tenant)
 
-    def chain_lock(self, chain: str):
-        """The chain's own lock (a Postgres session advisory lock, an object-store
-        lease): writers of one chain queue fairly, other chains do not wait."""
+    #: single_writer mode: a writer refreshes its claim this often, and a claim
+    #: younger than CLAIM_SECONDS from another writer refuses the write.
+    CLAIM_EVERY, CLAIM_SECONDS = 20.0, 90.0
+    single_writer = False
+    _claimed = 0.0
+
+    def _claim_single_writer(self) -> None:
+        """Object storage without conditional writes keeps exactly one writer:
+        each writer stamps a claim object; a second writer that sees another's
+        recent claim refuses instead of overwriting its records (whose loss
+        could not be detected afterwards)."""
+        now = time.time()
+        if now - self._claimed < self.CLAIM_EVERY:
+            return
+        import socket
+        repo = self.repo
+        path = f"{repo._prefix}claims/policy-{_seg(self.tenant)}.json"
+        got = repo._blobs.get(path)
+        if got is not None:
+            other = json.loads(bytes(got[0]))
+            if other.get("owner") != repo._owner and now - other.get("time", 0) < self.CLAIM_SECONDS:
+                raise RuntimeError(
+                    f"{repo.describe()}: another decision point ({other.get('host')}, pid {other.get('pid')}) "
+                    "wrote this single_writer policy ledger in the last "
+                    f"{int(self.CLAIM_SECONDS)} s; refusing to write (two writers without conditional writes lose "
+                    "records, and the loss cannot be detected afterwards)")
+        body = json.dumps({"owner": repo._owner, "host": socket.gethostname(), "pid": os.getpid(),
+                           "time": now}).encode()
+        repo._blobs.put(path, body, "always")
+        self._claimed = now
+
+    def section(self, chain: str):
+        """One write attempt on a chain. Postgres: a transaction on a connection
+        of its own holding the chain's transaction lock (writers of one chain
+        queue first come, first served; other chains do not wait; no session
+        lock outlives it). Object storage: the chain's lease; each write is
+        still one conditional object write."""
+        from attestix.storage.partitioned import SqlRepository
+        if isinstance(self.repo, SqlRepository):
+            return self.repo.locked([(self.DOC, self.chain_key(chain))], tenant_id=self.tenant)
         return self.repo.transaction(f"attestix-policy:{self.tenant}:{chain}")
+
+    def snapshot(self) -> dict:
+        """The tenant's whole ledger in one read (verify, checkpoint, export)."""
+        return self.repo._load(self.tenant, self.DOC)
 
     def budget_ops(self, charges: list, limits: dict, sign: int):
         """(ops, guards) moving each hop's total by ``sign * value``; _OverBudget
@@ -1249,6 +1424,50 @@ class _SharedLedger:
 
 class _OverBudget(Exception):
     """The shared budget row says the charge would pass the limit."""
+
+
+def _seg(name: str) -> str:
+    from attestix.storage.partitioned import _segment
+    return _segment(name)
+
+
+def policy_checkpoint_heads(repo) -> list:
+    """The newest policy-ledger checkpoint of every tenant, as anchor-tick items
+    (``ProvenanceService.anchor_tick`` commits to them with the action-log
+    checkpoints, so the anchoring providers pin them outside the database)."""
+    out = []
+    for tenant, document in repo.partitions():
+        if document != _SharedLedger.DOC:
+            continue
+        first = (repo._scan(tenant, document, "checkpoints", 0, 1) or [(0, None)])[0][1]
+        row, _ = repo._last(tenant, document, "checkpoints")
+        if isinstance(row, dict) and isinstance(first, dict):
+            out.append({"policy_checkpoint": {"tenant": tenant, "ledger": PolicyService._cp_hash(first),
+                                              "seq": row["seq"], "hash": PolicyService._cp_hash(row)}})
+    return out
+
+
+def anchored_policy_checkpoint(tenant: str, ledger_id: Optional[str]) -> Optional[dict]:
+    """``{"seq", "hash"}`` of this ledger's newest checkpoint committed to in an
+    anchor tick (its opening verified against the tick's signed root)."""
+    if not ledger_id:
+        return None
+    try:
+        from attestix.audit import privacy
+        ticks = config.load_provenance().get("anchor_ticks", [])
+    except Exception:  # noqa: BLE001 - no provenance store, no anchors
+        return None
+    for tick in reversed(ticks):
+        for o in tick.get("openings", []):
+            item = (o.get("checkpoint") or {}).get("policy_checkpoint") if isinstance(o.get("checkpoint"), dict) \
+                else None
+            if item and item.get("tenant") == tenant and item.get("ledger") == ledger_id:
+                try:
+                    if privacy.verify_anchor_opening(tick["anchor"], o):
+                        return {"seq": item["seq"], "hash": item["hash"]}
+                except Exception:  # noqa: BLE001 - a broken opening pins nothing
+                    pass
+    return None
 
 
 def _ledger_for(repo, tenant: str) -> Optional[_SharedLedger]:
@@ -1270,7 +1489,9 @@ def _ledger_for(repo, tenant: str) -> Optional[_SharedLedger]:
                     "decision point ever writes.")
         else:
             repo._probe()  # raises ValueError when conditional writes are not enforced
-        return _SharedLedger(repo, tenant)
+        ledger = _SharedLedger(repo, tenant)
+        ledger.single_writer = bool(getattr(repo, "_single", False))
+        return ledger
     if isinstance(repo, SqlRepository) and not repo.describe().startswith("sqlite:"):
         return _SharedLedger(repo, tenant)
     return None
