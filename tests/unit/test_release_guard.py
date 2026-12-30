@@ -176,8 +176,15 @@ def test_cache_directories_are_not_scanned(tmp_path):
 
 
 def test_real_checkout_passes():
-    # The checkout carries no release-date placeholder and the last released
-    # version (0.6.1) keeps its dated heading. On release/0.7.0 the 0.7.0
-    # heading is still "unreleased"; the release commit dates it and switches
-    # this check to VERSION.
-    guard.require_dated_changelog(ROOT, '0.6.1')
+    # The last released version (0.6.1) keeps its dated heading. Until the
+    # release PR dates it (release day, step 0), the VERSION heading carries the
+    # release-date token, which the guard refuses; once dated, the whole guard
+    # passes for VERSION.
+    text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    assert '## [0.6.1] - 2026-12-29' in text
+    if guard.PLACEHOLDER in text:
+        assert f'## [{VERSION}] - {guard.PLACEHOLDER}' in text
+        with pytest.raises(guard.ReleaseError, match='not dated|placeholder'):
+            guard.require_dated_changelog(ROOT, VERSION)
+    else:
+        guard.require_dated_changelog(ROOT, VERSION)
