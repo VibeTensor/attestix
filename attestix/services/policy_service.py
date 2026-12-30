@@ -1274,17 +1274,41 @@ class PolicyService:
 
             def work():
                 while True:
-                    item = self._queue.get()
+                    batch = [self._queue.get()]
+                    while len(batch) < 64:  # group commit: what is queued now, in one transaction
+                        try:
+                            batch.append(self._queue.get_nowait())
+                        except queue.Empty:
+                            break
                     try:
-                        if item is not None:
-                            self._log_entry(*item)
+                        self._log_batch([item for item in batch if item is not None])
                     except Exception:  # noqa: BLE001 - logged by log_action; never kill the worker
                         pass
                     finally:
-                        self._queue.task_done()
+                        for _ in batch:
+                            self._queue.task_done()
             threading.Thread(target=work, name="attestix-entry-v2", daemon=True).start()
             atexit.register(self.flush_entries)
         return self._queue
+
+    def _log_batch(self, items: list) -> None:
+        """Background entries: several in one locked section (Postgres: one
+        transaction, one commit). If that transaction cannot commit, each entry
+        is written on its own (the failed batch left nothing behind)."""
+        if not items:
+            return
+        from attestix.services.cache import get_service
+        from attestix.services.provenance_service import ProvenanceService
+        repo = config._repo()
+        try:
+            with repo.locked(get_service(ProvenanceService)._log_keys()):
+                for item in items:
+                    self._log_entry(*item)
+            return
+        except ConflictError:
+            pass
+        for item in items:
+            self._log_entry(*item)
 
     def flush_entries(self) -> None:
         """Wait until every queued action log entry v2 is written."""

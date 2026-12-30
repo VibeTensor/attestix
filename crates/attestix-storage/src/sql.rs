@@ -313,15 +313,23 @@ fn append(
     body: &str,
     id: Option<&String>,
 ) -> Result<()> {
-    let seq = next_seq(tx, tenant, collection, key)?;
-    let row = Row {
-        key: key.into(),
-        kind: "l".into(),
-        seq,
-        record_id: id.cloned(),
-        body: body.into(),
-    };
-    insert(tx, tenant, collection, &row)
+    // One statement: the next sequence number and the insert together (the
+    // list's lock is held by the caller, so MAX + 1 cannot race).
+    check_name("key", key)?;
+    let mut p = vec![t(tenant), t(collection), t(key)];
+    p.push(id.map_or(P::N, |r| t(r)));
+    p.push(t(body));
+    p.extend(part(tenant, collection)?);
+    p.push(t(key));
+    tx.exec(
+        &format!(
+            "INSERT INTO attestix_records (tenant_id, collection, list_key, kind, seq, record_id, body) \
+             SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 'l', COALESCE(MAX(seq), 0) + 1, \
+             CAST(? AS TEXT), CAST(? AS TEXT) FROM attestix_records WHERE {PART} AND list_key = ?"
+        ),
+        &p,
+    )?;
+    Ok(())
 }
 
 pub(crate) fn apply(

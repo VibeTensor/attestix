@@ -35,6 +35,14 @@ pub struct Pg {
     tx_failed: bool,
     /// Tenants whose row this section already made sure of.
     tx_seen: HashSet<String>,
+    /// Lock keys this section holds (a write whose keys are all held skips
+    /// the lock statement).
+    tx_held: HashSet<String>,
+    /// Tenant rows inserted by the open section (known once it commits).
+    pending_known: Vec<String>,
+    /// Tenants whose row is known to be committed (rows are never deleted),
+    /// so a write skips the INSERT for them.
+    known: HashSet<String>,
 }
 
 fn be(e: postgres::Error) -> Error {
@@ -259,6 +267,9 @@ impl Pg {
             tx_tenant: None,
             tx_failed: false,
             tx_seen: HashSet::new(),
+            tx_held: HashSet::new(),
+            pending_known: Vec::new(),
+            known: HashSet::new(),
         };
         let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
         if row.get::<_, bool>(0) {
@@ -353,34 +364,41 @@ impl Pg {
         self.client.batch_execute("BEGIN").map_err(be)?;
         self.tx_tenant = Some(tenant.clone());
         self.tx_failed = false;
+        let mut tenants: Vec<String> = keys.iter().map(|(tn, _, _)| tn.clone()).collect();
+        tenants.sort();
+        tenants.dedup();
+        let missing: Vec<String> = tenants
+            .iter()
+            .filter(|t| !self.known.contains(*t))
+            .cloned()
+            .collect();
         let r = (|| -> Result<()> {
             let Pg { client, stmts, .. } = &mut *self;
             let mut t = PTx(client, Some(stmts));
-            t.exec(
-                "SELECT set_config('attestix.tenant', ?, true), set_config('lock_timeout', ?, true)",
-                &[P::T(tenant.clone()), P::T(format!("{}ms", timeout_ms.max(1)))],
-            )?;
-            let mut tenants: Vec<&String> = keys.iter().map(|(tn, _, _)| tn).collect();
-            tenants.sort();
-            tenants.dedup();
-            for tn in &tenants {
+            for tn in &missing {
                 t.exec(
                     "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
-                    &[P::T((*tn).clone())],
+                    &[P::T(tn.clone())],
                 )?;
             }
             let lists = |v: &Vec<String>| {
                 serde_json::to_string(v).map_err(|e| Error::Backend(e.to_string()))
             };
+            // One statement: the tenant, the lock timeout, the shared partition
+            // locks, then the exclusive list locks (each sorted; the select list
+            // is evaluated left to right).
             t.exec(
-                "SELECT count(pg_advisory_xact_lock_shared(hashtextextended(k, 0))) FROM \
-                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
-                &[P::T(lists(&parts)?)],
-            )?;
-            t.exec(
-                "SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
-                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
-                &[P::T(lists(&full)?)],
+                "SELECT set_config('attestix.tenant', ?, true), set_config('lock_timeout', ?, true), \
+                 (SELECT count(pg_advisory_xact_lock_shared(hashtextextended(k, 0))) FROM \
+                  (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s), \
+                 (SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                  (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) x)",
+                &[
+                    P::T(tenant.clone()),
+                    P::T(format!("{}ms", timeout_ms.max(1))),
+                    P::T(lists(&parts)?),
+                    P::T(lists(&full)?),
+                ],
             )?;
             Ok(())
         })();
@@ -388,7 +406,9 @@ impl Pg {
             let _ = self.client.batch_execute("ROLLBACK");
             self.tx_tenant = None;
         } else {
-            self.tx_seen = keys.iter().map(|(tn, _, _)| tn.clone()).collect();
+            self.tx_seen = tenants.into_iter().collect();
+            self.tx_held = full.into_iter().collect();
+            self.pending_known = missing;
         }
         r
     }
@@ -419,7 +439,7 @@ impl Pg {
         let unseen: Vec<String> = keys
             .iter()
             .map(|(t, _, _)| t.clone())
-            .filter(|t| !self.tx_seen.contains(t))
+            .filter(|t| !self.tx_seen.contains(t) && !self.known.contains(t))
             .collect();
         let r = (|| -> Result<()> {
             let Pg { client, stmts, .. } = &mut *self;
@@ -446,7 +466,11 @@ impl Pg {
             Ok(())
         })();
         match &r {
-            Ok(()) => self.tx_seen.extend(unseen),
+            Ok(()) => {
+                self.tx_seen.extend(unseen.iter().cloned());
+                self.pending_known.extend(unseen);
+                self.tx_held.extend(full);
+            }
             Err(_) => {
                 if self.client.simple_query("SELECT 1").is_err() {
                     self.tx_failed = true;
@@ -463,9 +487,13 @@ impl Pg {
             return Ok(());
         }
         self.tx_seen.clear();
+        self.tx_held.clear();
+        let pending = std::mem::take(&mut self.pending_known);
         let failed = std::mem::take(&mut self.tx_failed);
         if commit && !failed {
-            return self.client.batch_execute("COMMIT").map_err(be);
+            self.client.batch_execute("COMMIT").map_err(be)?;
+            self.known.extend(pending);
+            return Ok(());
         }
         self.client.batch_execute("ROLLBACK").map_err(be)?;
         if commit {
@@ -488,7 +516,8 @@ impl Pg {
         }
         let partition = self.part_key(tenant, collection);
         let switch = self.tx_tenant.as_deref() != Some(tenant);
-        let unseen = !self.tx_seen.contains(tenant);
+        let unseen = !self.tx_seen.contains(tenant) && !self.known.contains(tenant);
+        let held = std::mem::take(&mut self.tx_held);
         let r = (|| -> Result<T> {
             let Pg { client, stmts, .. } = &mut *self;
             let mut t = PTx(client, Some(stmts));
@@ -517,6 +546,9 @@ impl Pg {
                         .iter()
                         .map(|k| format!("{partition}\u{1f}{k}"))
                         .collect();
+                    if full.iter().all(|k| held.contains(k)) {
+                        return f(&mut t);
+                    }
                     let list =
                         serde_json::to_string(&full).map_err(|e| Error::Backend(e.to_string()))?;
                     t.exec(
@@ -531,8 +563,10 @@ impl Pg {
         if switch {
             self.tx_tenant = Some(tenant.to_string());
         }
+        self.tx_held = held;
         if unseen && r.is_ok() {
             self.tx_seen.insert(tenant.to_string());
+            self.pending_known.push(tenant.to_string());
         }
         if r.is_err() && self.client.simple_query("SELECT 1").is_err() {
             // The statement aborted the transaction: everything after it fails
@@ -559,7 +593,12 @@ impl Pg {
             return self.in_section(tenant, collection, write, f);
         }
         let partition = self.part_key(tenant, collection);
-        let Pg { client, stmts, .. } = self;
+        let Pg {
+            client,
+            stmts,
+            known,
+            ..
+        } = self;
         let mut tx = if write.is_some() {
             client.transaction().map_err(be)?
         } else {
@@ -582,23 +621,24 @@ impl Pg {
             tx.commit().map_err(be)?;
             return Ok(out);
         };
-        // Three statements before the write: the tenant setting with the
-        // partition lock, the tenant row, and every list lock in one sorted pass
+        // At most two statements before the write: the tenant row (only the
+        // first time this connection writes for the tenant), then the tenant
+        // setting with the partition lock and every list lock in one sorted pass
         // (one global order, so writers of overlapping lists cannot deadlock).
         let whole = keys.is_empty();
-        t.exec(
-            if whole {
-                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock(hashtextextended(?, 0))"
-            } else {
-                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock_shared(hashtextextended(?, 0))"
-            },
-            &[P::T(tenant.to_string()), P::T(partition.clone())],
-        )?;
-        t.exec(
-            "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
-            std::slice::from_ref(&tn),
-        )?;
-        if !whole {
+        let new_tenant = !known.contains(tenant);
+        if new_tenant {
+            t.exec(
+                "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                std::slice::from_ref(&tn),
+            )?;
+        }
+        if whole {
+            t.exec(
+                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock(hashtextextended(?, 0))",
+                &[P::T(tenant.to_string()), P::T(partition.clone())],
+            )?;
+        } else {
             keys.sort();
             keys.dedup();
             let full: Vec<String> = keys
@@ -607,13 +647,17 @@ impl Pg {
                 .collect();
             let list = serde_json::to_string(&full).map_err(|e| Error::Backend(e.to_string()))?;
             t.exec(
-                "SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
-                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
-                &[P::T(list)],
+                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock_shared(hashtextextended(?, 0)), \
+                 (SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                  (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s)",
+                &[P::T(tenant.to_string()), P::T(partition.clone()), P::T(list)],
             )?;
         }
         let out = f(&mut t)?;
         tx.commit().map_err(be)?;
+        if new_tenant {
+            known.insert(tenant.to_string());
+        }
         Ok(out)
     }
 }
