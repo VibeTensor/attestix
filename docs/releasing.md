@@ -12,8 +12,8 @@ Due: Before publishing
    different bytes. Python 0.6.1 is already published; this source prepares 0.7.0, which needs
    attestix-core 0.2.0 on PyPI first (`core-v0.2.0`, below).
 3. Create the matching stable tag, such as `v0.5.0`, on the reviewed main commit
-   and publish its GitHub release. Before tagging, replace the token
-   `RELEASE_DATE` in the changelog headings (`CHANGELOG.md`, `docs/changelog.md`,
+   and publish its GitHub release. Before tagging, replace the release-date
+   token (the placeholder `release_guard.py` names) in the changelog headings (`CHANGELOG.md`, `docs/changelog.md`,
    the generated website changelog) with the date; `release_guard.py source`
    refuses a tag while it is left anywhere in the tree. A recovery dispatch of `Publish to PyPI` must
    run from main and supply that existing `release_tag`.
