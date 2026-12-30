@@ -48,7 +48,7 @@ BACKEND_KEYS = {
     "file": {"path"},
     "memory": set(),
     "sqlite": {"path", "url"},
-    "postgres": {"url", "password", "schema", "ca_file"},
+    "postgres": {"url", "password", "schema", "ca_file", "pool"},
     "s3": {"url", "endpoint", "region", "access_key_id", "secret_access_key", "allow_http", "single_writer"},
     "azure": {"url", "account", "access_key", "endpoint", "use_emulator", "allow_http", "single_writer"},
     "gcs": {"url", "service_account_key", "single_writer"},
@@ -192,7 +192,8 @@ def select_repository(options: Optional[dict] = None, *, read_only: bool = False
         if not url:
             raise _settings_error("[storage] backend postgres needs url (or ATTESTIX_STORAGE_URL)")
         try:
-            store = native.open_postgres(url, table.get("password"), table.get("schema"), table.get("ca_file"))
+            store = native.open_postgres(url, table.get("password"), table.get("schema"), table.get("ca_file"),
+                                         int(table.get("pool", 4)))
         except native.StorageError as e:
             raise RuntimeError(_scrubbed(f"postgres storage at {redact(url)}: {e}", url)) from None
         return SqlRepository(store, name=redact(url))

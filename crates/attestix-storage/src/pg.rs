@@ -5,7 +5,7 @@
 //! `pg_advisory_xact_lock`; the unique `(tenant, collection, key, seq)` key
 //! backs the compare-and-set. TLS is rustls with full verification.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rustls::pki_types::pem::PemObject;
@@ -14,7 +14,7 @@ use rustls::pki_types::CertificateDer;
 use postgres::config::{Host, SslMode};
 use postgres::error::SqlState;
 use postgres::types::ToSql;
-use postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
+use postgres::{Client, Config, IsolationLevel, NoTls, Statement, Transaction};
 
 use crate::sql::{self, numbered, Tx, P};
 use crate::{Batch, Error, Guard, Op, Repository, Result, Row};
@@ -22,6 +22,9 @@ use crate::{Batch, Error, Guard, Op, Repository, Result, Row};
 pub struct Pg {
     client: Client,
     locks: HashSet<String>,
+    /// Prepared statements of this connection: a write is one round trip per
+    /// statement instead of two (prepare, then execute).
+    stmts: HashMap<String, Statement>,
 }
 
 fn be(e: postgres::Error) -> Error {
@@ -46,13 +49,33 @@ fn boxed(p: &[P]) -> Vec<Box<dyn ToSql + Sync>> {
         .collect()
 }
 
-struct PTx<'a, 'b>(&'a mut Transaction<'b>);
+struct PTx<'a, 'b>(
+    &'a mut Transaction<'b>,
+    Option<&'a mut HashMap<String, Statement>>,
+);
 
 impl PTx<'_, '_> {
+    fn stmt(&mut self, sql: &str) -> Result<Statement> {
+        let n = numbered(sql);
+        if let Some(c) = self.1.as_deref() {
+            if let Some(s) = c.get(&n) {
+                return Ok(s.clone());
+            }
+        }
+        let s = self.0.prepare(&n).map_err(be)?;
+        if let Some(c) = self.1.as_deref_mut() {
+            if c.len() >= 256 {
+                c.clear(); // ponytail: bounded; statements are re-prepared on next use
+            }
+            c.insert(n, s.clone());
+        }
+        Ok(s)
+    }
     fn query(&mut self, sql: &str, p: &[P]) -> Result<Vec<postgres::Row>> {
+        let st = self.stmt(sql)?;
         let b = boxed(p);
         let refs: Vec<&(dyn ToSql + Sync)> = b.iter().map(|x| x.as_ref()).collect();
-        self.0.query(numbered(sql).as_str(), &refs).map_err(be)
+        self.0.query(&st, &refs).map_err(be)
     }
 }
 
@@ -87,9 +110,10 @@ impl Tx for PTx<'_, '_> {
             .collect())
     }
     fn exec(&mut self, sql: &str, p: &[P]) -> Result<u64> {
+        let st = self.stmt(sql)?;
         let b = boxed(p);
         let refs: Vec<&(dyn ToSql + Sync)> = b.iter().map(|x| x.as_ref()).collect();
-        self.0.execute(numbered(sql).as_str(), &refs).map_err(be)
+        self.0.execute(&st, &refs).map_err(be)
     }
 }
 
@@ -214,6 +238,7 @@ impl Pg {
         let mut s = Pg {
             client,
             locks: HashSet::new(),
+            stmts: HashMap::new(),
         };
         let row = s.client.query_one("SELECT rolsuper OR rolbypassrls, current_user::text FROM pg_roles WHERE rolname = current_user", &[]).map_err(be)?;
         if row.get::<_, bool>(0) {
@@ -245,7 +270,7 @@ impl Pg {
             tx.batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS {name}"))
                 .map_err(be)?;
         }
-        sql::init(&mut PTx(&mut tx))?;
+        sql::init(&mut PTx(&mut tx, None))?;
         tx.batch_execute(
             "CREATE TABLE IF NOT EXISTS attestix_tenants (tenant_id TEXT PRIMARY KEY)",
         )
@@ -272,51 +297,51 @@ impl Pg {
         f: impl FnOnce(&mut dyn Tx) -> Result<T>,
     ) -> Result<T> {
         crate::check_name("tenant", tenant)?;
+        let Pg { client, stmts, .. } = self;
         let mut tx = if write.is_some() {
-            self.client.transaction().map_err(be)?
+            client.transaction().map_err(be)?
         } else {
             // One snapshot for every statement of the read.
-            self.client
+            client
                 .build_transaction()
                 .isolation_level(IsolationLevel::RepeatableRead)
                 .read_only(true)
                 .start()
                 .map_err(be)?
         };
-        tx.execute("SELECT set_config('attestix.tenant', $1, true)", &[&tenant])
-            .map_err(be)?;
+        let mut t = PTx(&mut tx, Some(stmts));
+        let tn = P::T(tenant.to_string());
+        t.exec(
+            "SELECT set_config('attestix.tenant', ?, true)",
+            std::slice::from_ref(&tn),
+        )?;
         if let Some(mut keys) = write {
-            tx.execute(
-                "INSERT INTO attestix_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
-                &[&tenant],
-            )
-            .map_err(be)?;
+            t.exec(
+                "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                std::slice::from_ref(&tn),
+            )?;
             let partition = format!("{tenant}\u{1f}{collection}");
             if keys.is_empty() {
-                tx.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                    &[&partition],
-                )
-                .map_err(be)?;
+                t.exec(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                    &[P::T(partition)],
+                )?;
             } else {
-                tx.execute(
-                    "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
-                    &[&partition],
-                )
-                .map_err(be)?;
+                t.exec(
+                    "SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))",
+                    &[P::T(partition.clone())],
+                )?;
                 keys.sort();
                 keys.dedup();
                 for key in keys {
-                    let k = format!("{partition}\u{1f}{key}");
-                    tx.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                        &[&k],
-                    )
-                    .map_err(be)?;
+                    t.exec(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                        &[P::T(format!("{partition}\u{1f}{key}"))],
+                    )?;
                 }
             }
         }
-        let out = f(&mut PTx(&mut tx))?;
+        let out = f(&mut t)?;
         tx.commit().map_err(be)?;
         Ok(out)
     }
@@ -424,13 +449,17 @@ impl Repository for Pg {
             )
             .map_err(be)?;
         }
-        sql::apply_many(&mut PTx(&mut tx), batch, &mut |tx, tenant| {
-            tx.exec(
-                "SELECT set_config('attestix.tenant', ?, true)",
-                &[sql::t(tenant)],
-            )
-            .map(|_| ())
-        })?;
+        sql::apply_many(
+            &mut PTx(&mut tx, Some(&mut self.stmts)),
+            batch,
+            &mut |tx, tenant| {
+                tx.exec(
+                    "SELECT set_config('attestix.tenant', ?, true)",
+                    &[sql::t(tenant)],
+                )
+                .map(|_| ())
+            },
+        )?;
         tx.commit().map_err(be)
     }
     fn find_last(
@@ -477,7 +506,7 @@ impl Repository for Pg {
             })?;
         }
         let mut tx = self.client.transaction().map_err(be)?;
-        sql::mark_version(&mut PTx(&mut tx))?;
+        sql::mark_version(&mut PTx(&mut tx, None))?;
         tx.commit().map_err(be)
     }
     fn replace(

@@ -42,13 +42,16 @@ def _run(*args, check=True):
     return p
 
 
+@pytest.mark.parametrize("scope", ["tenant", "session"])
 @pytest.mark.parametrize("kind", ["approval", "budget"])
-def test_three_hosts_share_one_ledger(kind, tmp_path):
+def test_three_hosts_share_one_ledger(kind, scope, tmp_path, monkeypatch):
+    monkeypatch.setenv("MH_SCOPE", scope)
     if not _enough_memory(48):
         pytest.skip("not enough memory to fork 48 callers")
     case = tmp_path / kind
     _run("setup", case, kind)
     env = {k: v for k, v in os.environ.items() if not k.startswith("ATTESTIX_") or k == "ATTESTIX_TEST_PG_URL"}
+    env["MH_SCOPE"] = scope
     hosts = [subprocess.Popen([sys.executable, str(SCRIPT), "host", str(case), f"h{i}", "16"], env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(3)]
     for h in hosts:
@@ -58,7 +61,9 @@ def test_three_hosts_share_one_ledger(kind, tmp_path):
     print(json.dumps(out))
     assert out["callers"] == 48 and not out["errors"], out
     assert out["allowed"] == 1, out  # one use of the approval, one charge of 600 against 1,000
-    assert out["log_valid"], out  # one hash chain across the three hosts
+    assert out["log_valid"], out  # every chain intact, and the signed tenant checkpoint covers them
+    assert out["checkpoints"] >= 1, out
+    assert out["chains"] == 1 if scope == "tenant" else out["chains"] >= 48, out  # session: one chain per caller
     if kind == "approval":
         assert out["approval_uses"] == 1 and out["reasons"] == ["approval_used"], out
     else:

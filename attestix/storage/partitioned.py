@@ -36,7 +36,8 @@ class PartitionRepository(Repository):
 
     def __init__(self, *, tenant_id: str = DEFAULT_TENANT) -> None:
         self._tenant = tenant_id
-        self._rlock = RLock()
+        self._rlock = RLock()  # guards the per-scope lock table
+        self._scope_locks = {}  # scope -> RLock: different named scopes run in parallel threads
         self._depth = {}
 
     # --- partition primitives (subclasses) ------------------------------------
@@ -101,6 +102,8 @@ class PartitionRepository(Repository):
             yield
             return
         with self._rlock:
+            lock = self._scope_locks.setdefault(scope, RLock())  # ponytail: one RLock per scope ever used
+        with lock:
             depth = self._depth.get(scope, 0)
             self._depth[scope] = depth + 1
             try:

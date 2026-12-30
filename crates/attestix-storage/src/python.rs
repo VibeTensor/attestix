@@ -1,7 +1,10 @@
 //! `attestix_core.storage`: the SQL repositories and the object store client.
 //! Calls release the GIL while they wait on the database or the network.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use pyo3::prelude::*;
@@ -24,20 +27,56 @@ fn tup(r: Row) -> RowT {
     (r.key, r.kind, r.seq, r.record_id, r.body)
 }
 
+/// A small pool of connections (one for SQLite): a call takes a free
+/// connection, so threads of one process do not queue behind one connection.
+/// Named locks are session locks, so a scope always uses the same connection.
 #[pyclass(name = "SqlStore", module = "attestix_core.storage")]
 struct SqlStore {
-    inner: Mutex<Box<dyn Repository>>,
+    inner: Vec<Mutex<Box<dyn Repository>>>,
+    next: AtomicUsize,
 }
 
 impl SqlStore {
+    fn new(conns: Vec<Box<dyn Repository>>) -> Self {
+        SqlStore {
+            inner: conns.into_iter().map(Mutex::new).collect(),
+            next: AtomicUsize::new(0),
+        }
+    }
+
     fn run<T: Send>(
         &self,
         py: Python<'_>,
         f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send,
     ) -> PyResult<T> {
         py.detach(|| {
-            let mut g = self
-                .inner
+            let n = self.inner.len();
+            let start = self.next.fetch_add(1, Ordering::Relaxed);
+            for i in 0..n {
+                if let Ok(mut g) = self.inner[(start + i) % n].try_lock() {
+                    return f(g.as_mut());
+                }
+            }
+            let mut g = self.inner[start % n]
+                .lock()
+                .map_err(|_| Error::Backend("store lock poisoned".into()))?;
+            f(g.as_mut())
+        })
+        .map_err(err)
+    }
+
+    /// The connection a named lock lives on (session locks need the same one).
+    fn run_on<T: Send>(
+        &self,
+        py: Python<'_>,
+        scope: &str,
+        f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send,
+    ) -> PyResult<T> {
+        let mut h = DefaultHasher::new();
+        scope.hash(&mut h);
+        let i = (h.finish() as usize) % self.inner.len();
+        py.detach(|| {
+            let mut g = self.inner[i]
                 .lock()
                 .map_err(|_| Error::Backend("store lock poisoned".into()))?;
             f(g.as_mut())
@@ -191,10 +230,10 @@ impl SqlStore {
         self.run(py, |r| r.partitions())
     }
     fn lock(&self, py: Python<'_>, scope: &str, timeout_ms: u64) -> PyResult<bool> {
-        self.run(py, |r| r.lock(scope, timeout_ms))
+        self.run_on(py, scope, |r| r.lock(scope, timeout_ms))
     }
     fn unlock(&self, py: Python<'_>, scope: &str) -> PyResult<()> {
-        self.run(py, |r| r.unlock(scope))
+        self.run_on(py, scope, |r| r.unlock(scope))
     }
     fn after_erase(&self, py: Python<'_>) -> PyResult<()> {
         self.run(py, |r| r.after_erase())
@@ -204,26 +243,27 @@ impl SqlStore {
 #[pyfunction]
 fn open_sqlite(py: Python<'_>, path: &str) -> PyResult<SqlStore> {
     let s = py.detach(|| Sqlite::open(path)).map_err(err)?;
-    Ok(SqlStore {
-        inner: Mutex::new(Box::new(s)),
-    })
+    Ok(SqlStore::new(vec![Box::new(s)]))
 }
 
 #[pyfunction]
-#[pyo3(signature = (url, password=None, schema=None, ca_file=None))]
+#[pyo3(signature = (url, password=None, schema=None, ca_file=None, pool=4))]
 fn open_postgres(
     py: Python<'_>,
     url: &str,
     password: Option<&str>,
     schema: Option<&str>,
     ca_file: Option<&str>,
+    pool: usize,
 ) -> PyResult<SqlStore> {
-    let s = py
-        .detach(|| Pg::open(url, password, schema, ca_file))
-        .map_err(err)?;
-    Ok(SqlStore {
-        inner: Mutex::new(Box::new(s)),
-    })
+    let mut conns: Vec<Box<dyn Repository>> = Vec::new();
+    for _ in 0..pool.clamp(1, 32) {
+        let s = py
+            .detach(|| Pg::open(url, password, schema, ca_file))
+            .map_err(err)?;
+        conns.push(Box::new(s));
+    }
+    Ok(SqlStore::new(conns))
 }
 
 #[pyclass(name = "BlobStore", module = "attestix_core.storage")]

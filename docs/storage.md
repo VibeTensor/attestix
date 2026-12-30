@@ -20,7 +20,7 @@ Or with the environment, which wins over the file: `ATTESTIX_STORAGE=sqlite`, an
 | `file` (default) | `path` (default: the data directory) | One JSON file per document plus an append journal. Single host. |
 | `memory` | none | Process memory only; for tests and demos. |
 | `sqlite` | `path` or `url` (`sqlite:///abs/path.db`; default `attestix.sqlite3` in the data directory) | One file, WAL mode. Must be on a local disk: network file systems (NFS, SMB, sshfs, ...) are refused, as SQLite's locking is unreliable there. |
-| `postgres` | `url`, `password`, `schema`, `ca_file` | Row-level tenant isolation enforced by the database. See below. |
+| `postgres` | `url`, `password`, `schema`, `ca_file`, `pool` (connections per process, default 4) | Row-level tenant isolation enforced by the database. See below. |
 | `s3` | `url` (`s3://bucket/prefix`), `endpoint`, `region`, `access_key_id`, `secret_access_key`, `allow_http`, `single_writer` | Also S3-compatible stores that honour `If-None-Match` and `If-Match`. |
 | `azure` | `url` (`az://container/prefix`), `account`, `access_key`, `endpoint`, `use_emulator`, `allow_http`, `single_writer` | With `use_emulator = true` the Azurite URL comes from `AZURITE_BLOB_STORAGE_URL`. |
 | `gcs` | `url` (`gs://bucket/prefix`), `service_account_key`, `single_writer` | |
@@ -47,13 +47,17 @@ All backends pass the same conformance suite (`tests/contract/`).
 
 | Backend | Several processes on one host | Several hosts (replicas) | Pre-action check state (decision chain, approvals, budgets, revocations) |
 |---|---|---|---|
-| `postgres` | yes | yes | in the database (`policy` ledger): one chain for all replicas, checked under a Postgres advisory lock and written as one conditional transaction; a second use of an approval is refused by a unique index, a budget row only moves if unchanged since read and within its limit |
-| `s3`, `azure`, `gcs` with conditional writes | yes | yes | in the bucket (`policy` document), each write conditional on the object version read, under the store's lease. Every decision rewrites the ledger object: for low decision rates only. With `single_writer = true` (no conditional writes) run exactly one writer; the instance logs a warning |
+| `postgres` | yes | yes | in the database (`policy` ledger): one decision chain per tenant, or per agent or session within a tenant (`chain_scope`), each write one conditional transaction on its chain's head; a second use of an approval anywhere in the tenant is refused by a unique index, a budget row only moves if unchanged since read and within its limit; a signed tenant checkpoint covers every chain |
+| `s3`, `azure`, `gcs` with conditional writes | yes | yes | in the bucket (`policy` document), each write conditional on the object version read. Every decision rewrites the ledger object: for low decision rates only. The endpoint must prove conditional writes when the store opens, or the store (and the check) refuses to start; with `single_writer = true` the check refuses to start unless `ATTESTIX_POLICY_SINGLE_WRITER=1` states that exactly one decision point writes |
 | `sqlite` | yes | no | local files next to `decisions.jsonl` (OS file lock); the instance warns when it sees other hosts on the same log |
 | `file` (default) | yes | no (no shared or network file systems) | the same local files |
 | `memory` | one process | no | the same local files |
 
-Run several replicas only on Postgres (or object storage at low rates). On SQLite and files, replicas on several hosts do not share approvals or budgets. Cost: one shared chain per database means decisions and effects are written one at a time; on the test VM a check plus its effect took 8.5 ms (7.2 ms with local files) and one database sustained about 85 to 140 checks per second, against about 450 with per-host files.
+Run several replicas only on Postgres (or object storage at low rates). On SQLite and files, replicas on several hosts do not share approvals or budgets.
+
+Chains and throughput. `chain_scope` (or `ATTESTIX_POLICY_CHAIN_SCOPE`) picks the chain a decision is written to: `tenant` (default, one chain per tenant), `agent` (one per agent id) or `session` (one per `session_id`, else per agent). Writers of one chain take turns (a write is conditional on the chain head; a writer that loses waits on that chain's advisory lock); writers of different chains do not wait for each other. Single-use approvals and budgets stay atomic across all chains of the tenant (unique index, conditional budget rows). Decision ids carry their chain (`<chain>.<id>`). Measured on the test VM (8 vCPUs, Postgres 16 on 2 of them, 3 client containers with 3, 3 and 2 callers, each check a `before_action` plus `after_action`, 3 rounds of 15 s): `agent` scope 480 to 483 checks per second (p50 15 to 16 ms); `tenant` scope 214 to 223 (all writers on one chain). Each Postgres connection keeps its prepared statements, and each process opens a pool of 4 connections (`pool` in `[storage]`).
+
+Proof across chains. Each chain verifies on its own, offline, with `decision_log_verify`, like a log file. A signed tenant checkpoint (`attestix-ledger-checkpoint/v1`: every chain's size and head record hash, linked to the previous checkpoint, signed by the operator) is written every `checkpoint_every` seconds (default 60) by a writer and by `PolicyService.checkpoint()`. `verify_log()` checks every chain, approval single use across chains and every checkpoint, so a record dropped or reordered, or a chain removed, after a checkpoint is reported (`dropped_or_reordered`); records after the newest checkpoint are covered by their chain's hashes only, so take a checkpoint before an export.
 
 ## Concurrency and cost
 

@@ -7,7 +7,9 @@ the same call at the same moment.
     python multihost_host.py host    CASE_DIR NAME N    # each host: N callers -> CASE_DIR/NAME.json
     python multihost_host.py verify  CASE_DIR           # chain, approval uses, budget rows -> JSON
 
-Needs ATTESTIX_TEST_PG_URL (postgresql://user:password@host:port/db?sslmode=...).
+Needs ATTESTIX_TEST_PG_URL (postgresql://user:password@host:port/db?sslmode=...). MH_SCOPE picks the
+chain scope (tenant, agent or session; with session every caller is on its own chain, so the
+approval and the budget are checked across chains).
 Used by tests/review_070/test_multihost_ledger.py (hosts as subprocesses) and
 by the VM run with each host in its own container.
 """
@@ -40,7 +42,8 @@ def _service(case: dict):
     from attestix.services.policy_engines import RuleEngine
     from attestix.services.policy_service import PolicyService
     signer = cd.load_key(case["operator_key"])
-    return PolicyService(RuleEngine(RULES), trust=case["trust"], mode="enforce", signer=signer, notifiers=[])
+    return PolicyService(RuleEngine(RULES), trust=case["trust"], mode="enforce", signer=signer, notifiers=[],
+                         chain_scope=os.environ.get("MH_SCOPE", "tenant"), checkpoint_every=0)
 
 
 def setup(case_dir: Path, kind: str) -> None:
@@ -73,13 +76,16 @@ def setup(case_dir: Path, kind: str) -> None:
     (case_dir / "case.json").write_text(json.dumps(case), encoding="utf-8")
 
 
-def _caller(case, q):
+def _caller(case, q, session):
     svc = _service(case)
+    req = json.loads(json.dumps(case["request"]))
+    if session:  # session scope: every caller on its own chain, one tenant-wide approval and budget
+        req.setdefault("context", {})["session_id"] = session
     delay = case["start_at"] - time.time()
     if delay > 0:
         time.sleep(delay)
     try:
-        d = svc.before_action(case["request"])
+        d = svc.before_action(req)
         q.put([d.allowed, d.reason_code])
     except Exception as e:  # noqa: BLE001
         q.put(["exc", repr(e)])
@@ -90,7 +96,8 @@ def host(case_dir: Path, name: str, n: int) -> None:
     _use_postgres(case_dir / f"data-{name}", case["schema"])
     ctx = mp.get_context("fork")
     q = ctx.Queue()
-    procs = [ctx.Process(target=_caller, args=(case, q)) for _ in range(n)]
+    sess = os.environ.get("MH_SCOPE") == "session"
+    procs = [ctx.Process(target=_caller, args=(case, q, f"{name}-{i}" if sess else None)) for i in range(n)]
     for p in procs:
         p.start()
     res = [q.get(timeout=180) for _ in procs]
@@ -105,6 +112,7 @@ def verify(case_dir: Path) -> dict:
     from attestix import config
     svc = _service(case)
     results = [r for f in sorted(case_dir.glob("h*.json")) for r in json.loads(f.read_text(encoding="utf-8"))]
+    svc.checkpoint()
     log = svc.verify_log([case["operator"]])
     repo = config._repo()
     budgets = repo._scan("default", "policy", "budgets", 0, 1000)
@@ -114,7 +122,8 @@ def verify(case_dir: Path) -> dict:
            "errors": [r for r in results if r[0] == "exc"],
            "reasons": sorted({r[1] for r in results if r[0] is not True}),
            "log_valid": log["valid"], "log_problem": log.get("problem") or log.get("problems"),
-           "records": len(svc.records()), "approval_uses": len(uses),
+           "records": len(svc.records()), "chains": log.get("chains"), "checkpoints": log.get("checkpoints"),
+           "approval_uses": len(uses),
            "budget_spent": [r.get("spent") for _, r in budgets],
            "next_call": svc.before_action(__import__("attestix.services.policy_service", fromlist=["x"]).tool_request(
                "agent-mh", "payments.send", {"amount": 1})).reason_code}
