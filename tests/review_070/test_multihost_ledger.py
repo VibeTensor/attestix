@@ -64,3 +64,24 @@ def test_three_hosts_share_one_ledger(kind, tmp_path):
     else:
         assert out["budget_spent"] == [600] and out["reasons"] == ["over_budget"], out
     assert out["next_call"] == "rule:small", out
+
+
+def test_the_database_refuses_a_second_use_of_an_approval(tmp_path, monkeypatch):
+    """The unique index, not only the compare-and-set check: a raw second row is refused."""
+    psycopg = pytest.importorskip("psycopg")
+    from urllib.parse import urlsplit
+    from attestix.storage import select_repository
+    schema = "once_" + os.urandom(4).hex()
+    url = os.environ["ATTESTIX_TEST_PG_URL"]
+    monkeypatch.setenv("ATTESTIX_STORAGE_URL", url)
+    repo = select_repository({"backend": "postgres", "schema": schema})
+    repo.apply_ops("policy_approval_uses", [["add_unique", "approval_uses", {"id": "ap-1"}, {"id": "ap-1"}]])
+    p = urlsplit(url)
+    dsn = (f"host={p.hostname} port={p.port or 5432} dbname={p.path.lstrip('/')} user={p.username} "
+           f"password={p.password} sslmode=disable")
+    with psycopg.connect(dsn) as c:
+        c.execute(f"SET search_path TO {schema}")
+        c.execute("SELECT set_config('attestix.tenant', 'default', true)")
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            c.execute("INSERT INTO attestix_records (tenant_id, collection, list_key, kind, seq, record_id, body) "
+                      "VALUES ('default', 'policy', 'approval_uses', 'l', 999, 'ap-1', '{\"id\": \"ap-1\"}')")

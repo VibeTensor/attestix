@@ -370,7 +370,7 @@ fn suite(r: &mut dyn Repository, other: &mut dyn Repository) {
         .lookup("t3", "identities", "agents", "nobody")
         .unwrap()
         .is_empty());
-    assert_eq!(r.schema_version().unwrap(), 3);
+    assert_eq!(r.schema_version().unwrap(), 4); // schema 4: single-use index (0.7.0 review)
 
     // Several partitions in one transaction: all or nothing.
     let b = |coll: &str, body: &str, head: i64| attestix_storage::Batch {
@@ -870,7 +870,7 @@ fn sqlite_v1_store_gets_record_ids_backfilled() {
         ),
     ];
     r.backfill_ids(&spec).unwrap();
-    assert_eq!(r.schema_version().unwrap(), 3);
+    assert_eq!(r.schema_version().unwrap(), 4); // schema 4: single-use index (0.7.0 review)
     assert_eq!(
         r.lookup("t", "credentials", "credentials", "urn:1")
             .unwrap()
