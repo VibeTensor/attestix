@@ -232,6 +232,11 @@ impl Pg {
                 .batch_execute(&format!("SET search_path TO {name}"))
                 .map_err(be)?;
         }
+        // Named locks (lock below) wait at most this long; every lock in this
+        // store is short, so a longer wait means something is stuck.
+        s.client
+            .batch_execute("SET lock_timeout = '30s'")
+            .map_err(be)?;
         // Two processes opening a fresh database at once would race the DDL.
         let mut tx = s.client.transaction().map_err(be)?;
         tx.execute("SELECT pg_advisory_xact_lock(7476254331)", &[])
@@ -509,20 +514,15 @@ impl Repository for Pg {
         if self.locks.contains(scope) {
             return Ok(true);
         }
-        // A blocking wait bounded by lock_timeout, not a 20 ms poll: the next
-        // waiter gets the lock as soon as it is released (threads of one process
-        // are already serialized above this, so the shared client never waits on
-        // itself).
-        self.client
-            .batch_execute(&format!("SET lock_timeout = {}", timeout_ms.max(1)))
-            .map_err(be)?;
+        // A blocking wait bounded by the session's lock_timeout (30 s, set at
+        // open; the caller's timeout_ms is the same 30 s), not a 20 ms poll: the
+        // next waiter gets the lock as soon as it is released. Threads of one
+        // process are serialized above this, so the client never waits on itself.
+        let _ = timeout_ms;
         let got = self.client.execute(
             "SELECT pg_advisory_lock(hashtextextended($1, 1))",
             &[&scope],
         );
-        self.client
-            .batch_execute("SET lock_timeout = 0")
-            .map_err(be)?;
         match got {
             Ok(_) => {
                 self.locks.insert(scope.into());
