@@ -191,3 +191,39 @@ def test_scope_lock_table_is_bounded(repo):
         with repo.transaction(f"attacker-session-{i}"):
             pass
     assert len(repo._scope_locks) == 0
+
+
+# --- final check B1: no checkpoint left, or the whole ledger gone ------------------------
+
+def test_witness_catches_a_ledger_with_no_checkpoint_left(repo, tmp_attestix):
+    svc = _svc()
+    _calls(svc, 2)
+    svc.checkpoint()
+    _calls(svc, 2)  # these name checkpoint 0
+    path, obj = _doc(repo)
+    obj["doc"]["checkpoints"] = []
+    obj["doc"]["decisions/t"] = [r for r in obj["doc"]["decisions/t"] if "cp" not in r]
+    _put(repo, path, obj)
+    assert _svc().verify_log(witness=False)["valid"]  # consistent from the ledger alone
+    out = _svc().verify_log()
+    assert not out["valid"] and out["problem"]["code"] == "checkpoint_missing", out
+    assert out["problem"]["source"] == "witness"
+
+
+def test_witness_catches_a_deleted_ledger_unless_recreated_on_purpose(repo, tmp_attestix):
+    svc = _svc()
+    _calls(svc, 2)
+    svc.checkpoint()
+    repo._blobs.delete(repo._path(repo._tenant, "policy"))
+    out = _svc().verify_log()
+    assert not out["valid"] and out["problem"]["code"] == "checkpoint_missing", out
+    assert _svc().verify_log(allow_new_ledger=True)["valid"]
+    # A new ledger with its own first checkpoint is "replaced" until allowed.
+    fresh = _svc()
+    _calls(fresh, 1)
+    fresh.checkpoint(), fresh.checkpoint()
+    lines = (tmp_attestix / "policy-checkpoints.witness.jsonl").read_text().splitlines()
+    (tmp_attestix / "policy-checkpoints.witness.jsonl").write_text(lines[0] + "\n")  # only the old ledger's row
+    out = _svc().verify_log()
+    assert not out["valid"] and out["problem"]["code"] == "ledger_replaced", out
+    assert _svc().verify_log(allow_new_ledger=True)["valid"]

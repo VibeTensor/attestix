@@ -451,7 +451,7 @@ class PolicyService:
         return rec
 
     def verify_log(self, operators: Optional[list] = None, *, expected_checkpoint: Optional[dict] = None,
-                   witness: bool = True) -> dict:
+                   witness: bool = True, allow_new_ledger: bool = False) -> dict:
         """Offline check of the whole log with the operators' did:keys.
 
         Shared ledger: ``expected_checkpoint`` (``{"seq", "hash"}``, from a copy
@@ -460,10 +460,14 @@ class PolicyService:
         checkpoint this host wrote (its local witness file) and the newest one
         in an anchor tick, unless ``witness=False``. Without one of these, a
         rollback of the newest checkpoint together with every record after the
-        one before it cannot be told from a ledger that never had them."""
+        one before it cannot be told from a ledger that never had them. A
+        ledger with no checkpoint left, or another first checkpoint, while the
+        witness or an anchor tick saw this store's ledger, fails
+        (``checkpoint_missing`` or ``ledger_replaced``) unless
+        ``allow_new_ledger=True`` says it was recreated on purpose."""
         ops = operators or self._trust["operators"] or [self.operator_did]
         if self._ledger() is not None:
-            return self._verify_shared(list(ops), expected_checkpoint, witness)
+            return self._verify_shared(list(ops), expected_checkpoint, witness, allow_new_ledger)
         text = self.log_path.read_text(encoding="utf-8") if self.log_path.exists() else ""
         return json.loads(attestix_core.decision_log_verify(text, list(ops)))
 
@@ -934,31 +938,45 @@ class PolicyService:
         """Append the checkpoint just written to this host's witness file."""
         try:
             first = cp if cp["seq"] == 0 else (ledger.rows_after("checkpoints", 0, 1) or [(0, None)])[0][1]
-            row = {"store": ledger.repo.describe(), "tenant": self._tenant, "ledger": self._ledger_id(ledger, first),
+            row = {"store": self._store_id(ledger), "tenant": self._tenant, "ledger": self._ledger_id(ledger, first),
                    "seq": cp["seq"], "hash": self._cp_hash(cp), "time": cp["time"]}
             self._append_line(self._witness_path, json.dumps(row, sort_keys=True), sync=False)
         except Exception as exc:  # noqa: BLE001 - the witness never decides a call
             logger.warning("pre-action check: checkpoint witness not written: %s", exc)
 
-    def _expected_checkpoints(self, ledger, first: Optional[dict], expected: Optional[dict], witness: bool) -> list:
+    @staticmethod
+    def _store_id(ledger) -> str:
+        return getattr(ledger.repo, "store_id", None) or ledger.repo.describe()
+
+    def _expected_checkpoints(self, ledger, first: Optional[dict], expected: Optional[dict], witness: bool,
+                              allow_new_ledger: bool = False) -> list:
+        """``(source, {"seq", "hash"} or None)`` the ledger must hold. None means
+        the source saw checkpoints of this store and tenant, but in a ledger
+        that is no longer there (no checkpoint left, or another first one)."""
         out = []
         if expected:
             out.append(("expected", {"seq": expected.get("seq"), "hash": expected.get("hash")}))
         if not witness:
             return out
         lid = self._ledger_id(ledger, first)
-        if lid and self._witness_path.exists():
-            mine = [json.loads(ln) for ln in self._lines(self._witness_path)]
-            mine = [w for w in mine if w.get("ledger") == lid and w.get("tenant") == self._tenant]
+        if self._witness_path.exists():
+            seen = [json.loads(ln) for ln in self._lines(self._witness_path)]
+            seen = [w for w in seen if w.get("tenant") == self._tenant and w.get("store") == self._store_id(ledger)]
+            mine = [w for w in seen if lid and w.get("ledger") == lid]
             if mine:
                 newest = max(mine, key=lambda w: w.get("seq", -1))
                 out.append(("witness", {"seq": newest["seq"], "hash": newest["hash"]}))
+            elif seen and not allow_new_ledger:
+                out.append(("witness", None))
         anchored = anchored_policy_checkpoint(self._tenant, lid)
         if anchored:
             out.append(("anchor", anchored))
+        elif not allow_new_ledger and anchored_policy_checkpoint(self._tenant, None):
+            out.append(("anchor", None))
         return out
 
-    def _verify_shared(self, operators: list, expected: Optional[dict] = None, witness: bool = True) -> dict:
+    def _verify_shared(self, operators: list, expected: Optional[dict] = None, witness: bool = True,
+                       allow_new_ledger: bool = False) -> dict:
         """Every chain on its own (as ``decision_log_verify`` checks a log file),
         single use of approvals across the tenant, every signed checkpoint
         against the chains it names, every checkpoint a record names, and the
@@ -1024,8 +1042,14 @@ class PolicyService:
             if have.get(seq) != h:
                 fail({"checkpoint": seq, "chain": c, "code": "checkpoint_missing",
                       "reason": "a record names a tenant checkpoint that is no longer in the ledger"})
-        for source, e in self._expected_checkpoints(ledger, cps[0] if cps else None, expected, witness):
-            if have.get(e.get("seq")) != e.get("hash"):
+        for source, e in self._expected_checkpoints(ledger, cps[0] if cps else None, expected, witness,
+                                                    allow_new_ledger):
+            if e is None:
+                fail({"code": "ledger_replaced" if cps else "checkpoint_missing", "source": source,
+                      "reason": f"the {source} saw checkpoints of this ledger that are no longer in it (every "
+                                "checkpoint deleted, or the ledger replaced); pass allow_new_ledger=True only "
+                                "for a ledger recreated on purpose"})
+            elif have.get(e.get("seq")) != e.get("hash"):
                 fail({"checkpoint": e.get("seq"), "code": "checkpoint_missing", "source": source,
                       "reason": f"the newest checkpoint known from the {source} is no longer in the ledger"})
         out["pending"].sort()
@@ -1473,9 +1497,8 @@ def policy_checkpoint_heads(repo) -> list:
 
 def anchored_policy_checkpoint(tenant: str, ledger_id: Optional[str]) -> Optional[dict]:
     """``{"seq", "hash"}`` of this ledger's newest checkpoint committed to in an
-    anchor tick (its opening verified against the tick's signed root)."""
-    if not ledger_id:
-        return None
+    anchor tick (its opening verified against the tick's signed root). With
+    ``ledger_id`` None: of any ledger of the tenant (did an anchor see one?)."""
     try:
         from attestix.audit import privacy
         ticks = config.load_provenance().get("anchor_ticks", [])
@@ -1485,7 +1508,7 @@ def anchored_policy_checkpoint(tenant: str, ledger_id: Optional[str]) -> Optiona
         for o in tick.get("openings", []):
             item = (o.get("checkpoint") or {}).get("policy_checkpoint") if isinstance(o.get("checkpoint"), dict) \
                 else None
-            if item and item.get("tenant") == tenant and item.get("ledger") == ledger_id:
+            if item and item.get("tenant") == tenant and (ledger_id is None or item.get("ledger") == ledger_id):
                 try:
                     if privacy.verify_anchor_opening(tick["anchor"], o):
                         return {"seq": item["seq"], "hash": item["hash"]}

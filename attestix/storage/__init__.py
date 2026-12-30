@@ -196,7 +196,9 @@ def select_repository(options: Optional[dict] = None, *, read_only: bool = False
                                          int(table.get("pool", 4)))
         except native.StorageError as e:
             raise RuntimeError(_scrubbed(f"postgres storage at {redact(url)}: {e}", url)) from None
-        return SqlRepository(store, name=redact(url))
+        repo = SqlRepository(store, name=redact(url))
+        repo.store_id = f"{repo.describe()}#{table.get('schema') or ''}"  # the witness file tells schemas apart
+        return repo
 
     if not url:
         raise _settings_error(f"[storage] backend {backend} needs url ({_SCHEMES[backend][0]}://bucket/prefix)")
