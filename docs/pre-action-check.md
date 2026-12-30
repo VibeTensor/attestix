@@ -121,7 +121,7 @@ Measured on the Azure VM, 29 December 2026 (`benchmarks/policy_overhead.py`, Pyt
 3. In an interleaved run on the loaded host, fsync after the lock beat fsync inside it in all three rounds (72.6 against 40.3, 67.2 against 57.0, 150.5 against 73.9 req/s).
 4. No rate met p99 at or under 50 ms on that host.
 
-The action log entry v2 written by `after_action` costs about 17 ms, because `log_action` re-checks the agent's whole log; the incremental checkpoint is plan item 2.9. The default is synchronous. `log_actions="background"` (opt-in) writes it on a worker thread, and `flush_entries()` waits for it. Durability trade-off: entries still queued when the process crashes are lost, and only a normal exit flushes them. The signed effect record in the decision log is written before `after_action` returns, so the decision log stays complete; only the mirrored action log entries can be missing. A crash test covers this.
+Shared ledger (Postgres, object storage) throughput depends on `chain_scope` and `log_actions`; the measured figures, each with its setting, are in `docs/storage.md` (Deployment). The action log entry v2 written by `after_action` costs about 17 ms, because `log_action` re-checks the agent's whole log; the incremental checkpoint is plan item 2.9. The default is synchronous. `log_actions="background"` (opt-in) writes it on a worker thread, and `flush_entries()` waits for it. Durability trade-off: entries still queued when the process crashes are lost, and only a normal exit flushes them. The signed effect record in the decision log is written before `after_action` returns, so the decision log stays complete; only the mirrored action log entries can be missing. A crash test covers this.
 
 ## Limits
 
@@ -132,3 +132,4 @@ The action log entry v2 written by `after_action` costs about 17 ms, because `lo
 5. Alerts are sent inline, before the decision returns: a slow sink delays the call (each send has its own timeout; Telegram and Slack are rate limited, the webhook, file and stderr sinks are not). A bounded background queue is not built yet.
 6. A remote decision point (OPA) cannot be replayed from the record. The record names the version and bundle revisions only.
 7. `revocation.result` is `fresh` for the local store at the time of the check. A revocation kept elsewhere and never submitted is not known to it.
+8. A condition on an argument the call does not send cannot be evaluated, and like a condition on a value of the wrong type it holds for deny and ask rules (fail closed). So a rule `force eq true` denies `drop_table {"table": "t"}` too. Write such rules with `unless`, or give the tool a default for the argument, when a missing argument should not be refused.
