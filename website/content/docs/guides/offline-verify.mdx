@@ -18,7 +18,7 @@ No network calls. Everything verifies from the JSON blob, because the issuer's E
 ## Prerequisites
 
 ```bash
-pip install attestix==0.6.0
+pip install attestix==0.6.1
 ```
 
 ## Step 1 / Fetch the artefacts
@@ -248,4 +248,4 @@ The same verification is what a peer agent runs when it decides whether to trust
 
 ## Browser and package release status
 
-Python/PyPI 0.6.0 is published and requires Python 3.11 or later. Verify the [release files](https://pypi.org/project/attestix/0.6.0/) before changing a pinned installation. npm 0.5.1, Go 0.4.4, crates.io 0.4.4 and Maven Central 0.4.4 are published. R 0.4.4 is a GitHub release; CRAN still has 0.4.1. Since npm 0.5.0, `verifyDelegationChain` needs `trustedIssuers`. The language SDKs verify the legacy Ed25519Signature2020 credentials; Python 0.6.0 issues VC 2.0 (`eddsa-jcs-2022`) by default, so issue with `vc_version="1.1"` for credentials these SDKs must check. The browser page uses npm `attestix` 0.5.0 with the retained boundary guards and checks credentials only, not delegation chains. Offline results do not check live revocation.
+Python/PyPI 0.6.1 (with attestix-core 0.1.2) is published and requires Python 3.11 or later. Verify the [release files](https://pypi.org/project/attestix/0.6.1/) before changing a pinned installation. npm 0.5.2, Go 0.4.5, crates.io 0.4.5 and Maven Central 0.4.5 are published. R 0.4.5 is a GitHub release; CRAN still has 0.4.1. Since npm 0.5.0, `verifyDelegationChain` needs `trustedIssuers`. The language SDKs verify the legacy Ed25519Signature2020 credentials; Python 0.6.0 issues VC 2.0 (`eddsa-jcs-2022`) by default, so issue with `vc_version="1.1"` for credentials these SDKs must check. The browser page uses npm `attestix` 0.5.0 with the retained boundary guards and checks credentials only, not delegation chains. Offline results do not check live revocation.
