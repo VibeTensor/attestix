@@ -943,6 +943,10 @@ class _SharedLedger:
         return f"{self.repo.describe()} (policy ledger)"
 
     def lock(self):
+        # ponytail: one chain per database, so decisions and effects are written one
+        # at a time (about 1 / commit latency, roughly 85 to 140 calls/s on the VM);
+        # group commit of several records per transaction, or one ledger per
+        # tenant, if a deployment needs more.
         return self.repo.transaction("attestix-policy-ledger")
 
     def head(self) -> int:

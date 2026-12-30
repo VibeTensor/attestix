@@ -53,7 +53,7 @@ All backends pass the same conformance suite (`tests/contract/`).
 | `file` (default) | yes | no (no shared or network file systems) | the same local files |
 | `memory` | one process | no | the same local files |
 
-Run several replicas only on Postgres (or object storage at low rates). On SQLite and files, replicas on several hosts do not share approvals or budgets.
+Run several replicas only on Postgres (or object storage at low rates). On SQLite and files, replicas on several hosts do not share approvals or budgets. Cost: one shared chain per database means decisions and effects are written one at a time; on the test VM a check plus its effect took 8.5 ms (7.2 ms with local files) and one database sustained about 85 to 140 checks per second, against about 450 with per-host files.
 
 ## Concurrency and cost
 
