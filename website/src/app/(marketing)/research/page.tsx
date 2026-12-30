@@ -62,7 +62,7 @@ export default async function ResearchPage() {
           className="group rounded-2xl border border-atx-info/30 bg-atx-info/[0.05] p-7 transition-colors duration-200 hover:border-atx-info/60"
         >
           <div className="flex items-center gap-3 text-[13px] text-atx-ink-dim">
-            <Tag>Research</Tag> IEEE format &middot; peer review in progress
+            <Tag>Research</Tag> IEEE format &middot; manuscript
           </div>
           <h2 className="mt-4 text-[26px] font-medium tracking-[-0.6px] text-atx-ink">
             Attestation infrastructure for AI agents

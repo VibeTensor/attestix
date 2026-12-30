@@ -5,7 +5,7 @@ import Link from "next/link";
 export const metadata = constructMetadata({
   title: "Research paper",
   description:
-    "The research paper behind Attestix. IEEE-format LaTeX, open-access, peer review in progress.",
+    "The research paper behind Attestix. IEEE-format LaTeX manuscript, open access.",
 });
 
 export default function ResearchPaperPage() {
