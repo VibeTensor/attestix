@@ -24,7 +24,13 @@ AGENTS = [f"agent-{i}" for i in range(6)]
 
 
 def _service(schema, scope):
-    os.environ.setdefault("ATTESTIX_DATA_DIR", tempfile.mkdtemp())
+    d = os.environ.setdefault("ATTESTIX_DATA_DIR", tempfile.mkdtemp())
+    if os.environ.get("TH_KEYFILE") and not os.path.exists(os.path.join(d, ".signing_key.json")):
+        # Replicas of one deployment share the server signing key (audit and
+        # action-log checkpoints are signed with it).
+        import shutil
+        shutil.copy(os.environ["TH_KEYFILE"], os.path.join(d, ".signing_key.json"))
+        os.chmod(os.path.join(d, ".signing_key.json"), 0o600)
     from attestix import config
     from attestix.services.policy_engines import RuleEngine
     from attestix.services.policy_service import PolicyService
