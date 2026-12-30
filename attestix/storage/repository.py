@@ -77,7 +77,9 @@ COLLECTIONS: Dict[str, Tuple[str, str]] = {
     "delegation_revoked_ids": ("delegations", "revoked_ids"),
     # Revoked VC 2.0 status list indexes (scalar rows).
     "status_list_revoked": ("status_list", "revoked"),
-    # 0.7.0: the pre-action check's shared ledger (multi-host backends only).
+    # 0.7.0: the pre-action check's shared ledger (multi-host backends only);
+    # "policy" names the document for import and migration, like "compliance".
+    "policy": ("policy", "decisions"),
     "policy_decisions": ("policy", "decisions"),
     "policy_approval_uses": ("policy", "approval_uses"),
     "policy_budgets": ("policy", "budgets"),

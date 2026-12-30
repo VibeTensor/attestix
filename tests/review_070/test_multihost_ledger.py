@@ -62,7 +62,8 @@ def test_three_hosts_share_one_ledger(kind, tmp_path):
     if kind == "approval":
         assert out["approval_uses"] == 1 and out["reasons"] == ["approval_used"], out
     else:
-        assert out["budget_spent"] == [600] and out["reasons"] == ["over_budget"], out
+        # One row per budget hop of the chain (the leaf hop keeps the root's budget), each charged once.
+        assert out["budget_spent"] and set(out["budget_spent"]) == {600} and out["reasons"] == ["over_budget"], out
     assert out["next_call"] == "rule:small", out
 
 
@@ -73,10 +74,11 @@ def test_the_database_refuses_a_second_use_of_an_approval(tmp_path, monkeypatch)
     from attestix.storage import select_repository
     schema = "once_" + os.urandom(4).hex()
     url = os.environ["ATTESTIX_TEST_PG_URL"]
-    monkeypatch.setenv("ATTESTIX_STORAGE_URL", url)
-    repo = select_repository({"backend": "postgres", "schema": schema})
-    repo.apply_ops("policy_approval_uses", [["add_unique", "approval_uses", {"id": "ap-1"}, {"id": "ap-1"}]])
     p = urlsplit(url)
+    monkeypatch.setenv("ATX_ONCE_PW", p.password or "")
+    bare = f"postgresql://{p.username}@{p.hostname}:{p.port or 5432}{p.path}" + (f"?{p.query}" if p.query else "")
+    repo = select_repository({"backend": "postgres", "url": bare, "password": "env:ATX_ONCE_PW", "schema": schema})
+    repo.apply_ops("policy_approval_uses", [["add_unique", "approval_uses", {"id": "ap-1"}, {"id": "ap-1"}]])
     dsn = (f"host={p.hostname} port={p.port or 5432} dbname={p.path.lstrip('/')} user={p.username} "
            f"password={p.password} sslmode=disable")
     with psycopg.connect(dsn) as c:
