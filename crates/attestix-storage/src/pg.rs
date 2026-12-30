@@ -311,35 +311,45 @@ impl Pg {
         };
         let mut t = PTx(&mut tx, Some(stmts));
         let tn = P::T(tenant.to_string());
-        t.exec(
-            "SELECT set_config('attestix.tenant', ?, true)",
-            std::slice::from_ref(&tn),
-        )?;
-        if let Some(mut keys) = write {
+        let Some(mut keys) = write else {
             t.exec(
-                "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+                "SELECT set_config('attestix.tenant', ?, true)",
                 std::slice::from_ref(&tn),
             )?;
-            let partition = format!("{tenant}\u{1f}{collection}");
-            if keys.is_empty() {
-                t.exec(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-                    &[P::T(partition)],
-                )?;
+            let out = f(&mut t)?;
+            tx.commit().map_err(be)?;
+            return Ok(out);
+        };
+        // Three statements before the write: the tenant setting with the
+        // partition lock, the tenant row, and every list lock in one sorted pass
+        // (one global order, so writers of overlapping lists cannot deadlock).
+        let partition = format!("{tenant}\u{1f}{collection}");
+        let whole = keys.is_empty();
+        t.exec(
+            if whole {
+                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock(hashtextextended(?, 0))"
             } else {
-                t.exec(
-                    "SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))",
-                    &[P::T(partition.clone())],
-                )?;
-                keys.sort();
-                keys.dedup();
-                for key in keys {
-                    t.exec(
-                        "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-                        &[P::T(format!("{partition}\u{1f}{key}"))],
-                    )?;
-                }
-            }
+                "SELECT set_config('attestix.tenant', ?, true), pg_advisory_xact_lock_shared(hashtextextended(?, 0))"
+            },
+            &[P::T(tenant.to_string()), P::T(partition.clone())],
+        )?;
+        t.exec(
+            "INSERT INTO attestix_tenants (tenant_id) VALUES (?) ON CONFLICT DO NOTHING",
+            std::slice::from_ref(&tn),
+        )?;
+        if !whole {
+            keys.sort();
+            keys.dedup();
+            let full: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{partition}\u{1f}{k}"))
+                .collect();
+            let list = serde_json::to_string(&full).map_err(|e| Error::Backend(e.to_string()))?;
+            t.exec(
+                "SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM \
+                 (SELECT k FROM jsonb_array_elements_text((?::text)::jsonb) WITH ORDINALITY AS l(k, o) ORDER BY o) s",
+                &[P::T(list)],
+            )?;
         }
         let out = f(&mut t)?;
         tx.commit().map_err(be)?;

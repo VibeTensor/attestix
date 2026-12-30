@@ -261,7 +261,7 @@ class PolicyService:
         if self._chain_scope not in CHAIN_SCOPES:
             raise ValueError(f"chain_scope must be one of {CHAIN_SCOPES}")
         self._chains: dict = {}  # chain id -> _Index (shared ledger)
-        self._busy: dict = {}  # chain id -> until when writers take the chain lock first
+        self._shared_chains: set = set()  # chains other writers appended to lately
         self._checkpoint_every, self._last_checkpoint = checkpoint_every, time.monotonic()
         self._announced = False
         self._effect_keys: dict = {}  # decision id -> SHA-256 of its effect token
@@ -645,14 +645,21 @@ class PolicyService:
         cached view as it is (the optimistic first attempt; a stale view loses
         the head compare-and-set and is read again)."""
         idx = self._chains.get(chain)
-        if idx is not None and cached_ok:
+        if idx is not None and cached_ok and chain not in self._shared_chains:
             return idx
         if idx is None:
             idx = self._chains[chain] = _Index((ledger, chain))
         key = ledger.chain_key(chain)
+        start = idx.cursor
         while True:
             rows = ledger.rows_after(key, idx.cursor)
             if not rows:
+                # Another writer appended since our last write: read first next
+                # time too (a cached view would only lose the compare-and-set).
+                if idx.cursor != start:
+                    self._shared_chains.add(chain)
+                else:
+                    self._shared_chains.discard(chain)
                 return idx
             for pos, rec in rows:
                 idx.add(rec, json.dumps(rec, separators=(",", ":")).encode("utf-8"))
@@ -695,17 +702,17 @@ class PolicyService:
         idx.cursor += 1  # appends take the next sequence (SQL MAX+1, object list length)
         return rec
 
-    def _contended(self, chain: str) -> bool:
-        """Did a write on this chain lose a compare-and-set in the last 2 s?"""
-        return self._busy.get(chain, 0.0) > time.monotonic()
-
     def _retry(self, chain: str, attempt: int, deadline: float) -> None:
-        """A lost compare-and-set: drop the cached chain view and wait a little."""
-        self._chains.pop(chain, None)
+        """A lost compare-and-set: read the chain again (at once the first time:
+        under the chain lock that was only a stale cached view), else wait a little."""
+        if attempt > 1:  # the cached view is a prefix of the chain; reread it whole only if that fails
+            self._chains.pop(chain, None)
+        self._shared_chains.add(chain)
         if time.monotonic() > deadline:
             raise ConflictError("the decision chain kept moving; refusing rather than writing on a stale view")
-        from attestix.storage.repository import backoff
-        backoff(attempt)
+        if attempt > 1:
+            from attestix.storage.repository import backoff
+            backoff(attempt - 1)
 
     def _write_shared(self, ledger, body: dict, extra: dict, outcome: str, reason: str, mode: str):
         chain = self._chain_for(body)
@@ -715,105 +722,87 @@ class PolicyService:
         call_id = base["call_id"] if base["call_id"] != eid else None
         limits = {b["jti"]: b["value"] for b in extra.get("budgets") or []}
         deadline = time.monotonic() + 10
-        # Optimistic first: no lock and the cached chain view (one transaction when
-        # nothing else wrote the chain). On a lost compare-and-set, queue on the
-        # chain's own lock, and keep queueing for a while, so contended writers
-        # take turns instead of an unlucky one starving.
-        if not self._contended(chain):
-            try:
-                return self._write_shared_once(ledger, chain, eid, base, call_id, limits, extra, outcome,
-                                               reason, mode, deadline, None)
-            except ConflictError:
-                self._chains.pop(chain, None)
-                self._busy[chain] = time.monotonic() + 2.0
+        # Writers of one chain queue on its lock (first come, first served, so
+        # none starves); other chains do not wait. Under the lock the cached
+        # chain view is tried first: when this process wrote last, that is one
+        # transaction; a lost compare-and-set (a writer that took no lock) reads
+        # the chain again.
         with ledger.chain_lock(chain):
-            return self._write_shared_once(ledger, chain, eid, base, call_id, limits, extra, outcome, reason,
-                                           mode, deadline, 1)
+            attempt = 0
+            while True:
+                try:
+                    out = self._write_shared_once(ledger, chain, eid, base, call_id, limits, extra, outcome,
+                                                  reason, mode, attempt == 0)
+                    break
+                except ConflictError:
+                    attempt += 1
+                    self._retry(chain, attempt, deadline)
+        self._maybe_checkpoint()  # outside the chain lock: it reads every chain's head
+        return out
 
     def _write_shared_once(self, ledger, chain, eid, base, call_id, limits, extra, outcome, reason, mode,
-                           deadline, attempt):
-        """One attempt (``attempt`` None) or, under the chain lock, attempts until
-        the deadline."""
-        while True:
-            b = dict(base)
-            idx = self._sync_chain(ledger, chain, cached_ok=attempt is None)
-            o, r = self._stateful_checks(idx, b, extra, outcome, reason)
-            if o == "allow" and b.get("approval") and ledger.find("approval_uses", {"id": b["approval"]["id"]}):
-                # Used in another chain of the tenant (single use is tenant-wide).
-                b.pop("approval", None)
-                b.pop("charges", None)
-                o, r = "deny", "approval_used"
-            if isinstance(b.get("access_request"), dict):
-                b["access_request"] = {**b["access_request"], "evaluation_id": eid}
+                           cached_ok):
+        # One attempt; the caller retries on ConflictError.
+        b = dict(base)
+        idx = self._sync_chain(ledger, chain, cached_ok=cached_ok)
+        o, r = self._stateful_checks(idx, b, extra, outcome, reason)
+        if o == "allow" and b.get("approval") and ledger.find("approval_uses", {"id": b["approval"]["id"]}):
+            # Used in another chain of the tenant (single use is tenant-wide).
+            b.pop("approval", None)
+            b.pop("charges", None)
+            o, r = "deny", "approval_used"
+        if isinstance(b.get("access_request"), dict):
+            b["access_request"] = {**b["access_request"], "evaluation_id": eid}
+        b.update(result=o, reason_code=r)
+        token = key = None
+        if o == "allow" or mode == "record_only":
+            token = secrets.token_urlsafe(24)
+            key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        try:
+            rec = self._append_shared(ledger, chain, idx, b, {"id": eid, "key": key} if key else None,
+                                      limits, call_id if key else None)
+        except _OverBudget:
+            # The tenant's budget row (another chain or host) says no: refuse.
+            b.pop("approval", None)
+            b.pop("charges", None)
+            o, r = "deny", "over_budget"
             b.update(result=o, reason_code=r)
-            token = key = None
-            if o == "allow" or mode == "record_only":
-                token = secrets.token_urlsafe(24)
-                key = hashlib.sha256(token.encode("utf-8")).hexdigest()
-            try:
-                try:
-                    rec = self._append_shared(ledger, chain, idx, b, {"id": eid, "key": key} if key else None,
-                                              limits, call_id if key else None)
-                except _OverBudget:
-                    # The tenant's budget row (another chain or host) says no: refuse.
-                    b.pop("approval", None)
-                    b.pop("charges", None)
-                    o, r = "deny", "over_budget"
-                    b.update(result=o, reason_code=r)
-                    if mode != "record_only":
-                        token = key = None
-                    rec = self._append_shared(ledger, chain, idx, b, {"id": eid, "key": key} if key else None,
-                                              limits, call_id if key else None)
-            except ConflictError:
-                if attempt is None:
-                    raise
-                attempt += 1
-                self._retry(chain, attempt, deadline)
-                continue
-            if key:
-                if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the store
-                    self._effect_keys.clear()
-                self._effect_keys[eid] = key
-            self._maybe_checkpoint()
-            return eid, o, r, rec, token
+            if mode != "record_only":
+                token = key = None
+            rec = self._append_shared(ledger, chain, idx, b, {"id": eid, "key": key} if key else None,
+                                      limits, call_id if key else None)
+        if key:
+            if len(self._effect_keys) >= 100_000:  # ponytail: bounded; older ones fall back to the store
+                self._effect_keys.clear()
+            self._effect_keys[eid] = key
+        return eid, o, r, rec, token
 
     def _effect_shared(self, ledger, eid: str, outcome: str, token, result_digest, trusted: bool):
         if not isinstance(eid, str) or "." not in eid:
             raise ValueError("only an allowed decision has an effect")
         chain = eid.split(".", 1)[0]
-        if not self._contended(chain):
-            try:
-                return self._effect_shared_once(ledger, chain, eid, outcome, token, result_digest, trusted, None)
-            except ConflictError:
-                self._chains.pop(chain, None)
-                self._busy[chain] = time.monotonic() + 2.0
+        deadline, attempt = time.monotonic() + 10, 0
         with ledger.chain_lock(chain):
-            return self._effect_shared_once(ledger, chain, eid, outcome, token, result_digest, trusted, 1)
-
-    def _effect_shared_once(self, ledger, chain, eid, outcome, token, result_digest, trusted, attempt):
-        deadline = time.monotonic() + 10
-        while True:
-            # The decision must be in view: an unknown id reads the chain once more.
-            idx = self._sync_chain(ledger, chain, cached_ok=attempt is None and eid in
-                                   getattr(self._chains.get(chain), "open", {}))
-            if eid in idx.closed:
-                raise ValueError("the effect of this decision is already recorded")
-            dec = idx.open.get(eid)
-            if dec is None:
-                raise ValueError("only an allowed decision has an effect")
-            if not trusted and not self._effect_key_ok(eid, token):
-                raise ValueError("the effect of a decision can only be recorded with its effect_token, "
-                                 "by the enforcement point that made it")
-            try:
-                eff = self._append_shared(ledger, chain, idx, {
-                    "kind": "effect", "id": f"{chain}.{secrets.token_urlsafe(16)}", "decision_id": eid,
-                    "call_id": dec.get("call_id"), "outcome": outcome, "result_digest": result_digest})
-                return dec, eff
-            except ConflictError:
-                if attempt is None:
-                    raise
-                attempt += 1
-                self._retry(chain, attempt, deadline)
+            while True:
+                # The decision must be in view: an unknown id reads the chain once more.
+                idx = self._sync_chain(ledger, chain, cached_ok=attempt == 0 and eid in
+                                       getattr(self._chains.get(chain), "open", {}))
+                if eid in idx.closed:
+                    raise ValueError("the effect of this decision is already recorded")
+                dec = idx.open.get(eid)
+                if dec is None:
+                    raise ValueError("only an allowed decision has an effect")
+                if not trusted and not self._effect_key_ok(eid, token):
+                    raise ValueError("the effect of a decision can only be recorded with its effect_token, "
+                                     "by the enforcement point that made it")
+                try:
+                    eff = self._append_shared(ledger, chain, idx, {
+                        "kind": "effect", "id": f"{chain}.{secrets.token_urlsafe(16)}", "decision_id": eid,
+                        "call_id": dec.get("call_id"), "outcome": outcome, "result_digest": result_digest})
+                    return dec, eff
+                except ConflictError:
+                    attempt += 1
+                    self._retry(chain, attempt, deadline)
 
     def _maybe_checkpoint(self) -> None:
         if self._checkpoint_every and time.monotonic() - self._last_checkpoint >= self._checkpoint_every:

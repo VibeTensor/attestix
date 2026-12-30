@@ -27,21 +27,41 @@ fn tup(r: Row) -> RowT {
     (r.key, r.kind, r.seq, r.record_id, r.body)
 }
 
+type Opener = Box<dyn Fn() -> crate::Result<Box<dyn Repository>> + Send + Sync>;
+
 /// A small pool of connections (one for SQLite): a call takes a free
 /// connection, so threads of one process do not queue behind one connection.
-/// Named locks are session locks, so a scope always uses the same connection.
+/// Connections after the first open only when every open one is busy, so a
+/// single-threaded process (or each forked worker) holds one. Named locks are
+/// session locks, so a scope always uses the same connection.
 #[pyclass(name = "SqlStore", module = "attestix_core.storage")]
 struct SqlStore {
-    inner: Vec<Mutex<Box<dyn Repository>>>,
+    slots: Vec<Mutex<Option<Box<dyn Repository>>>>,
+    open: Option<Opener>,
     next: AtomicUsize,
 }
 
+fn poisoned() -> Error {
+    Error::Backend("store lock poisoned".into())
+}
+
 impl SqlStore {
-    fn new(conns: Vec<Box<dyn Repository>>) -> Self {
+    fn new(first: Box<dyn Repository>, size: usize, open: Option<Opener>) -> Self {
+        let mut slots = vec![Mutex::new(Some(first))];
+        slots.extend((1..size).map(|_| Mutex::new(None)));
         SqlStore {
-            inner: conns.into_iter().map(Mutex::new).collect(),
+            slots,
+            open,
             next: AtomicUsize::new(0),
         }
+    }
+
+    fn fill(&self, slot: &mut Option<Box<dyn Repository>>) -> crate::Result<()> {
+        if slot.is_none() {
+            let open = self.open.as_ref().ok_or_else(poisoned)?;
+            *slot = Some(open()?);
+        }
+        Ok(())
     }
 
     fn run<T: Send>(
@@ -50,17 +70,26 @@ impl SqlStore {
         f: impl FnOnce(&mut dyn Repository) -> crate::Result<T> + Send,
     ) -> PyResult<T> {
         py.detach(|| {
-            let n = self.inner.len();
+            let n = self.slots.len();
             let start = self.next.fetch_add(1, Ordering::Relaxed);
+            // A free open connection first, then a new one, then wait for the first.
             for i in 0..n {
-                if let Ok(mut g) = self.inner[(start + i) % n].try_lock() {
-                    return f(g.as_mut());
+                if let Ok(mut g) = self.slots[(start + i) % n].try_lock() {
+                    if let Some(r) = g.as_mut() {
+                        return f(r.as_mut());
+                    }
                 }
             }
-            let mut g = self.inner[start % n]
-                .lock()
-                .map_err(|_| Error::Backend("store lock poisoned".into()))?;
-            f(g.as_mut())
+            for i in 0..n {
+                if let Ok(mut g) = self.slots[(start + i) % n].try_lock() {
+                    if g.is_none() {
+                        self.fill(&mut g)?;
+                        return f(g.as_mut().ok_or_else(poisoned)?.as_mut());
+                    }
+                }
+            }
+            let mut g = self.slots[0].lock().map_err(|_| poisoned())?;
+            f(g.as_mut().ok_or_else(poisoned)?.as_mut())
         })
         .map_err(err)
     }
@@ -74,12 +103,11 @@ impl SqlStore {
     ) -> PyResult<T> {
         let mut h = DefaultHasher::new();
         scope.hash(&mut h);
-        let i = (h.finish() as usize) % self.inner.len();
+        let i = (h.finish() as usize) % self.slots.len();
         py.detach(|| {
-            let mut g = self.inner[i]
-                .lock()
-                .map_err(|_| Error::Backend("store lock poisoned".into()))?;
-            f(g.as_mut())
+            let mut g = self.slots[i].lock().map_err(|_| poisoned())?;
+            self.fill(&mut g)?;
+            f(g.as_mut().ok_or_else(poisoned)?.as_mut())
         })
         .map_err(err)
     }
@@ -243,7 +271,7 @@ impl SqlStore {
 #[pyfunction]
 fn open_sqlite(py: Python<'_>, path: &str) -> PyResult<SqlStore> {
     let s = py.detach(|| Sqlite::open(path)).map_err(err)?;
-    Ok(SqlStore::new(vec![Box::new(s)]))
+    Ok(SqlStore::new(Box::new(s), 1, None))
 }
 
 #[pyfunction]
@@ -256,14 +284,29 @@ fn open_postgres(
     ca_file: Option<&str>,
     pool: usize,
 ) -> PyResult<SqlStore> {
-    let mut conns: Vec<Box<dyn Repository>> = Vec::new();
-    for _ in 0..pool.clamp(1, 32) {
-        let s = py
-            .detach(|| Pg::open(url, password, schema, ca_file))
-            .map_err(err)?;
-        conns.push(Box::new(s));
-    }
-    Ok(SqlStore::new(conns))
+    let first = py
+        .detach(|| Pg::open(url, password, schema, ca_file))
+        .map_err(err)?;
+    let (url, password, schema, ca_file) = (
+        url.to_string(),
+        password.map(str::to_string),
+        schema.map(str::to_string),
+        ca_file.map(str::to_string),
+    );
+    let open: Opener = Box::new(move || {
+        Pg::open(
+            &url,
+            password.as_deref(),
+            schema.as_deref(),
+            ca_file.as_deref(),
+        )
+        .map(|p| Box::new(p) as Box<dyn Repository>)
+    });
+    Ok(SqlStore::new(
+        Box::new(first),
+        pool.clamp(1, 32),
+        Some(open),
+    ))
 }
 
 #[pyclass(name = "BlobStore", module = "attestix_core.storage")]
