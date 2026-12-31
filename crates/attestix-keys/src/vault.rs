@@ -141,7 +141,7 @@ impl VaultTransit {
                 use p256::pkcs8::DecodePublicKey;
                 let vk = p256::ecdsa::VerifyingKey::from_public_key_pem(pk)
                     .map_err(|_| KeyError::Invalid("Vault: bad P-256 public key".into()))?;
-                PublicKey::new(alg, vk.to_encoded_point(true).as_bytes())?
+                PublicKey::new(alg, vk.to_sec1_point(true).as_bytes())?
             }
         };
         v.exportable = d["exportable"].as_bool().unwrap_or(false);

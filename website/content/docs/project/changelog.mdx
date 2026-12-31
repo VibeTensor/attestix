@@ -71,6 +71,7 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 ### Changed
 - Delegation verification fails closed on unknown revocation status, as the 0.6.1 notes announced: `verify_delegation` and `receiver_checks.check_chain` default to `on_unknown_revocation="refuse"`, so a chain with a token this store has no record of is invalid (`revocation_status_indeterminate`), on the MCP tool and the REST route too, and creating a child of such a token is refused. Opt-out for offline or legacy deployments: `on_unknown_revocation="accept"`, or `ATTESTIX_ON_UNKNOWN_REVOCATION=accept` where no argument can be passed. An unrecognised value fails closed. The SDK verifiers have no revocation store and are unchanged.
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
+- `python-dotenv>=1.2.2` (PYSEC-2026-2270 is in `set_key`/`unset_key`, which Attestix does not call; the floor keeps installs off the affected versions).
 - `crewai` extra: `>=1.15,<2` (the gate needs `crewai.hooks`); `hypothesis` and `jsonschema` in the dev extra and the CI lock.
 - EU AI Act gap checks, obligation lists, Article 43 routes and Annex III labels are read from the signed `eu-ai-act` pack instead of code.
 - Corrections: Annex III points 5(b) and 8(b) exclusions warn instead of forcing a notified body; point 1 may use internal control when harmonised standards are applied in full; Article 49 registration and the conformity, declaration, training-data and lineage checks apply to high-risk profiles only; the draft declaration lists the 8 Annex V items and the recorded system version.
@@ -81,6 +82,7 @@ The native wheel; `attestix` 0.7.0 needs `attestix-core>=0.2.0,<0.3.0`, so insta
 - `attestix_core.storage`: the SQLite and Postgres repositories (row-level tenant isolation on Postgres, TLS with full verification), locked sections and named locks on dedicated connections, advisory-lock keys that include the database and schema, a lazy connection pool and prepared statements; and the S3, Azure Blob and GCS object store client with conditional writes.
 - `attestix_core.keys` (KeyProvider: local files, Vault Transit, PKCS#11, Azure Key Vault, AWS KMS, GCP Cloud KMS; ES256, opt-in ML-DSA-65 and hybrid signing) and `attestix_core.regpack` (regulation pack schema and DSSE checks).
 - The ERC-4337 anchoring provider is a cargo feature, off in the published wheel.
+- Dependencies: `tiny_http` 0.12.2 in the witness server (RUSTSEC-2026-0729 / CVE-2026-66753, RUSTSEC-2026-0730 / CVE-2026-66752; also shipped alone as attestix-core 0.1.3); `p256` and `k256` 0.14, so `crypto-bigint` 0.5.5 (RUSTSEC-2026-0387, timing variability) is no longer in the build; `cargo audit` passes with no ignored advisories.
 
 ## [0.6.1] - 2026-12-29
 

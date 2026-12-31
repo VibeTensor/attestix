@@ -17,8 +17,8 @@ attestix-core = { path = "../../attestix-core" }
 base64 = "0.22"
 bs58 = "0.5"
 ed25519-dalek = { version = "2", features = ["zeroize"] }
-p256 = { version = "0.13", features = ["ecdsa", "pem", "pkcs8"] }
-k256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8"] }
+k256 = { version = "0.14", features = ["ecdsa"] }
 # ML-DSA-65 local software keys (FIPS 204); verification is in attestix-core.
 ml-dsa = "0.1"
 sha2 = "0.10"

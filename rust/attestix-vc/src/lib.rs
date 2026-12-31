@@ -355,7 +355,7 @@ pub fn assertion_key_any(did: &str, method: &str, did_document: Option<&Value>) 
             let point = [vec![4u8], b64("x")?, b64("y")?].concat();
             let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&point)
                 .map_err(|_| "publicKeyJwk is not a P-256 point".to_string())?;
-            vk.to_encoded_point(true).as_bytes().to_vec()
+            vk.to_sec1_point(true).as_bytes().to_vec()
         } else {
             if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
                 || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")

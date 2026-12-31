@@ -81,12 +81,12 @@ impl PublicKey {
             }
             Algorithm::ES256 => p256::ecdsa::VerifyingKey::from_sec1_bytes(bytes)
                 .map_err(|_| bad("P-256"))?
-                .to_encoded_point(true)
+                .to_sec1_point(true)
                 .as_bytes()
                 .to_vec(),
             Algorithm::ES256K => k256::ecdsa::VerifyingKey::from_sec1_bytes(bytes)
                 .map_err(|_| bad("secp256k1"))?
-                .to_encoded_point(true)
+                .to_sec1_point(true)
                 .as_bytes()
                 .to_vec(),
             Algorithm::MlDsa65 => {
@@ -167,12 +167,12 @@ impl PublicKey {
             Algorithm::EdDSA | Algorithm::MlDsa65 => return (vec![], vec![]),
             Algorithm::ES256 => p256::ecdsa::VerifyingKey::from_sec1_bytes(&self.bytes)
                 .unwrap()
-                .to_encoded_point(false)
+                .to_sec1_point(false)
                 .as_bytes()
                 .to_vec(),
             Algorithm::ES256K => k256::ecdsa::VerifyingKey::from_sec1_bytes(&self.bytes)
                 .unwrap()
-                .to_encoded_point(false)
+                .to_sec1_point(false)
                 .as_bytes()
                 .to_vec(),
         };
@@ -247,11 +247,11 @@ pub fn low_s(alg: Algorithm, rs: &[u8]) -> Result<Vec<u8>, KeyError> {
     match alg {
         Algorithm::ES256 => {
             let s = p256::ecdsa::Signature::from_slice(rs).map_err(|_| bad())?;
-            Ok(s.normalize_s().unwrap_or(s).to_bytes().to_vec())
+            Ok(s.normalize_s().to_bytes().to_vec())
         }
         Algorithm::ES256K => {
             let s = k256::ecdsa::Signature::from_slice(rs).map_err(|_| bad())?;
-            Ok(s.normalize_s().unwrap_or(s).to_bytes().to_vec())
+            Ok(s.normalize_s().to_bytes().to_vec())
         }
         Algorithm::EdDSA | Algorithm::MlDsa65 => Ok(rs.to_vec()),
     }
@@ -271,7 +271,7 @@ pub fn verify(pk: &PublicKey, msg: &[u8], sig: &[u8]) -> bool {
             ) else {
                 return false;
             };
-            s.normalize_s().is_none() && vk.verify(msg, &s).is_ok()
+            s.normalize_s() == s && vk.verify(msg, &s).is_ok()
         }
     }
 }
@@ -320,10 +320,10 @@ mod tests {
     #[test]
     fn low_s_and_verify_es256k() {
         use k256::ecdsa::signature::Signer;
-        let sk = k256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let sk = k256::ecdsa::SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap();
         let pk = PublicKey::new(
             Algorithm::ES256K,
-            &sk.verifying_key().to_encoded_point(false).as_bytes(),
+            &sk.verifying_key().to_sec1_point(false).as_bytes(),
         )
         .unwrap();
         let s: k256::ecdsa::Signature = sk.sign(b"m");

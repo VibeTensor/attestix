@@ -323,15 +323,11 @@ mod tests {
     #[test]
     fn p256_checkpoint_and_dsse_verify() {
         use p256::ecdsa::signature::Signer as _;
-        let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pk = sk
-            .verifying_key()
-            .to_encoded_point(true)
-            .as_bytes()
-            .to_vec();
+        let sk = p256::ecdsa::SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap();
+        let pk = sk.verifying_key().to_sec1_point(true).as_bytes().to_vec();
         let sign = |m: &[u8]| {
             let s: p256::ecdsa::Signature = sk.sign(m);
-            s.normalize_s().unwrap_or(s).to_bytes().to_vec()
+            s.normalize_s().to_bytes().to_vec()
         };
         let leaves = log(3);
         let mut cp = parse_checkpoint(&checkpoint(&signing_key(), "l", &leaves)).unwrap();

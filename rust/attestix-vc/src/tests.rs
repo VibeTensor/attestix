@@ -865,13 +865,9 @@ fn w3c_ecdsa_jcs_2019_p256_vector_verifies() {
 #[test]
 fn ecdsa_jcs_2019_round_trip_and_jwk_did_document() {
     use p256::ecdsa::signature::Signer as _;
-    let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-    let point = sk.verifying_key().to_encoded_point(false);
-    let compressed = sk
-        .verifying_key()
-        .to_encoded_point(true)
-        .as_bytes()
-        .to_vec();
+    let sk = p256::ecdsa::SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap();
+    let point = sk.verifying_key().to_sec1_point(false);
+    let compressed = sk.verifying_key().to_sec1_point(true).as_bytes().to_vec();
     let did = "did:web:issuer.example";
     let method = format!("{did}#p256");
     let mut doc = json!({"@context": ["https://www.w3.org/ns/credentials/v2"], "type": ["VerifiableCredential"],

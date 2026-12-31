@@ -66,7 +66,7 @@ pub fn es256_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool
         return false;
     };
     // A high-S twin of a valid signature is a second encoding: refuse it.
-    if sig.normalize_s().is_some() {
+    if sig.normalize_s() != sig {
         return false;
     }
     vk.verify(message, &sig).is_ok()
@@ -109,16 +109,16 @@ mod tests {
     use p256::ecdsa::signature::Signer;
 
     fn p256_key() -> p256::ecdsa::SigningKey {
-        p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng)
+        p256::ecdsa::SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap()
     }
 
     #[test]
     fn es256_round_trip_both_point_encodings() {
         let sk = p256_key();
         let sig: p256::ecdsa::Signature = sk.sign(b"hello");
-        let sig = sig.normalize_s().unwrap_or(sig).to_bytes();
+        let sig = sig.normalize_s().to_bytes();
         for compress in [true, false] {
-            let pk = sk.verifying_key().to_encoded_point(compress);
+            let pk = sk.verifying_key().to_sec1_point(compress);
             assert_eq!(alg_of_key(pk.as_bytes()), Some(ES256));
             assert!(verify(ES256, pk.as_bytes(), b"hello", &sig));
             assert!(verify_any(pk.as_bytes(), b"hello", &sig));
@@ -131,9 +131,9 @@ mod tests {
     #[test]
     fn es256_refuses_high_s() {
         let sk = p256_key();
-        let pk = sk.verifying_key().to_encoded_point(true);
+        let pk = sk.verifying_key().to_sec1_point(true);
         let sig: p256::ecdsa::Signature = sk.sign(b"m");
-        let low = sig.normalize_s().unwrap_or(sig);
+        let low = sig.normalize_s();
         let (r, s) = low.split_scalars();
         let high = p256::ecdsa::Signature::from_scalars(r, -*s).unwrap();
         assert!(verify(ES256, pk.as_bytes(), b"m", &low.to_bytes()));

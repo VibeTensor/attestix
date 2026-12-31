@@ -92,8 +92,8 @@ impl Secret {
     fn public(&self) -> PublicKey {
         let bytes = match self {
             Secret::Ed(k) => k.verifying_key().to_bytes().to_vec(),
-            Secret::P256(k) => k.verifying_key().to_encoded_point(true).as_bytes().to_vec(),
-            Secret::K256(k) => k.verifying_key().to_encoded_point(true).as_bytes().to_vec(),
+            Secret::P256(k) => k.verifying_key().to_sec1_point(true).as_bytes().to_vec(),
+            Secret::K256(k) => k.verifying_key().to_sec1_point(true).as_bytes().to_vec(),
             Secret::MlDsa(_, k) => ml_dsa::Keypair::verifying_key(&**k).encode().to_vec(),
         };
         PublicKey {

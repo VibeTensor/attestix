@@ -368,7 +368,7 @@ mod tests {
         assert!(did_key(&format!("{did}1")).is_err());
         // P-256: multicodec 0x1200, compressed point; the off-curve x is refused.
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let point = sk.verifying_key().to_encoded_point(true);
+        let point = sk.verifying_key().to_sec1_point(true);
         let mut raw = vec![0x80, 0x24];
         raw.extend_from_slice(point.as_bytes());
         let did = format!("did:key:z{}", bs58::encode(&raw).into_string());
@@ -384,13 +384,13 @@ mod tests {
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
         let pk = PubKey::P256(
             sk.verifying_key()
-                .to_encoded_point(true)
+                .to_sec1_point(true)
                 .as_bytes()
                 .try_into()
                 .unwrap(),
         );
         let sig: p256::ecdsa::Signature = sk.sign(b"m");
-        let low = sig.normalize_s().unwrap_or(sig);
+        let low = sig.normalize_s();
         assert!(pk.verify(b"m", &low.to_bytes()));
         assert!(!pk.verify(b"n", &low.to_bytes()));
         // The same signature with s replaced by n - s is valid ECDSA but refused.
