@@ -6,7 +6,7 @@ batches, compliance declarations) to Base L2 via Ethereum Attestation Service.
 Optional: works only when EVM_PRIVATE_KEY is set in .env.
 """
 
-from attestix.config import storage_transaction, storage_transactional
+from attestix.config import storage_transaction
 
 import hashlib
 import json
@@ -428,7 +428,7 @@ class BlockchainService:
             if not ok:
                 return {"error": f"Schema registration failed: {schema_uid_or_err}"}
 
-            from web3 import Web3
+            from web3 import Web3  # noqa: F401 - fails early when the [blockchain] extra is missing
             from eth_abi import encode
 
             artifact_hash_bytes = bytes.fromhex(artifact_hash)

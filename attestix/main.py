@@ -71,7 +71,7 @@ if _guard is not None:
     print(f"Attestix MCP server: pre-action check on {guard_fastmcp(mcp, _guard)} tools ({_guard.mode})",
           file=sys.stderr)
 
-print(f"Attestix MCP server loaded: 53 tools registered", file=sys.stderr)
+print("Attestix MCP server loaded: 53 tools registered", file=sys.stderr)
 
 
 def main():

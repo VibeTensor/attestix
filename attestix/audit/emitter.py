@@ -25,7 +25,6 @@ import logging
 import uuid
 from typing import Callable, List, Optional, Union
 
-import attestix_core
 
 from attestix.audit import checkpoint as cp
 from attestix.audit.events import ERASURE_ACTION, GENESIS_HASH, AuditEvent, compute_change_digest, verify_chain

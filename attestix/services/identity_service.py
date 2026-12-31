@@ -15,7 +15,6 @@ from typing import List, Optional
 from attestix.auth.crypto import (
     did_key_fragment,
     verify_json_signature,
-    did_key_to_public_key,
     key_alg,
     canonical_alg as crypto_canonical,
 )

@@ -9,7 +9,7 @@ from attestix.config import storage_transactional
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix.config import apply_ops, load_compliance, update_record
