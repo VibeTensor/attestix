@@ -67,6 +67,7 @@ jobs:
           EVIDENCE_DIRECTORY: ${{ runner.temp }}/release-publisher-evidence
         run: python benchmarks/verify_publisher.py
       - name: Install actual published artifacts and record hashed dependency locks
+        if: steps.release.outputs.skip != 'true'
         env:
           BASELINE_VERSION: ${{ inputs.baseline_version || '0.4.3' }}
           CANDIDATE_VERSION: ${{ steps.release.outputs.candidate }}
@@ -75,8 +76,10 @@ jobs:
           --baseline "$BASELINE_VERSION" --candidate "$CANDIDATE_VERSION"
           --output "$RUNNER_TEMP/release-benchmark"
       - name: Run offline installed-product comparison
+        if: steps.release.outputs.skip != 'true'
         run: python benchmarks/run_release.py run --output "$RUNNER_TEMP/release-benchmark" --startup-samples 30
       - name: Upload public timing and test evidence only
+        if: steps.release.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: attestix-release-evidence-${{ steps.release.outputs.candidate }}-${{ github.run_id }}

@@ -64,6 +64,9 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - The CLI gate is skipped only when Click really prints help (`--help` as an option value no longer bypasses it).
 - MCP Guard passes the upstream only the SDK's default environment plus `--env` names, never `ATTESTIX_` secrets.
 - Alert text in Slack and Telegram is escaped and kept to one line per field; webhook and Slack sinks need https (http only to localhost).
+- Outbound calls to operator-configured URLs (OPA, webhook, Slack and Telegram sinks) pass one check right before the request: https, or http only to localhost; `file:` and every other scheme are refused, and a timeout is required. The OPA engine now refuses plain http to another host: use https, or OPA as a localhost sidecar.
+- REST clients get fixed error text: exception details (checkpoint and key-history errors, status-list check errors, sealed-segment errors, refused effects, outbound fetch errors) go to the server log only.
+- An anchor tick that cannot read the policy ledger's checkpoint heads now fails, instead of leaving the heads out of the tick (which would stop it pinning them).
 - File backend: a lost `attestix.journal.base` no longer hides new writes; the directory is fsynced between the base rename and the WAL unlink.
 
 ### Changed
