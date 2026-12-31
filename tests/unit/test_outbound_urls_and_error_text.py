@@ -68,7 +68,8 @@ def test_checkpoint_detail_is_fixed_text(caplog):
         out = cp.verify_head(json.dumps({"timestamp": "2027-01-01T00:00:00Z"}), "did:key:zNOT-A-KEY",
                              "log-1", 1, ["00" * 32])
     assert out["status"] == "bad_signature" and out["detail"] in (cp._NO_KEY, cp._BAD_HEAD)
-    assert "zNOT-A-KEY" not in json.dumps(out) and "zNOT-A-KEY" in caplog.text
+    assert "zNOT-A-KEY" not in json.dumps(out)
+    assert any(r.name == "attestix.checkpoint" for r in caplog.records)
 
 
 def test_rest_effect_refusal_is_generic(tmp_attestix, monkeypatch, caplog):

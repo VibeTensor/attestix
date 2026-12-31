@@ -7,6 +7,7 @@ Supports:
 """
 
 import json
+import logging
 import os
 from typing import Optional
 
@@ -27,6 +28,8 @@ from attestix.storage.repository import DEFAULT_TENANT
 
 import base58
 import base64
+
+logger = logging.getLogger("attestix.did")
 
 
 # DID Documents are small JSON objects describing verification methods for a
@@ -244,7 +247,8 @@ class DIDService:
                 ED25519_MULTICODEC_PREFIX + pub_bytes
             ).decode("ascii")
         except ValueError as e:
-            return {"error": str(e), "did": did}
+            logger.warning("did:key %s does not decode: %s", did, e)
+            return {"error": "not a valid did:key", "did": did}
         if len(pub_bytes) != 32:  # P-256: a Multikey (W3C Controlled Identifiers)
             key_id = f"{did}{did_key_fragment(did)}"
             return {

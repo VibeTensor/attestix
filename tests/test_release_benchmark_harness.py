@@ -138,6 +138,10 @@ class BenchmarkContractTests(unittest.TestCase):
                 with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'pull_request'}):
                     verify_publisher.main()
                 self.assertEqual(out.read_text(), 'skip=true\n')
+                replies['runs/1/artifacts'] = {'artifacts': []}  # GitHub deletes expired artifacts too
+                with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'pull_request'}):
+                    verify_publisher.main()
+                self.assertEqual(out.read_text(), 'skip=true\nskip=true\n')
                 with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'workflow_run'}), \
                         self.assertRaises(RuntimeError):
                     verify_publisher.main()

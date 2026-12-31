@@ -173,7 +173,7 @@ def verify_checkpoint(
         at = json.loads(text).get("timestamp")
         key = resolve_did(signer_did, at=at, purpose=purpose, current_key=current_key)
     except (ValueError, AttributeError, KeyHistoryError) as e:
-        logger.warning("checkpoint signer %s: %s", signer_did, e)
+        logger.warning("checkpoint signer key not resolved: %s", e)
         key, why = None, _NO_KEY
     else:
         why = "no key of the signer is valid for this purpose at the checkpoint's time"
@@ -211,14 +211,14 @@ def verify_head(checkpoint, signer_did: str, log_id: str, tree_size: int, fronti
     try:
         key = resolve_did(signer_did, at=json.loads(text).get("timestamp"), purpose=purpose, current_key=current_key)
     except (ValueError, AttributeError, KeyHistoryError) as e:
-        logger.warning("checkpoint signer %s: %s", signer_did, e)
+        logger.warning("checkpoint signer key not resolved: %s", e)
         return {"status": "bad_signature", "detail": _NO_KEY}
     if key is None:
         return {"status": "bad_signature", "detail": "no key of the signer is valid for this purpose at the checkpoint's time"}
     try:
         size, root, signed_log = attestix_core.checkpoint_head(text, public_key_to_bytes(key))
     except ValueError as e:
-        logger.warning("checkpoint head for %s: %s", log_id, e)
+        logger.warning("checkpoint head does not verify: %s", e)
         return {"status": "bad_signature", "detail": _BAD_HEAD}
     if signed_log != log_id:
         return {"status": "wrong_log", "detail": f"checkpoint is for {signed_log}, not {log_id}"}
