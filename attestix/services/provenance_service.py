@@ -10,7 +10,6 @@ import hashlib
 import json
 import re
 import uuid
-from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -505,7 +504,6 @@ class ProvenanceService:
                     load_compliance,
                     load_credentials,
                 )
-                import json as _json
 
                 # Build per-collection lookups (target_id -> agent_id) up-front
                 # so each event is O(1) to attribute.
@@ -626,8 +624,10 @@ class ProvenanceService:
             from attestix.services.policy_service import policy_checkpoint_heads
             try:
                 checkpoints += policy_checkpoint_heads(config_module._repo())
-            except Exception:  # noqa: BLE001 - a backend without partitions has no ledger
+            except (AttributeError, NotImplementedError):  # a backend without partitions has no policy ledger
                 pass
+            # Any other error fails the tick: a tick that silently left the ledger's
+            # heads out would stop pinning them, so deleting them would go unnoticed.
             public, private = privacy.anchor_tick(self._signer, checkpoints, witnesses)
             apply_ops("provenance", [["append", "anchor_ticks", private]])
         if publish is not None:
