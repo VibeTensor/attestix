@@ -5,7 +5,7 @@ export const BLUR_FADE_DELAY = 0.15;
 // Released versions, one source for the whole site: PyPI (Python core),
 // npm (JavaScript SDK), and the Go, Rust, Java and R verifier SDKs.
 export const ATTESTIX_RELEASES = {
-  python: "0.6.1",
+  python: "0.7.0",
   npm: "0.5.2",
   sdks: "0.4.5",
 } as const;

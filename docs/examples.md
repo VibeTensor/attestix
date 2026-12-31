@@ -1,6 +1,6 @@
 # Examples
 
-These examples target Attestix 0.6.0 on Python 3.11 or later: `pip install attestix==0.6.0`. Integrations require their documented extras, credentials, and services.
+These examples target Attestix 0.7.0 on Python 3.11 or later: `pip install attestix==0.7.0`. Integrations require their documented extras, credentials, and services.
 
 ## 1. Create and Verify an Agent Identity
 

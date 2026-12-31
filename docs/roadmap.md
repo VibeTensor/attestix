@@ -92,6 +92,8 @@ Align Attestix records with open standards instead of adding new formats. Regula
 | 0.5.1 | Released | v0.5 released across six languages |
 | 0.5.2 | Released | Security patch release across six languages |
 | 0.6.0 | Released | VC 2.0 by default, signed log checkpoints, private logs, portable anchoring, OSCAL and CycloneDX export, native attestix-core |
+| 0.6.1 | Released | Strict Ed25519 verification and VC 2.0 integer range checks |
+| 0.7.0 | Released | Pre-action check with signed decision records and single-use approvals, delegation v2, shared policy ledger on Postgres and object storage, key providers; needs attestix-core 0.2.0 |
 | 1.0.0 | Stable | Stable API and verification profile, with an independent security review |
 
 Timeline reviewed October 11, 2026 against [Regulation (EU) 2026/1744, Article 1(40)](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601744). Chapter III Sections 1-3 apply to Annex III high-risk systems from December 2, 2027 and Annex I high-risk products from August 2, 2028. Article 50 transparency duties generally apply from August 2, 2026. Obligations depend on operator role, system classification, and transitional provisions. Signed evidence supports assessment; it does not establish legal conformity.
