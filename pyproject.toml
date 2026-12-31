@@ -48,7 +48,7 @@ dependencies = [
     # cryptography 47.x, etc.) on fresh `pip install attestix`. See
     # paper/internal/dependency-audit-v0.3.0-2026-04-17.md for the rationale.
     # mcp >=1.30.0 closes the transport, OAuth and schema-validation advisories.
-    "mcp[cli]>=1.30.0,<2.0.0",
+    "mcp[cli]>=1.30.0,<3.0.0",
     # cryptography >=48.0.1 closes GHSA-537c-gmf6-5ccf (in addition to the
     # earlier CVE-2026-34073 name-constraints bypass and CVE-2026-39892
     # Hash.update buffer overflow closed in 46.0.7).
