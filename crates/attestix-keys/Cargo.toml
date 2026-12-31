@@ -1,0 +1,54 @@
+[package]
+name = "attestix-keys"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Attestix key providers: one KeyProvider contract over local encrypted files, HashiCorp Vault Transit and PKCS#11, plus did:x509 resolution."
+repository = "https://github.com/VibeTensor/attestix"
+publish = false
+
+[lib]
+name = "attestix_keys"
+crate-type = ["rlib"]
+
+[dependencies]
+# EdDSA and ES256 verification live in the core, so there is one verifier.
+attestix-core = { path = "../../attestix-core" }
+base64 = "0.22"
+bs58 = "0.5"
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8"] }
+k256 = { version = "0.14", features = ["ecdsa"] }
+# ML-DSA-65 local software keys (FIPS 204); verification is in attestix-core.
+ml-dsa = "0.1"
+sha2 = "0.10"
+serde_json = "1"
+getrandom = "0.2"
+zeroize = "1"
+# Local key files: v2 is Argon2id + XChaCha20-Poly1305; v1 (read only) is
+# Fernet (AES-128-CBC + HMAC-SHA256) under PBKDF2-HMAC-SHA256.
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+aes = "0.8"
+cbc = "0.1"
+hmac = "0.12"
+pbkdf2 = "0.12"
+# Vault Transit over HTTP(S).
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+# PKCS#11 loads the vendor module at run time; nothing links at build time.
+cryptoki = "0.10"
+# did:x509 chain checks.
+der = { version = "0.7", features = ["alloc", "oid"] }
+x509-cert = "0.2"
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std", "ring"] }
+rustls-pki-types = "1"
+pyo3 = { version = "0.29.3", optional = true }
+
+[dev-dependencies]
+rand = "0.8"
+# Test chains only ("CCA India TEST Root" and friends); never a real certificate.
+rcgen = "0.13"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+
+[features]
+python = ["dep:pyo3"]

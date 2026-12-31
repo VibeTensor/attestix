@@ -1,0 +1,369 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "uae-pdpl",
+  "version": "1.0.0",
+  "title": "UAE Federal Decree-Law No. 45 of 2021 on the Protection of Personal Data (PDPL)",
+  "kind": "regulation",
+  "binding": "binding",
+  "jurisdiction": "UAE (federal; not DIFC or ADGM)",
+  "last_reviewed": "2026-12-29",
+  "notice": "Summaries are in our own words; the official Arabic text governs. Attestix records support evidence for these articles where relevant to AI agents. They do not show that processing meets the law.",
+  "scope_note": "Lists the articles relevant to AI agents that process personal data. Data-subject rights other than Article 18 (Articles 13 to 17) and the DPO articles (10 to 12) are not listed in this version.",
+  "roles": {
+    "controller": "Controller",
+    "processor": "Processor"
+  },
+  "conditions": {
+    "automated-decisions-with-significant-effect": "Automated decisions with legal or serious effects on people",
+    "high-risk-processing": "Processing likely to be high-risk (new technology, large-scale sensitive data)",
+    "cross-border-transfer": "Personal data is transferred outside the UAE"
+  },
+  "sources": [
+    {
+      "id": "uae-pdpl-2021",
+      "title": "Federal Decree-Law No. (45) of 2021 Regarding the Protection of Personal Data, Official Gazette Issue 712 (Supplement 1), 26 Sep 2021 (Arabic)",
+      "publisher": "UAE Government portal u.ae (Dubai Judicial Institute edition of the gazette text)",
+      "url": "https://assets.u.ae/api/public/content/954629a06cc64fd887771ce3273d6154?v=21d88839",
+      "version_date": "2021-09-20",
+      "retrieved": "2026-12-29",
+      "sha256": "16741e65108040bc9ab5b1e982def19d75578205e446e7724dfcc0d8986b8441",
+      "verification": "verified",
+      "verification_method": "Article numbers and Arabic headings read on the official Arabic PDF linked from u.ae; Articles 2, 18, 28, 29 and 31 read in full. No official English text was reachable (uaelegislation.gov.ae returned 403)."
+    }
+  ],
+  "items": [
+    {
+      "id": "pdpl-art2",
+      "title": "Article 2 Scope of application",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 2",
+        "verified": true,
+        "title": "Scope of application",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "The law covers processing of personal data of people in the UAE and controllers and processors in or outside the UAE, with exclusions such as government data, health and banking data under their own laws, and free zones with their own data protection law.",
+      "evidence": [],
+      "attestix_cannot": "Whether the law applies is a legal question Attestix cannot answer.",
+      "applicability": {
+        "roles": [
+          "controller",
+          "processor"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether the Article 2(2) exclusions (free zones such as DIFC, banking and credit data under its own law) take the processing out of scope."
+    },
+    {
+      "id": "pdpl-art4",
+      "title": "Article 4 Processing without consent",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 4",
+        "verified": true,
+        "title": "Processing without consent",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Processing needs consent unless one of the listed exceptions applies.",
+      "evidence": [],
+      "attestix_cannot": "Attestix records no consent or lawful basis.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "lawyer_note": "The lawful basis for each processing purpose."
+    },
+    {
+      "id": "pdpl-art5",
+      "title": "Article 5 Controls for processing",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 5",
+        "verified": true,
+        "title": "Controls for processing",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Processing follows the core principles: lawful, fair, transparent, for specific purposes, minimal, accurate, secure and kept no longer than needed.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "contains_personal_data"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records purpose and data sources; the principles are legal tests.",
+      "applicability": {
+        "roles": [
+          "controller",
+          "processor"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": false,
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "pdpl-art7",
+      "title": "Article 7 General obligations of the controller",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 7",
+        "verified": true,
+        "title": "General obligations of the controller",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "The controller applies technical and organisational measures and keeps a record of processing.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "action_type",
+            "timestamp"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix action logs can feed a record of processing for agent activity; they are not the full record.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ],
+      "lawyer_note": "The required content of the record of processing."
+    },
+    {
+      "id": "pdpl-art8",
+      "title": "Article 8 General obligations of the processor",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 8",
+        "verified": true,
+        "title": "General obligations of the processor",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "The processor processes only on the controller's instructions, keeps processing records and applies security measures.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records delegations from controller to agent; instructions and contracts are outside it.",
+      "applicability": {
+        "roles": [
+          "processor"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "pdpl-art9",
+      "title": "Article 9 Notification of personal data breach",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 9",
+        "verified": true,
+        "title": "Notification of personal data breach",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Breaches that affect privacy are notified as the law sets out.",
+      "evidence": [],
+      "attestix_cannot": "Attestix has no personal-data breach record; its incident records cover AI incidents only.",
+      "applicability": {
+        "roles": [
+          "controller",
+          "processor"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Notification timing and recipients, which depend on the Executive Regulation."
+    },
+    {
+      "id": "pdpl-art18",
+      "title": "Article 18 Processing and automated processing",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 18",
+        "verified": true,
+        "title": "Processing and automated processing",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "People can object to automated decisions, including profiling, with legal or serious effects, except where part of a contract, required by law or consented to; on request the controller adds human review.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale",
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix logs rationales and human overrides, which support a review; it does not take objections.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "conditions": [
+          "automated-decisions-with-significant-effect"
+        ],
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": false,
+      "checks": [
+        {
+          "record": "audit_log",
+          "field": "decision_rationale"
+        }
+      ]
+    },
+    {
+      "id": "pdpl-art20",
+      "title": "Article 20 Information security of personal data",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 20",
+        "verified": true,
+        "title": "Information security of personal data",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Controllers and processors protect personal data with appropriate security measures.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "signature"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix signs and chains its own records; it does not secure the AI system's data.",
+      "applicability": {
+        "roles": [
+          "controller",
+          "processor"
+        ],
+        "in_force": "2022-01-02",
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "pdpl-art21",
+      "title": "Article 21 Personal data protection impact assessment",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 21",
+        "verified": true,
+        "title": "Personal data protection impact assessment",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Assess the impact of processing that is likely to be high-risk, such as new technology or large-scale sensitive data, before processing.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "known_risks"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix has no DPIA record; risk-management records can be inputs.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "conditions": [
+          "high-risk-processing"
+        ],
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Whether a DPIA is required."
+    },
+    {
+      "id": "pdpl-art22",
+      "title": "Article 22 Cross-border transfer with adequate protection",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 22",
+        "verified": true,
+        "title": "Cross-border transfer with adequate protection",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Transfers abroad are allowed to destinations with adequate protection.",
+      "evidence": [],
+      "attestix_cannot": "Attestix records no transfer locations.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "conditions": [
+          "cross-border-transfer"
+        ],
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": false
+    },
+    {
+      "id": "pdpl-art23",
+      "title": "Article 23 Cross-border transfer without adequate protection",
+      "citation": {
+        "source": "uae-pdpl-2021",
+        "ref": "Article 23",
+        "verified": true,
+        "title": "Cross-border transfer without adequate protection",
+        "note": "Article number verified on the official Arabic text; the English heading is our translation."
+      },
+      "obligation": "Where protection is not adequate, transfers need one of the listed conditions.",
+      "evidence": [],
+      "attestix_cannot": "Attestix records no transfer safeguards.",
+      "applicability": {
+        "roles": [
+          "controller"
+        ],
+        "in_force": "2022-01-02",
+        "conditions": [
+          "cross-border-transfer"
+        ],
+        "in_force_note": "In force since 2 Jan 2022 (Article 31). Article 29 gives up to six months after the Executive Regulation is issued to comply; it had not been issued as of June 2026 (secondary report), status in December 2026 unverified."
+      },
+      "lawyer_review": true,
+      "lawyer_note": "Which Article 23 condition applies."
+    }
+  ]
+}

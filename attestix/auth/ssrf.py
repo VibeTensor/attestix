@@ -7,11 +7,45 @@ DNS rebinding (TOCTOU) attacks.
 
 import ipaddress
 import json as _json
+import logging
 import socket
+import urllib.request
 from typing import Optional, Tuple, List
 from urllib.parse import urlparse, urlunparse
 
 import httpx
+
+logger = logging.getLogger("attestix.ssrf")
+
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def https_or_loopback(url: str) -> bool:
+    """True for an https URL with a host, or an http URL to this host (a local
+    sidecar, relay or test receiver). Every other scheme (file:, ftp:, data:,
+    custom handlers) and plain http to another host is refused. For URLs that
+    come from operator configuration; request input goes through
+    ``validate_and_pin_url`` instead."""
+    if not isinstance(url, str):
+        return False
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if url.startswith("https://"):
+        return bool(host)
+    return url.startswith("http://") and host in _LOOPBACK
+
+
+def open_operator_url(req: urllib.request.Request, timeout: float):
+    """``urlopen`` for an operator-configured URL: the scheme and host are
+    checked here, right before the call, and a timeout is required."""
+    if not https_or_loopback(req.full_url):
+        raise ValueError("refused URL: https only (http only to localhost)")
+    if not timeout or timeout <= 0:
+        raise ValueError("an outbound call needs a positive timeout")
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310  # scheme and host checked by https_or_loopback above
+
 
 
 # Domains that are always blocked (case-insensitive)
@@ -253,13 +287,15 @@ def fetch_json_pinned(
     except httpx.TimeoutException:
         return (f"Timeout fetching {url}", None)
     except httpx.HTTPError as e:
-        return (f"Network error fetching {url}: {e}", None)
+        logger.warning("network error fetching %s: %s", url, e)
+        return (f"Network error fetching {url}", None)
 
     try:
         from attestix.auth.crypto import strict_json_loads
         payload = strict_json_loads(bytes(buf).decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
-        return (f"Invalid JSON response from {url}: {e}", None)
+        logger.warning("invalid JSON from %s: %s", url, e)
+        return (f"Invalid JSON response from {url}", None)
 
     if not isinstance(payload, dict):
         return (

@@ -11,6 +11,7 @@ runs in the Rust core (``attestix_core.vc``).
 
 from attestix.config import storage_transactional
 
+import hashlib
 import json
 import logging
 import re
@@ -18,7 +19,9 @@ import secrets
 import time
 import uuid
 import warnings
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -32,10 +35,9 @@ from attestix.audit import AuditEventEmitter, resolve_emitter, safe_emit
 from attestix import config
 from attestix.config import (
     CLOCK_TOLERANCE_SECONDS, append_credential, load_credentials, load_status_list,
-    save_credentials, save_status_list,
 )
 from attestix.errors import ErrorCategory, log_and_format_error
-from attestix.signing import InProcessSigner, Signer
+from attestix.signing import Signer, select_signer
 from attestix.storage.repository import DEFAULT_TENANT
 
 
@@ -48,14 +50,27 @@ VC_CONTEXT = [
 VC2_CONTEXT = ["https://www.w3.org/ns/credentials/v2"]
 ED25519_2020_CONTEXT = "https://w3id.org/security/suites/ed25519-2020/v1"
 EDDSA_JCS_2022 = "eddsa-jcs-2022"
+# W3C vc-di-ecdsa with P-256: used automatically when the credentials key is ES256.
+ECDSA_JCS_2019 = "ecdsa-jcs-2019"
 ED25519_SIGNATURE_2020 = "Ed25519Signature2020"
-VC2_PROOF_TYPES = (EDDSA_JCS_2022, ED25519_SIGNATURE_2020)
+VC2_PROOF_TYPES = (EDDSA_JCS_2022, ED25519_SIGNATURE_2020, ECDSA_JCS_2019)
+DATA_INTEGRITY_SUITES = (EDDSA_JCS_2022, ECDSA_JCS_2019)
 # Status entries whose bit lives in a signed list, so the entry itself is signed.
 LIST_ENTRY_TYPES = {"BitstringStatusListEntry", "StatusList2021Entry"}
 # ponytail: one revocation list of the W3C minimum size per instance; add list
 # rotation when an instance issues more than 131,072 VC 2.0 credentials.
 STATUS_LIST_BITS = 131_072
 MAX_SAFE_INTEGER = 2**53 - 1
+# Every ASCII digit byte to "d", every other byte to " ": a run of 16 digits in
+# the JSON text is then one substring search (C speed, no regex, no walk).
+_DIGIT_BYTES = bytes(100 if 48 <= b <= 57 else 32 for b in range(256))
+_SIXTEEN_DIGITS = b"d" * 16
+
+
+def _may_hold_unsafe_integer(text: str) -> bool:
+    """False only when ``text`` has no run of 16 digits, so no integer in it can
+    exceed 2^53 - 1 (json.dumps writes an int as plain digits)."""
+    return _SIXTEEN_DIGITS in text.encode("utf-8", "surrogatepass").translate(_DIGIT_BYTES)
 
 
 def _vc():
@@ -292,22 +307,44 @@ def known_revoked_ids(data: dict) -> set:
     }
 
 
+@lru_cache(maxsize=4096)
+def _assertion_key(issuer: str, method: str, document: Optional[str]):
+    """The issuer's assertion key for this method (pure: cached by its inputs)."""
+    return _vc().assertion_key(issuer, method, document)
+
+
+def _revoked_indexes() -> list:
+    """This instance's revoked status-list indexes, read page by page (no lock)."""
+    repo, out, cursor = config._repo(), [], None
+    while True:
+        page, cursor = repo.scan("status_list_revoked", cursor=cursor, limit=1000)
+        out += page
+        if cursor is None:
+            return out
+
+
+#: (url, proof type, validity, issuer, revoked digest) -> (signed at, list credential).
+_LIST_CACHE: dict = {}
+#: Re-sign a cached own status list after this long, so validUntil stays fresh.
+LIST_CACHE_SECONDS = 300
+
+
 def _store_status(cred_id) -> tuple:
     """(known, revoked) for one credential id, as known_revoked_ids answers it.
 
-    One locked read of the live store, not a deep copy of every credential.
+    Two indexed lookups of only this id (its stored rows and the kept revoked
+    ids), with no storage lock: the file backend answers from its cache while
+    the files are unchanged (a stat call), so a revocation by any process is
+    seen by the next verify; SQL backends read the indexed rows.
     """
-    def read(data):
-        rows = data["credentials"]
-        known = bool(cred_id) and any(c.get("id") == cred_id for c in rows)
-        revoked = isinstance(cred_id, str) and (
-            cred_id in data.get("revoked_ids", []) or any(
-                c.get("id") == cred_id and (status_revoked(c) or c.get("_cloud_revoked") is True)
-                for c in rows
-            )
-        )
-        return known, revoked
-    return config.peek_document("credentials", read)
+    if not isinstance(cred_id, str) or not cred_id:
+        return False, False
+    repo = config._repo()
+    rows = repo.lookup("credentials", cred_id, id_field="id")
+    revoked = bool(repo.lookup("credential_revoked_ids", cred_id, id_field=None)) or any(
+        status_revoked(c) or c.get("_cloud_revoked") is True for c in rows
+    )
+    return bool(rows), revoked
 
 
 def _stored_view(row: dict, revoked_ids: set) -> dict:
@@ -337,11 +374,11 @@ class CredentialService:
         # v0.4.0: sign through the pluggable Signer seam (default = in-process
         # Ed25519, byte-for-byte identical to v0.3.0). An injected Signer (e.g.
         # KMS) swaps the backend with no change to public method signatures.
-        self._signer = signer or InProcessSigner()
+        self._signer = signer or select_signer(purpose="credentials")
         self._server_did = self._signer.did
         # v0.4.0 (T033/T034): per-service audit emitter + tenant context (side
         # channel; tenant defaults to "default" for v0.3.0 parity).
-        self._emitter = resolve_emitter(emitter, self._signer)
+        self._emitter = resolve_emitter(emitter, signer)
         self._tenant_id = tenant_id
         # Where outsiders fetch this instance's signed revocation list.
         self.status_list_url = status_list_url or config.STATUS_LIST_URL
@@ -448,7 +485,7 @@ class CredentialService:
 
             # Create Ed25519Signature2020 proof (exclude mutable fields)
             proof_payload = {k: v for k, v in credential.items() if k not in self.MUTABLE_FIELDS}
-            signature = self._signer.sign(proof_payload)
+            signature = self._eddsa_signer().sign(proof_payload)
 
             credential["proof"] = {
                 "type": "Ed25519Signature2020",
@@ -460,8 +497,7 @@ class CredentialService:
 
             # Append-only write (issue #108): avoid the O(N) load+copy+rewrite of
             # the whole credential store on every issuance. The on-disk shape is
-            # unchanged. revoke_credential still uses load/save (it mutates an
-            # existing record), so the read-modify-write path is untouched.
+            # unchanged. Revocation replaces the one record (put_by).
             append_credential(credential)
 
             safe_emit(
@@ -543,33 +579,36 @@ class CredentialService:
     def revoke_credential(self, credential_id: str, reason: str = "") -> dict:
         """Revoke a credential."""
         try:
-            data = load_credentials()
-            for cred in data["credentials"]:
-                if cred.get("id") == credential_id and uses_status_list(cred):
-                    return self._revoke_listed(data, cred, reason)
-                if cred.get("id") == credential_id:
-                    cred["credentialStatus"] = {
-                        "id": f"{credential_id}#status",
-                        "type": "RevocationList2021Status",
-                        "revoked": True,
-                        "revocation_reason": reason,
-                        "revoked_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_credentials(data)
-                    safe_emit(
-                        self._emitter,
-                        action="credential.revoke",
-                        target_id=credential_id,
-                        target_collection="credentials",
-                        actor=self._server_did,
-                        tenant_id=self._tenant_id,
-                        after={"id": credential_id, "revoked": True},
-                    )
-                    return {
-                        "revoked": True,
-                        "credential_id": credential_id,
-                        "reason": reason,
-                    }
+            rows = config._repo().lookup("credentials", credential_id, id_field="id")
+            if rows and uses_status_list(rows[0]):
+                return self._revoke_listed(rows[0], reason)
+
+            def revoke(cred):
+                cred["credentialStatus"] = {
+                    "id": f"{credential_id}#status",
+                    "type": "RevocationList2021Status",
+                    "revoked": True,
+                    "revocation_reason": reason,
+                    "revoked_at": datetime.now(timezone.utc).isoformat(),
+                }
+                return cred
+
+            # Compare-and-swap of the one record: a concurrent write cannot undo it.
+            if rows and config.update_record("credentials", credential_id, revoke, id_field="id"):
+                safe_emit(
+                    self._emitter,
+                    action="credential.revoke",
+                    target_id=credential_id,
+                    target_collection="credentials",
+                    actor=self._server_did,
+                    tenant_id=self._tenant_id,
+                    after={"id": credential_id, "revoked": True},
+                )
+                return {
+                    "revoked": True,
+                    "credential_id": credential_id,
+                    "reason": reason,
+                }
             return {"error": f"Credential {credential_id} not found"}
         except Exception as e:
             msg = log_and_format_error(
@@ -662,7 +701,7 @@ class CredentialService:
 
             # Sign the presentation (includes challenge/domain for replay protection)
             proof_payload = {k: v for k, v in vp.items() if k != "proof"}
-            signature = self._signer.sign(proof_payload)
+            signature = self._eddsa_signer().sign(proof_payload)
 
             vp["proof"] = {
                 "type": "Ed25519Signature2020",
@@ -691,6 +730,27 @@ class CredentialService:
         if isinstance(issuer, dict):
             return issuer.get("id", "")
         return issuer or ""
+
+    def _eddsa_signer(self) -> Signer:
+        """The signer, refused loudly unless it is Ed25519. VC 1.1 and
+        presentations are labelled Ed25519Signature2020, so an ES256 signature
+        there would be mislabelled; VC 2.0 uses ecdsa-jcs-2019 for ES256."""
+        if self._signer.alg != "EdDSA":
+            raise ValueError(
+                f"credentials need an EdDSA key here: the configured credentials key is {self._signer.alg}. "
+                "VC 1.1 and presentations are Ed25519Signature2020 only; issue VC 2.0 (ecdsa-jcs-2019 for "
+                "ES256) or configure an Ed25519 key for [keys.credentials].")
+        return self._signer
+
+    def _vc2_suite(self, proof_type: str) -> str:
+        """The VC 2.0 suite for this signer: eddsa-jcs-2022 (the default) becomes
+        ecdsa-jcs-2019 with an ES256 key; a suite that does not fit the key is refused."""
+        alg = self._signer.alg
+        if alg == "ES256" and proof_type in (EDDSA_JCS_2022, ECDSA_JCS_2019):
+            return ECDSA_JCS_2019
+        if alg == "EdDSA" and proof_type != ECDSA_JCS_2019:
+            return proof_type
+        raise ValueError(f"proof type {proof_type!r} does not fit the credentials key ({alg})")
 
     def _verify_proof_bound(self, expected_did: str, proof: dict, payload: dict) -> bool:
         """Verify ``proof.proofValue`` over ``payload`` against ``expected_did``.
@@ -749,6 +809,8 @@ class CredentialService:
                     # Presentations are signed by the server on behalf of the
                     # holder; the server DID is the trust anchor, not the
                     # attacker-controlled verificationMethod.
+                    # Current key only: proof.created is not signed, so it cannot
+                    # select an older key from the history (presentations are short-lived).
                     checks["vp_signature_valid"] = self._verify_proof_bound(
                         self._server_did, proof, proof_payload
                     )
@@ -920,8 +982,9 @@ class CredentialService:
         if errors:
             raise ValueError("not a VC 2.0 data model credential: " + "; ".join(errors))
         vc = _vc()
-        if proof_type == EDDSA_JCS_2022:
-            proof = {"type": "DataIntegrityProof", "cryptosuite": EDDSA_JCS_2022}
+        proof_type = self._vc2_suite(proof_type)
+        if proof_type in DATA_INTEGRITY_SUITES:
+            proof = {"type": "DataIntegrityProof", "cryptosuite": proof_type}
         else:
             proof = {"type": ED25519_SIGNATURE_2020}
         proof.update({
@@ -929,7 +992,7 @@ class CredentialService:
             "verificationMethod": f"{self._server_did}{did_key_fragment(self._server_did)}",
             "proofPurpose": "assertionMethod",
         })
-        if proof_type == EDDSA_JCS_2022:
+        if proof_type in DATA_INTEGRITY_SUITES:
             proof["@context"] = document["@context"]
         data = vc.signing_input(_json(document), _json(proof))
         proof["proofValue"] = vc.encode_proof_value(proof_type, self._signer.sign_bytes(data))
@@ -947,16 +1010,26 @@ class CredentialService:
         taken = set(state["allocated"])
         if len(taken) >= STATUS_LIST_BITS:
             raise RuntimeError("The status list is full")
-        index = secrets.randbelow(STATUS_LIST_BITS)
-        while index in taken:
+        from attestix.storage.repository import ConflictError
+
+        from attestix.storage.repository import CAS_RETRIES
+
+        for _ in range(CAS_RETRIES):
             index = secrets.randbelow(STATUS_LIST_BITS)
-        state["allocated"].append(index)
-        # Every list URL this instance has written into a credential, so changing
-        # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
-        if self.status_list_url not in state.setdefault("urls", []):
-            state["urls"].append(self.status_list_url)
-        save_status_list(state)
-        return index
+            while index in taken:
+                index = secrets.randbelow(STATUS_LIST_BITS)
+            # add_unique: two issuers drawing the same index at once cannot both
+            # get it (one credential's revocation would revoke the other).
+            ops = [["add_unique", "allocated", {"": index}, index]]
+            # Every list URL this instance has written into a credential, so changing
+            # ATTESTIX_STATUS_LIST_URL never strands the credentials issued before.
+            ops.append(["add_unique", "urls", {"": self.status_list_url}, self.status_list_url, True])
+            try:
+                config.apply_ops("status_list", ops)
+                return index
+            except ConflictError:
+                taken.add(index)
+        raise RuntimeError("could not allocate a status list index")
 
     def status_list_urls(self) -> List[str]:
         """The current list URL and every earlier one named by a credential here."""
@@ -1000,9 +1073,16 @@ class CredentialService:
         """
         if proof_type not in VC2_PROOF_TYPES:
             raise ValueError(f"Unsupported proof_type {proof_type!r}")
-        revoked = load_status_list().get("revoked", [])
+        revoked = sorted(set(_revoked_indexes()))
         now = datetime.now(timezone.utc).replace(microsecond=0)
         url = self.status_list_url if url is None else url
+        # The signed list depends only on the revoked set: reuse it until that
+        # changes (any revocation, by any process, changes the key) or it ages.
+        slot = (url, proof_type, valid_for, self._server_did,
+                hashlib.sha256(json.dumps(revoked).encode()).hexdigest())
+        hit = _LIST_CACHE.get(slot)
+        if hit is not None and (now - hit[0]).total_seconds() < min(LIST_CACHE_SECONDS, valid_for.total_seconds() / 2):
+            return deepcopy(hit[1])
         document = {
             "@context": self._context(proof_type),
             "id": url,
@@ -1014,12 +1094,16 @@ class CredentialService:
                 "id": f"{url}#list",
                 "type": "BitstringStatusList",
                 "statusPurpose": "revocation",
-                "encodedList": _vc().encode_status_list(sorted(set(revoked)), STATUS_LIST_BITS),
+                "encodedList": _vc().encode_status_list(revoked, STATUS_LIST_BITS),
             },
         }
-        return self._attach_proof(document, proof_type, now)
+        signed = self._attach_proof(document, proof_type, now)
+        if len(_LIST_CACHE) > 64:
+            _LIST_CACHE.clear()
+        _LIST_CACHE[slot] = (now, signed)
+        return deepcopy(signed)
 
-    def _revoke_listed(self, data: dict, cred: dict, reason: str) -> dict:
+    def _revoke_listed(self, cred: dict, reason: str) -> dict:
         credential_id = cred["id"]
         entry = cred["credentialStatus"]
         # Our own credential (signed by this instance's key) stays revocable
@@ -1027,13 +1111,10 @@ class CredentialService:
         if (entry.get("statusListCredential") != self.status_list_url
                 and self._issuer_did(cred) != self._server_did):
             return {"error": f"Credential {credential_id} is on a list this instance does not keep"}
-        state = load_status_list()
         index = int(entry["statusListIndex"])
-        if index not in state["revoked"]:
-            state["revoked"].append(index)
-            save_status_list(state)
-        data["revoked_ids"] = sorted({*data.get("revoked_ids", []), credential_id})
-        save_credentials(data)
+        # Insert-if-absent: idempotent and safe against a concurrent revocation.
+        config.apply_ops("status_list", [["add_unique", "revoked", {"": index}, index, True]])
+        config.apply_ops("credentials", [["add_unique", "revoked_ids", {"": credential_id}, credential_id, True]])
         safe_emit(
             self._emitter,
             action="credential.revoke",
@@ -1055,15 +1136,19 @@ class CredentialService:
         proof = credential.get("proof")
         try:
             document = did_documents.get(issuer)
-            key = vc.assertion_key(
+            key = _assertion_key(
                 issuer, proof.get("verificationMethod", ""),
                 None if document is None else _json(document),
             )
-            checks["signature_valid"] = vc.verify_proof(_json(credential), key)
+            text = _json(credential)
+            checks["signature_valid"] = vc.verify_proof(text, key)
         except (ValueError, TypeError, AttributeError):
+            text = None
             checks["signature_valid"] = False
         # attestix-core 0.1.1 and older verify such integers ambiguously: refuse here too.
-        checks["integers_in_range"] = _exact_integers(credential)
+        checks["integers_in_range"] = (
+            True if text is not None and not _may_hold_unsafe_integer(text) else _exact_integers(credential)
+        )
         entry = credential.get("credentialStatus")
         if entry is None:
             checks["data_model_valid"] = not _vc2_data_model_errors(credential)
@@ -1097,7 +1182,10 @@ class CredentialService:
                     **(pin or {}),
                 }), int(time.time()))
             except ValueError as e:
-                reason = str(e)
+                # The detail goes to the server log; the caller gets a fixed reason.
+                logger.warning("status list check for %r failed: %s", url, e)
+                reason = ("the status list credential has expired" if "expired" in str(e)
+                          else "the status list could not be checked")
                 checks["status_list_valid"] = False
         if _store_status(cred_id)[1]:
             revoked = True

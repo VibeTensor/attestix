@@ -4,7 +4,7 @@ MCP server for cross-protocol agent identity bridging,
 delegation chains, reputation scoring, EU AI Act compliance,
 and blockchain anchoring.
 
-47 tools across 9 modules:
+53 tools across 10 modules:
   - Identity (8): create, resolve, verify, translate, list, get, revoke, purge (GDPR)
   - Agent Cards (3): parse, generate, discover
   - DID (3): create_did_key, create_did_web, resolve_did
@@ -14,6 +14,7 @@ and blockchain anchoring.
   - Credentials (8): issue, verify, verify_external, revoke, get, list, create_presentation, verify_presentation
   - Provenance (5): record_training_data, record_model_lineage, log_action, get_provenance, get_audit_trail
   - Blockchain (6): anchor_identity, anchor_credential, anchor_audit_batch, verify_anchor, get_anchor_status, estimate_anchor_cost
+  - Policy (5): evaluate_action, record_action_effect, verify_decision_log, verify_delegation_chain, submit_revocation
 """
 
 import asyncio
@@ -46,7 +47,7 @@ mcp._mcp_server.version = __version__
 # Register tool modules
 from attestix.tools import (
     identity_tools, agent_card_tools, did_tools, delegation_tools, reputation_tools,
-    compliance_tools, credential_tools, provenance_tools, blockchain_tools,
+    compliance_tools, credential_tools, provenance_tools, blockchain_tools, policy_tools,
 )
 
 identity_tools.register(mcp)
@@ -58,8 +59,19 @@ compliance_tools.register(mcp)
 credential_tools.register(mcp)
 provenance_tools.register(mcp)
 blockchain_tools.register(mcp)
+policy_tools.register(mcp)
 
-print(f"Attestix MCP server loaded: 48 tools registered", file=sys.stderr)
+# Runtime enforcement: with enforcement on (or a policy file, or
+# ATTESTIX_POLICY_GUARD=1) every tool call passes the pre-action check first.
+from attestix.services.policy_service import guard_from_env  # noqa: E402
+
+_guard = guard_from_env()
+if _guard is not None:
+    from attestix.guard import guard_fastmcp  # noqa: E402
+    print(f"Attestix MCP server: pre-action check on {guard_fastmcp(mcp, _guard)} tools ({_guard.mode})",
+          file=sys.stderr)
+
+print("Attestix MCP server loaded: 53 tools registered", file=sys.stderr)
 
 
 def main():

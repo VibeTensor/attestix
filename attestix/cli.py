@@ -5,6 +5,7 @@ compliance checks, audit trails, credential operations, and system status.
 """
 
 import json
+import os
 import sys
 from importlib.metadata import version as pkg_version, PackageNotFoundError
 from pathlib import Path
@@ -20,7 +21,6 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from attestix.config import (
-    AUDIT_FILE,
     DATA_DIR,
     load_compliance,
     load_credentials,
@@ -70,7 +70,55 @@ def _header(msg):
     click.echo(click.style(msg, fg="cyan", bold=True))
 
 
-@click.group()
+_UNGATED_COMMANDS = {"authz", "chain", "mcp", "guard-proxy", "decisions"}
+
+
+class _GuardedGroup(click.Group):
+    """Runtime enforcement for the CLI: each command passes the pre-action check.
+
+    Off unless enforcement, a policy file or ATTESTIX_POLICY_GUARD=1 is set.
+    Exit 3 means denied, 4 means a person must approve (see attestix authz).
+    """
+
+    @staticmethod
+    def _prints_help(ctx, name, cmd, rest) -> bool:
+        """True only when Click would print help: a --help token that parsing
+        reads as the flag, not as the value of an option or an argument
+        (``init --name --help`` creates an agent named "--help")."""
+        if "--help" not in rest:
+            return False
+        try:
+            sub = cmd.make_context(name, list(rest), parent=ctx, resilient_parsing=True)
+        except click.ClickException:
+            return False  # the command cannot run anyway; gate it like any other
+        values = []
+        for v in [*sub.params.values(), *sub.args]:
+            values.extend(v if isinstance(v, (list, tuple)) else [v])
+        return rest.count("--help") > sum(1 for v in values if v == "--help")
+
+    def resolve_command(self, ctx, args):
+        name, cmd, rest = super().resolve_command(ctx, args)
+        if name in _UNGATED_COMMANDS or ctx.resilient_parsing or self._prints_help(ctx, name, cmd, rest):
+            return name, cmd, rest
+        from attestix.services.policy_service import guard_from_env, guarded_call
+        guard = guard_from_env()
+        if guard is None:
+            return name, cmd, rest
+        decision = guarded_call(guard, os.environ.get("ATTESTIX_GUARD_SUBJECT", "cli-user"), f"cli.{name}",
+                                {"argv": list(rest)}, resource_type="cli",
+                                delegation=os.environ.get("ATTESTIX_GUARD_DELEGATION"))
+        if not decision.allowed:
+            click.echo(json.dumps(decision.response, indent=2), err=True)
+            ctx.exit(4 if decision.outcome == "ask" else 3)
+
+        def effect():
+            failed = sys.exc_info()[0] not in (None, SystemExit, click.exceptions.Exit)
+            guard.after_action(decision, "unknown" if failed else "committed")
+        ctx.call_on_close(effect)
+        return name, cmd, rest
+
+
+@click.group(cls=_GuardedGroup)
 @click.version_option(package_name="attestix")
 def cli():
     """Attestix - Attestation Infrastructure for AI Agents.
@@ -752,6 +800,33 @@ def credential(do_issue, cred_id_to_verify, do_list, cred_id_to_revoke, agent_id
 # attestix status
 # ---------------------------------------------------------------------------
 
+
+@cli.command(name="migrate")
+@click.option("--from", "source", required=True,
+              help="Source storage: a .toml file with a [storage] table, or a URL (file:///dir, "
+                   "sqlite:///path.db, postgres://user@host/db, s3://bucket/prefix, az://container/prefix, "
+                   "gs://bucket/prefix). Only read, never modified.")
+@click.option("--to", "dest", required=True, help="Destination storage, same forms. Must be empty.")
+def migrate_command(source, dest):
+    """Copy every collection and tenant to another storage backend, then verify.
+
+    Checks record digests (sha256 of the RFC 8785 form) in per-tenant order,
+    chain heads, checkpoints and signatures on both sides. Prints a JSON report
+    and exits 1 on any mismatch (2 when a store cannot be opened). Passwords
+    belong in a TOML file as env: references, never on the command line.
+    """
+    from attestix.storage import open_spec
+    from attestix.storage.migrate import migrate
+
+    try:
+        report = migrate(open_spec(source, read_only=True), open_spec(dest))
+    except (ValueError, RuntimeError, OSError) as e:
+        click.echo(click.style(f"Error: {e}", fg="red"), err=True)
+        sys.exit(2)
+    _print_json(report)
+    sys.exit(0 if report["ok"] else 1)
+
+
 @cli.command()
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON (CI/CD).")
 def status(as_json):
@@ -795,12 +870,11 @@ def status(as_json):
     # which silently reported 0 after every `attestix import` because the
     # importer writes to audit.json.
     audit_data: dict = {}
-    if AUDIT_FILE.exists():
-        try:
-            from attestix import config as _config
-            audit_data = _config._repo().load_document("audit")
-        except (ValueError, OSError):
-            audit_data = {}
+    try:
+        from attestix import config as _config
+        audit_data = _config._repo().load_document("audit")
+    except (ValueError, OSError):
+        audit_data = {}
     audit_entries = audit_data.get("events", [])
 
     if as_json:
@@ -1124,6 +1198,470 @@ def export_cmd(output_path, fmt, agent_id, workspace, include_anchors, include_a
     _success(
         f"wrote {result.path}  {result.bytes} bytes  manifest_sha256={result.manifest_sha256}"
     )
+
+
+# --- Delegation v2 chains (keys stay on the client) ------------------------
+
+@cli.group()
+def chain():
+    """Delegation v2: hops signed by each delegator's own key, checked offline."""
+
+
+@chain.command(name="keygen")
+@click.option("--out", "out", required=True, type=click.Path(dir_okay=False), help="Private key file to write (0600 PEM).")
+@click.option("--alg", type=click.Choice(["EdDSA", "ES256"]), default="EdDSA", show_default=True)
+def chain_keygen(out, alg):
+    """Create a principal or agent key; prints its did:key."""
+    from attestix.services import chain_delegation as cd
+    key, did = cd.generate_key(alg)
+    cd.save_key(key, out)
+    click.echo(did)
+
+
+@chain.command(name="delegate")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Delegator's private key.")
+@click.option("--audience", required=True, help="did:key of the agent receiving the grant.")
+@click.option("--capability", "capabilities", multiple=True, required=True, help="Action name, or AuthZEN JSON {\"action\":{\"name\"},\"resource\":{...}}.")
+@click.option("--constraints", default=None, help="Constraint set JSON (max_amount, payees, not_after, purpose, budget).")
+@click.option("--parent", default=None, help="Parent token (omit at the root).")
+@click.option("--ttl", default=3600, type=int, show_default=True, help="Seconds; clamped to the parent's expiry.")
+def chain_delegate(key_file, audience, capabilities, constraints, parent, ttl):
+    """Sign one hop; prints the token."""
+    from attestix.services import chain_delegation as cd
+    caps = [json.loads(c) if c.lstrip().startswith("{") else c for c in capabilities]
+    try:
+        click.echo(cd.delegate(cd.load_key(key_file), audience, caps, parent=parent,
+                               constraints=json.loads(constraints) if constraints else None, ttl_seconds=ttl))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@chain.command(name="revoke")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--jti", required=True, help="jti of the hop to revoke (its children fall with it).")
+def chain_revoke(key_file, jti):
+    """Sign a revocation statement; prints it."""
+    from attestix.services import chain_delegation as cd
+    click.echo(cd.revoke(cd.load_key(key_file), jti))
+
+
+@chain.command(name="verify")
+@click.argument("token")
+@click.option("--trust", "trust_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Verifier trust file ([delegation] root_principals).")
+@click.option("--revocations", "rev_file", default=None, type=click.Path(exists=True, dir_okay=False), help="File of revocation statements, one per line.")
+@click.option("--audience", default=None, help="Agent presenting the token.")
+def chain_verify(token, trust_file, rev_file, audience):
+    """Verify a chain offline with only the trust file; exits 1 if invalid."""
+    from attestix.services import chain_delegation as cd
+    trust = cd.load_trust(trust_file)
+    revs = [ln for ln in Path(rev_file).read_text().split("\n") if ln.strip()] if rev_file else None
+    result = cd.verify_chain(token, trust["root_principals"], revocations=revs, expected_audience=audience)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
+
+
+# --- Pre-action check --------------------------------------------------------
+
+@cli.group()
+def authz():
+    """Pre-action check (AuthZEN): allow, deny or ask before a call runs."""
+
+
+@authz.command(name="evaluate")
+@click.option("--request", "request_file", required=True, type=click.Path(exists=True, dir_okay=False), help="AuthZEN evaluation request JSON.")
+def authz_evaluate(request_file):
+    """Evaluate and record; exit 0 when the call may run (always in record-only mode), else 1 deny, 2 ask."""
+    from attestix.auth.crypto import strict_json_loads
+    from attestix.services.policy_service import PolicyService
+    resp = get_service(PolicyService).evaluate(strict_json_loads(Path(request_file).read_text()))
+    _print_json(resp)
+    sys.exit(0 if resp["decision"] else {"ask": 2}.get(resp["context"].get("outcome"), 1))
+
+
+@authz.command(name="effect")
+@click.argument("evaluation_id")
+@click.option("--effect-token", required=True, help="context.effect_token from `attestix authz evaluate`.")
+@click.option("--outcome", type=click.Choice(["committed", "not_run", "unknown"]), default="committed", show_default=True)
+def authz_effect(evaluation_id, effect_token, outcome):
+    """Record the effect of an allowed call (once)."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).after_action(evaluation_id, outcome, effect_token=effect_token))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="approve")
+@click.option("--key", "key_file", required=True, type=click.Path(exists=True, dir_okay=False), help="Approver's private key.")
+@click.option("--access-request", "ar_file", required=True, type=click.Path(exists=True, dir_okay=False), help="context.access_request JSON from an ask.")
+@click.option("--ttl", default=600, type=int, show_default=True)
+def authz_approve(key_file, ar_file, ttl):
+    """Sign a single-use approval for exactly that call; prints context.approval JSON."""
+    from attestix.services import chain_delegation as cd
+    from attestix.services.policy_service import approve
+    try:
+        _print_json(approve(cd.load_key(key_file), json.loads(Path(ar_file).read_text()), ttl_seconds=ttl))
+    except (ValueError, KeyError) as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@authz.command(name="submit-approval")
+@click.argument("approval_file", type=click.Path(exists=True, dir_okay=False))
+def authz_submit_approval(approval_file):
+    """Store a signed approval so the call it covers runs once when made again."""
+    from attestix.services.policy_service import PolicyService
+    try:
+        _print_json(get_service(PolicyService).add_approval(json.loads(Path(approval_file).read_text())))
+    except ValueError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+# --- Operator view of the decision log ----------------------------------------
+
+def _since(text):
+    import re
+    import time as _t
+    from datetime import datetime as _dt
+    if not text:
+        return 0
+    m = re.fullmatch(r"(\d+)([smhd])", text)
+    if m:
+        return int(_t.time()) - int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    return int(_dt.fromisoformat(text.replace("Z", "+00:00")).timestamp())
+
+
+@cli.group()
+def decisions():
+    """What the pre-action check decided, read from the signed log (not from any agent)."""
+
+
+def _decision_rows(since):
+    from attestix.services.policy_service import PolicyService
+    svc = get_service(PolicyService)
+    rows = [r for r in svc.records() if r.get("kind") == "decision" and r["time"] >= since]
+    return svc, rows
+
+
+@decisions.command(name="tail")
+@click.option("-n", "count", default=20, show_default=True, help="How many decisions.")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+def decisions_tail(count, since):
+    """The latest decisions, one line each."""
+    from datetime import datetime as _dt, timezone as _tz
+    svc, rows = _decision_rows(_since(since))
+    for r in rows[-count:]:
+        req = r.get("request") or {}
+        click.echo(f"{_dt.fromtimestamp(r['time'], _tz.utc):%Y-%m-%dT%H:%M:%SZ}  {r['result'].upper():5}  "
+                   f"{(req.get('action') or {}).get('name')}  agent={(r.get('parties') or {}).get('agent')}  "
+                   f"session={req.get('session')}  reason={r['reason_code']}  decision={r['id']}")
+
+
+@decisions.command(name="summary")
+@click.option("--since", default=None, help="Only after this time: 30m, 2h, 1d or an ISO time.")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+def decisions_summary(since, as_json):
+    """Per session: calls allowed, refused and asked, with every refused call listed.
+
+    Shows what an agent did not tell you: the log is signed and verified here.
+    Exits 1 when the log does not verify.
+    """
+    from collections import defaultdict
+    svc, rows = _decision_rows(_since(since))
+    verdict = svc.verify_log()
+    sessions = defaultdict(lambda: {"agent": None, "allow": 0, "deny": 0, "ask": 0, "replay_refused": 0, "not_run": []})
+    for r in rows:
+        req = r.get("request") or {}
+        s = sessions[req.get("session") or "(no session)"]
+        s["agent"] = (r.get("parties") or {}).get("agent")
+        s[r["result"]] += 1
+        if r["reason_code"] == "approval_used":
+            s["replay_refused"] += 1
+        if r["result"] != "allow":
+            s["not_run"].append({"time": r["time"], "action": (req.get("action") or {}).get("name"),
+                                 "result": r["result"], "reason": r["reason_code"], "decision": r["id"]})
+    out = {"log_valid": verdict["valid"], "log_problem": verdict.get("problem"), "sessions": dict(sessions)}
+    if as_json:
+        _print_json(out)
+    else:
+        click.echo(f"decision log: {'VERIFIED' if verdict['valid'] else 'FAILED ' + str(verdict.get('problem'))}")
+        for sid, s in out["sessions"].items():
+            click.echo(f"session {sid}  agent={s['agent']}  allowed={s['allow']}  refused={s['deny']}  "
+                       f"asked={s['ask']}  replay_refused={s['replay_refused']}")
+            for b in s["not_run"]:
+                click.echo(f"    NOT RUN  {b['action']}  {b['result']}  {b['reason']}  decision={b['decision']}")
+    sys.exit(0 if verdict["valid"] else 1)
+
+
+@cli.command(name="guard-proxy", context_settings={"ignore_unknown_options": True})
+@click.option("--url", default=None, help="Upstream streamable-HTTP MCP endpoint, instead of a command.")
+@click.option("--subject", default=None, help="Agent id the calls are evaluated for (default ATTESTIX_GUARD_SUBJECT).")
+@click.option("--delegation", default=None, help="Delegation v2 chain presented with every call.")
+@click.option("--session", default=None, help="Session id for alerts and `attestix decisions summary`.")
+@click.option("--env", "env_allow", multiple=True,
+              help="Environment variable to pass to the upstream (repeatable); ATTESTIX_ names are refused.")
+@click.argument("command", nargs=-1, type=click.UNPROCESSED)
+def guard_proxy(url, subject, delegation, session, env_allow, command):
+    """MCP Guard: serve an upstream MCP server's tools on stdio, each call checked first.
+
+    attestix guard-proxy -- python my_server.py   |   attestix guard-proxy --url http://host/mcp
+    """
+    import asyncio
+    from attestix.guard import run_proxy
+    if not url and not command:
+        _error("give an upstream command after -- or --url")
+        sys.exit(2)
+    if any(n.upper().startswith("ATTESTIX_") for n in env_allow):
+        _error("--env: Attestix settings and secrets are never passed to the upstream")
+    asyncio.run(run_proxy(list(command) or None, url, subject=subject, delegation=delegation, session=session,
+                          env_allow=env_allow))
+
+
+@authz.command(name="verify-log")
+@click.option("--operator", "operators", multiple=True, help="Trusted operator did:key (default: this instance).")
+def authz_verify_log(operators):
+    """Verify the decision log offline; exits 1 if it fails."""
+    from attestix.services.policy_service import PolicyService
+    result = get_service(PolicyService).verify_log(list(operators) or None)
+    _print_json(result)
+    sys.exit(0 if result["valid"] else 1)
+
+
+# --- keys (docs/keys.md) ---
+
+
+@cli.group()
+def keys():
+    """Signing keys: show, upgrade the key file, rotate, key history."""
+
+
+@keys.command(name="show")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def keys_show(as_json):
+    """The key each purpose signs with (no private material is read out)."""
+    from attestix.signing import PURPOSES, resolve_reference, select_signer
+
+    rows = []
+    for purpose in PURPOSES:
+        ref = resolve_reference(purpose)[0]
+        try:
+            s = select_signer(purpose=purpose)
+            info = s.describe() if hasattr(s, "describe") else {"did": s.did, "alg": s.alg, "provider": "inprocess"}
+            rows.append({"purpose": purpose, "reference": ref, **info})
+        except Exception as e:
+            rows.append({"purpose": purpose, "reference": ref, "error": str(e)})
+    if as_json:
+        _print_json(rows)
+        return
+    for r in rows:
+        click.echo(f"  {r['purpose']:<12} {r['reference']:<28} {r.get('alg', ''):<6} {r.get('did') or r.get('error')}")
+
+
+@keys.command(name="upgrade")
+@click.option("--path", "key_path", default=None, help="Key file (default: the signing key file).")
+def keys_upgrade(key_path):
+    """Rewrite a local key file in the v2 format (Argon2id, random salt).
+
+    The new file must decrypt to the same key before it replaces the old one.
+    Needs ATTESTIX_KEY_PASSWORD (or [keys] password)."""
+    import attestix_core
+    from attestix import config
+    from attestix.signing import _password, _tables
+
+    path = key_path or str(config.SIGNING_KEY_FILE)
+    password = _password(_tables(None)[0])
+    if not password:
+        _error("set ATTESTIX_KEY_PASSWORD (or [keys] password) first")
+    try:
+        with config.data_dir_lock():
+            changed = attestix_core.keys.upgrade_local(path, password)
+    except RuntimeError as e:
+        _error(str(e))
+    _success(f"{path}: upgraded to v2" if changed else f"{path}: already v2, nothing to do")
+
+
+@keys.command(name="rotate")
+@click.option("--purpose", "purposes", multiple=True, help="Purpose(s) to rotate (default: all).")
+@click.option("--to", "new_ref", required=True, help="Provider reference of the new key, e.g. local:/path/new.json.")
+@click.option("--alg", default="EdDSA", type=click.Choice(["EdDSA", "ES256"]), show_default=True,
+              help="Algorithm when a new local key file is created.")
+def keys_rotate(purposes, new_ref, alg):
+    """Rotate to a new key: the history entry is signed by the outgoing and the
+    incoming key. Then point the purpose's configuration at the new reference."""
+    from attestix.signing import PURPOSES, select_signer
+    from attestix.signing import history
+
+    purposes = list(purposes) or list(PURPOSES)
+    try:
+        olds = {p: select_signer(purpose=p) for p in purposes}
+        if len({o.did for o in olds.values()}) != 1:
+            _error("these purposes use different keys now; rotate them one at a time")
+        from attestix.signing import ProviderSigner, _open, resolve_reference
+
+        ref, opts, _ = resolve_reference(None, {"signer": new_ref})
+        new = ProviderSigner(_open(ref, {**opts, "alg": alg}, None, "config"), reference=ref)
+        entry = history.rotate(next(iter(olds.values())), new, purposes)
+    except Exception as e:
+        _error(str(e))
+    _success(f"rotated {', '.join(purposes)} to {entry['did']} ({entry['alg']}) from {entry['valid_from']}")
+    _warn(f"now set the key reference for {', '.join(purposes)} to {new_ref!r} "
+          "(ATTESTIX_SIGNER[_PURPOSE] or [keys.<purpose>] provider)")
+
+
+@keys.command(name="history")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def keys_history(as_json):
+    """The published key history, verified (signatures and chain)."""
+    from attestix.signing import history
+
+    try:
+        rows = history.describe()
+    except history.KeyHistoryError as e:
+        _error(f"key history does not verify: {e}")
+    if as_json:
+        _print_json(rows)
+        return
+    if not rows:
+        click.echo("  no key history yet (one key for every purpose)")
+    for r in rows:
+        click.echo(f"  {r['purpose']:<12} {r['alg']:<6} {r['provider']:<14} {r['valid_from']} -> "
+                   f"{r['valid_to'] or 'now'}  {r['did']}")
+
+
+# ---------------------------------------------------------------------------
+# attestix packs (regulation packs)
+# ---------------------------------------------------------------------------
+
+
+def _conditions(pairs):
+    """Parse NAME=yes|no options into {name: bool}."""
+    out = {}
+    for pair in pairs:
+        name, _, value = pair.partition("=")
+        if value.lower() not in ("yes", "no", "true", "false"):
+            raise click.BadParameter(f"{pair!r}: use NAME=yes or NAME=no", param_hint="--condition")
+        out[name] = value.lower() in ("yes", "true")
+    return out
+
+
+def _load_pack_or_exit(ref, did=(), allow_unsigned=False):
+    from attestix.packs import PackError, load_pack
+
+    try:
+        return load_pack(ref, dids=did, require_signature=not allow_unsigned)
+    except PackError as e:
+        _error(str(e))
+        sys.exit(1)
+
+
+@cli.group()
+def packs():
+    """Regulation packs: map regulations and standards to Attestix evidence."""
+
+
+@packs.command(name="list")
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+def packs_list(as_json):
+    """List the built-in packs (each is signed and checked on load)."""
+    from attestix.packs import builtin_ids
+
+    rows = [_load_pack_or_exit(i).summary() for i in builtin_ids()]
+    if as_json:
+        _print_json(rows)
+        return
+    for r in rows:
+        click.echo(f"  {r['id']:<24} {r['version']:<7} {r['items']:>3} items  {r['binding']:<21} {r['title']}")
+
+
+@packs.command(name="show")
+@click.argument("pack")
+@click.option("--item", "item_id", default=None, help="Show one item.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_show(pack, item_id, did, allow_unsigned):
+    """Show a pack (built-in id or path to a pack file) as JSON."""
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    if item_id:
+        try:
+            _print_json(p.item(item_id))
+        except KeyError:
+            _error(f"no item {item_id!r} in {p.id}")
+            sys.exit(1)
+        return
+    _print_json({**p.summary(), "sources": p.data["sources"], "items": [i["id"] for i in p.items]})
+
+
+@packs.command(name="report")
+@click.argument("pack")
+@click.option("--agent", "agent_id", required=True, help="Agent whose records are checked.")
+@click.option("--role", "roles", multiple=True, help="Your role under the pack (repeatable); default: all roles.")
+@click.option("--risk-class", default=None, help="Risk class; default: from the agent's compliance profile.")
+@click.option("--condition", "conditions", multiple=True, help="NAME=yes|no for a pack condition (repeatable).")
+@click.option("--format", "fmt", type=click.Choice(["json", "markdown"]), default="markdown", show_default=True)
+@click.option("--output", default=None, type=click.Path(dir_okay=False, writable=True), help="Write to a file.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_report(pack, agent_id, roles, risk_class, conditions, fmt, output, did, allow_unsigned):
+    """Gap report: which records support evidence for each pack item.
+
+    The report lists recorded evidence only. It is not a legal assessment.
+    """
+    from attestix.packs import gap_report, report_markdown
+
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    report = gap_report(p, agent_id=agent_id, roles=roles or None, risk_class=risk_class,
+                        conditions=_conditions(conditions))
+    text = json.dumps(report, indent=2) + "\n" if fmt == "json" else report_markdown(report)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+        _success(f"wrote {output}")
+    else:
+        click.echo(text, nl=False)
+
+
+@packs.command(name="verify")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--did", multiple=True, help="Trusted signer DID (repeatable); the release key is always trusted.")
+def packs_verify(path, did):
+    """Validate a pack file and check its .sig signature."""
+    p = _load_pack_or_exit(path, did)
+    _success(f"{p.id} {p.version}: valid, signed by {p.signed_by}, sha256 {p.digest}")
+
+
+@packs.command(name="sign")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+def packs_sign(path):
+    """Sign a pack file with this instance's key (writes PATH.sig)."""
+    from attestix.packs import PackError, sign_pack
+    from attestix.signing import InProcessSigner
+
+    signer = InProcessSigner()
+    try:
+        out = sign_pack(Path(path), signer)
+    except PackError as e:
+        _error(str(e))
+        sys.exit(1)
+    _success(f"wrote {out}; verify with: attestix packs verify {path} --did {signer.did}")
+
+
+@packs.command(name="oscal")
+@click.argument("pack")
+@click.option("--output", "output_dir", required=True, type=click.Path(file_okay=False), help="Directory for the OSCAL files.")
+@click.option("--did", multiple=True, help="Extra trusted signer DID (repeatable).")
+@click.option("--allow-unsigned", is_flag=True, help="Load a pack file that has no .sig file.")
+def packs_oscal(pack, output_dir, did, allow_unsigned):
+    """Write the pack as an OSCAL 1.2 catalog plus one profile per role."""
+    from attestix.packs import to_oscal
+
+    p = _load_pack_or_exit(pack, did, allow_unsigned)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, doc in to_oscal(p).items():
+        (out / name).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        click.echo(f"  wrote {out / name}")
 
 
 if __name__ == "__main__":

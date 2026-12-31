@@ -71,16 +71,22 @@ nav:
       - Integration Guide: integration-guide.md
       - Architecture: architecture.md
       - Threat Model: threat-model.md
+      - Pre-action Check: pre-action-check.md
+      - Delegation v2: delegation-v2.md
+      - Roles: roles.md
   - Reference:
       - API Reference: api-reference.md
       - Concepts: concepts.md
       - Configuration: configuration.md
+      - Storage: storage.md
+      - ERC-4337 anchoring: anchoring-erc4337.md
       - FAQ: faq.md
   - Project:
       - Research Paper: research.md
       - Roadmap: roadmap.md
       - Changelog: changelog.md
       - Upgrading to 0.6.0: migration-0.6.0.md
+      - Upgrading to 0.7.0: migration-0.7.0.md
       - Contributing: contributing.md
       - Releasing: releasing.md
 

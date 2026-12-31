@@ -1,4 +1,5 @@
-//! Signed log checkpoints and DSSE envelopes, verified with Ed25519.
+//! Signed log checkpoints and DSSE envelopes, verified with Ed25519 or ECDSA P-256
+//! (the key's length names the algorithm, see `sig`).
 //!
 //! A checkpoint is the signed tree head of one log: its id, entry count, RFC 9162
 //! root and time. It is signed by the Attestix Signer over the Attestix canonical
@@ -9,6 +10,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use crate::merkle::{leaf_hashes, root_of};
 
@@ -56,12 +59,27 @@ impl Status {
     }
 }
 
+/// Policy-checked Ed25519 keys by their 32 encoded bytes. Decompression and
+/// the policy checks are pure functions of those bytes (about 9 us of a 51 us
+/// check); only keys that passed them are kept, and `verify_strict` still runs
+/// its signature checks on every call. Cleared when full, so it never grows
+/// past `KEY_CACHE_MAX`.
+static KEYS: Mutex<Option<HashMap<[u8; 32], VerifyingKey>>> = Mutex::new(None);
+const KEY_CACHE_MAX: usize = 1024;
+
 /// An Ed25519 public key from untrusted bytes: 32 bytes, a canonical point
 /// encoding and not small-order (spec/verify/ed25519-policy rule 1).
 pub fn ed25519_public_key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     let bytes: [u8; 32] = public_key
         .try_into()
         .map_err(|_| "public key must be 32 bytes".to_string())?;
+    if let Some(vk) = KEYS
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(&bytes).copied()))
+    {
+        return Ok(vk);
+    }
     let key = VerifyingKey::from_bytes(&bytes).map_err(|e| format!("bad public key: {e}"))?;
     if key.is_weak() {
         return Err("bad public key: small-order".into());
@@ -69,10 +87,21 @@ pub fn ed25519_public_key(public_key: &[u8]) -> Result<VerifyingKey, String> {
     if key.to_edwards().compress().to_bytes() != bytes {
         return Err("bad public key: not canonically encoded".into());
     }
+    if let Ok(mut guard) = KEYS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= KEY_CACHE_MAX {
+            map.clear();
+        }
+        map.insert(bytes, key);
+    }
     Ok(key)
 }
 
 pub(crate) fn verify_sig(public_key: &[u8], message: &[u8], sig: &[u8]) -> Result<bool, String> {
+    match crate::sig::alg_of_key(public_key) {
+        Some(crate::sig::EDDSA) | None => {}
+        Some(alg) => return Ok(crate::sig::verify(alg, public_key, message, sig)),
+    }
     let vk = ed25519_public_key(public_key)?;
     let Ok(sig) = Signature::from_slice(sig) else {
         return Ok(false);
@@ -289,6 +318,62 @@ mod tests {
 
     fn log(n: u8) -> Vec<Vec<u8>> {
         (0..n).map(|i| vec![i; 32]).collect()
+    }
+
+    #[test]
+    fn p256_checkpoint_and_dsse_verify() {
+        use p256::ecdsa::signature::Signer as _;
+        let sk = p256::ecdsa::SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap();
+        let pk = sk.verifying_key().to_sec1_point(true).as_bytes().to_vec();
+        let sign = |m: &[u8]| {
+            let s: p256::ecdsa::Signature = sk.sign(m);
+            s.normalize_s().to_bytes().to_vec()
+        };
+        let leaves = log(3);
+        let mut cp = parse_checkpoint(&checkpoint(&signing_key(), "l", &leaves)).unwrap();
+        cp.signature = URL_SAFE.encode(sign(&signed_body(&cp).unwrap()));
+        let text = serde_json::json!({
+            "type": cp.kind, "log_id": cp.log_id, "tree_size": cp.tree_size, "root_hash": cp.root_hash,
+            "timestamp": cp.timestamp, "signer": cp.signer, "signature": cp.signature,
+        })
+        .to_string();
+        assert_eq!(check_log(&text, &pk, "l", &leaves).0, Status::Verified);
+        assert!(checkpoint_head(&text, &pk).is_ok());
+        let payload = b"{}";
+        let env = serde_json::json!({"payloadType": "t", "payload": STANDARD.encode(payload),
+            "signatures": [{"sig": STANDARD.encode(sign(&pae("t", payload)))}]})
+        .to_string();
+        assert!(dsse_verify(&env, &pk).is_ok());
+        assert!(dsse_verify(&env, &signing_key().verifying_key().to_bytes()).is_err());
+    }
+
+    #[test]
+    fn cached_key_still_checks_every_signature() {
+        let sk = signing_key();
+        let pk = sk.verifying_key().to_bytes();
+        let good = sk.sign(b"m").to_bytes();
+        for _ in 0..3 {
+            assert!(verify_sig(&pk, b"m", &good).unwrap());
+            assert!(!verify_sig(&pk, b"n", &good).unwrap());
+        }
+        let mut other = pk;
+        other[0] ^= 1;
+        assert!(!verify_sig(&other, b"m", &good).unwrap_or(false));
+        // Small-order key (the identity point): refused by verify_strict, cached or not.
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        for _ in 0..2 {
+            assert!(!verify_sig(&weak, b"m", &good).unwrap_or(false));
+        }
+        // Never grows past its bound.
+        for i in 0..(KEY_CACHE_MAX + 5) {
+            let mut seed = [7u8; 32];
+            seed[0] = (i % 256) as u8;
+            seed[1] = (i / 256) as u8;
+            let k = SigningKey::from_bytes(&seed);
+            let _ = verify_sig(&k.verifying_key().to_bytes(), b"m", &good);
+        }
+        assert!(KEYS.lock().unwrap().as_ref().unwrap().len() <= KEY_CACHE_MAX);
     }
 
     #[test]

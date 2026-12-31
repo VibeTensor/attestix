@@ -2,13 +2,17 @@
 //! maturin with `--features python` and imported as `attestix_core`.
 
 pub mod canonical;
+pub mod chain;
+pub mod decision;
 pub mod merkle;
 pub mod privacy;
+pub mod sig;
+pub mod strict;
 pub mod verify;
 
 #[cfg(feature = "python")]
 pub mod python {
-    use crate::{canonical, merkle, privacy, verify};
+    use crate::{canonical, chain, decision, merkle, privacy, verify};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
@@ -314,6 +318,133 @@ pub mod python {
         canonical::ed25519_verify(public_key, message, signature)
     }
 
+    fn revs(r: &Option<Vec<String>>) -> Option<&[String]> {
+        r.as_deref()
+    }
+
+    /// Offline verification of a delegation v2 chain; returns the result as
+    /// JSON text (see `chain.rs`). `revocations=None` means not requested.
+    #[pyfunction]
+    #[pyo3(signature = (token, roots, revocations, now, expected_audience=None))]
+    fn chain_verify(
+        token: &str,
+        roots: Vec<String>,
+        revocations: Option<Vec<String>>,
+        now: i64,
+        expected_audience: Option<String>,
+    ) -> String {
+        chain::verify_json(
+            token,
+            &roots,
+            revs(&revocations),
+            now,
+            expected_audience.as_deref(),
+        )
+        .to_string()
+    }
+
+    /// `chain_verify` plus the check of a structured call against every hop's
+    /// constraint set; the result's `call.budgets` must be charged by the caller.
+    #[pyfunction]
+    #[pyo3(signature = (token, roots, revocations, now, expected_audience, request_json, call_json))]
+    fn chain_check_call(
+        token: &str,
+        roots: Vec<String>,
+        revocations: Option<Vec<String>>,
+        now: i64,
+        expected_audience: Option<String>,
+        request_json: &str,
+        call_json: &str,
+    ) -> String {
+        chain::check_call_json(
+            token,
+            &roots,
+            revs(&revocations),
+            now,
+            expected_audience.as_deref(),
+            request_json,
+            call_json,
+        )
+        .to_string()
+    }
+
+    /// None when `child_json` narrows `parent_json` (either may be None), else
+    /// (reason_code, reason). Also refuses a malformed or unknown member.
+    #[pyfunction]
+    fn cst_problem(
+        parent_json: Option<&str>,
+        child_json: Option<&str>,
+    ) -> Option<(String, String)> {
+        let read = |t: Option<&str>| -> Result<
+            Option<serde_json::Map<String, serde_json::Value>>,
+            (&'static str, String),
+        > {
+            match t {
+                None => Ok(None),
+                Some(t) => {
+                    let v = crate::strict::parse(t.as_bytes(), 64 * 1024, 4, false)
+                        .map_err(|e| ("malformed", e))?;
+                    chain::constraints(&v).map(Some)
+                }
+            }
+        };
+        let res = read(parent_json)
+            .and_then(|p| read(child_json).map(|c| (p, c)))
+            .and_then(|(p, c)| chain::narrows(p.as_ref(), c.as_ref()));
+        res.err().map(|(c, r)| (c.to_string(), r))
+    }
+
+    /// "sha256:<hex>" of the RFC 8785 bytes of JSON text; refuses repeated
+    /// keys and integers outside I-JSON.
+    #[pyfunction]
+    fn jcs_digest(json_text: &str) -> PyResult<String> {
+        decision::digest(json_text.as_bytes()).map_err(PyValueError::new_err)
+    }
+
+    #[pyfunction]
+    fn decision_signing_bytes<'py>(
+        py: Python<'py>,
+        record_json: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let b = decision::signing_bytes(record_json.as_bytes()).map_err(PyValueError::new_err)?;
+        Ok(PyBytes::new(py, &b))
+    }
+
+    #[pyfunction]
+    fn decision_record_hash(record_json: &str) -> PyResult<String> {
+        decision::record_hash(record_json.as_bytes()).map_err(PyValueError::new_err)
+    }
+
+    /// Verifies a decision log (JSON Lines); returns the result as JSON text.
+    #[pyfunction]
+    fn decision_log_verify(text: &str, operators: Vec<String>) -> String {
+        decision::verify_log(text, &operators).to_string()
+    }
+
+    /// Verifies an approval grant against the call binding; JSON text result.
+    #[pyfunction]
+    fn approval_verify(
+        token: &str,
+        approvers: Vec<String>,
+        binding_json: &str,
+        now: i64,
+    ) -> String {
+        decision::verify_approval(token, &approvers, binding_json, now).to_string()
+    }
+
+    /// Verify a raw signature under a JOSE algorithm name ("EdDSA" or "ES256");
+    /// the key must belong to that algorithm. False for malformed input.
+    #[pyfunction]
+    fn verify_signature(alg: &str, public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+        crate::sig::verify(alg, public_key, message, signature)
+    }
+
+    /// The JOSE algorithm a raw public key belongs to, or None.
+    #[pyfunction]
+    fn key_alg(public_key: &[u8]) -> Option<&'static str> {
+        crate::sig::alg_of_key(public_key)
+    }
+
     /// Adds this crate's functions to `m` (the `attestix_core` wheel calls it).
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("CHECKPOINT_TYPE", verify::CHECKPOINT_TYPE)?;
@@ -335,6 +466,16 @@ pub mod python {
         m.add_function(wrap_pyfunction!(dsse_verify, m)?)?;
         m.add_function(wrap_pyfunction!(canonical_json, m)?)?;
         m.add_function(wrap_pyfunction!(ed25519_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(chain_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(chain_check_call, m)?)?;
+        m.add_function(wrap_pyfunction!(cst_problem, m)?)?;
+        m.add_function(wrap_pyfunction!(jcs_digest, m)?)?;
+        m.add_function(wrap_pyfunction!(decision_signing_bytes, m)?)?;
+        m.add_function(wrap_pyfunction!(decision_record_hash, m)?)?;
+        m.add_function(wrap_pyfunction!(decision_log_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(approval_verify, m)?)?;
+        m.add_function(wrap_pyfunction!(verify_signature, m)?)?;
+        m.add_function(wrap_pyfunction!(key_alg, m)?)?;
         Ok(())
     }
 }

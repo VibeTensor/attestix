@@ -166,6 +166,8 @@ Verify a delegation JWT: signature, expiry, revocation, and structure.
 | `token` | string | Yes | - | JWT delegation token |
 | `expected_audience` | string | No | `""` | Agent presenting the token. Set it whenever it is known: anyone with a copy can present a token. The result reports `audience_checked`. |
 
+Since 0.7.0 a chain with a token this server's store has no record of (revocation status `unknown`) is refused with `reason_code` `revocation_status_indeterminate`: whether it was revoked cannot be known here. The same holds for the REST route `POST /v1/delegations/verify` and the Python API (`verify_delegation(..., on_unknown_revocation=...)`, `receiver_checks.check_chain`). Opt out only for offline or legacy deployments whose tokens come from another store: `on_unknown_revocation="accept"` in Python, or `ATTESTIX_ON_UNKNOWN_REVOCATION=accept` for the MCP tool and the REST route (an explicit argument wins). With `accept` the result still reports `chain_revocation_status` `unknown`.
+
 ### `list_delegations`
 
 | Parameter | Type | Required | Default | Description |

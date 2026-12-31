@@ -2,7 +2,8 @@
 //!
 //! - RFC 8785 JSON Canonicalization Scheme (JCS).
 //! - Proofs over a whole credential minus `proof`, so `credentialStatus` is signed:
-//!   `DataIntegrityProof` with `eddsa-jcs-2022` (W3C), and `Ed25519Signature2020`
+//!   `DataIntegrityProof` with `eddsa-jcs-2022` or, for P-256 keys, `ecdsa-jcs-2019`
+//!   (W3C vc-di-eddsa, vc-di-ecdsa), and `Ed25519Signature2020`
 //!   in the JCS form Attestix and KYA-OS use (signature over JCS of the document
 //!   minus `proof`, base64url `proofValue`; not the URDNA2015 form of the CCG suite).
 //! - W3C Bitstring Status List v1.0 (and StatusList2021) encode, decode and check.
@@ -18,12 +19,16 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::Mutex;
 
 pub const ED25519_SIGNATURE_2020: &str = "Ed25519Signature2020";
 pub const DATA_INTEGRITY_PROOF: &str = "DataIntegrityProof";
 pub const EDDSA_JCS_2022: &str = "eddsa-jcs-2022";
+pub const ECDSA_JCS_2019: &str = "ecdsa-jcs-2019";
 const ED25519_MULTICODEC: [u8; 2] = [0xed, 0x01];
+const P256_MULTICODEC: [u8; 2] = [0x80, 0x24];
 /// W3C Bitstring Status List minimum: 131,072 entries (16 KiB).
 pub const MIN_LIST_BITS: u64 = 131_072;
 /// Largest list read once inflated, so a gzip bomb cannot allocate more.
@@ -36,12 +41,19 @@ pub type Result<T> = std::result::Result<T, String>;
 pub enum Suite {
     Ed25519Signature2020,
     EddsaJcs2022,
+    /// vc-di-ecdsa with P-256: same hash data as eddsa-jcs-2022, ES256 over it.
+    EcdsaJcs2019,
 }
 
 // ---------------------------------------------------------------- JCS
 
 pub fn canonicalize(value: &Value) -> Result<Vec<u8>> {
     serde_json_canonicalizer::to_vec(value).map_err(|e| format!("cannot canonicalize: {e}"))
+}
+
+/// JCS of an object without first copying it into a `Value`.
+fn canonicalize_map(map: &Map<String, Value>) -> Result<Vec<u8>> {
+    serde_json_canonicalizer::to_vec(map).map_err(|e| format!("cannot canonicalize: {e}"))
 }
 
 pub fn parse(text: &str) -> Result<Value> {
@@ -57,6 +69,7 @@ pub fn suite(proof: &Map<String, Value>) -> Result<Suite> {
     ) {
         (Some(ED25519_SIGNATURE_2020), _) => Ok(Suite::Ed25519Signature2020),
         (Some(DATA_INTEGRITY_PROOF), Some(EDDSA_JCS_2022)) => Ok(Suite::EddsaJcs2022),
+        (Some(DATA_INTEGRITY_PROOF), Some(ECDSA_JCS_2019)) => Ok(Suite::EcdsaJcs2019),
         _ => Err("unsupported proof type or cryptosuite".into()),
     }
 }
@@ -83,16 +96,17 @@ fn exact_integers(value: &Value) -> bool {
     }
 }
 
-/// The bytes an Ed25519 key signs: `document` has no `proof`, `proof` no `proofValue`.
+/// The bytes the key signs: `document` has no `proof`, `proof` no `proofValue`.
+/// For the Data Integrity suites: SHA-256(JCS(proof config)) || SHA-256(JCS(document)).
 pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) -> Result<Vec<u8>> {
     if !document.values().chain(proof.values()).all(exact_integers) {
         return Err("integer outside the I-JSON range +/-(2^53-1)".into());
     }
-    let doc = canonicalize(&Value::Object(document.clone()))?;
+    let doc = canonicalize_map(document)?;
     match suite(proof)? {
         Suite::Ed25519Signature2020 => Ok(doc),
-        Suite::EddsaJcs2022 => {
-            // vc-di-eddsa 3.3.2: the proof's @context must lead the document's.
+        Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => {
+            // vc-di-eddsa 3.3.2 (vc-di-ecdsa the same): the proof's @context must lead the document's.
             if let Some(ctx) = proof.get("@context") {
                 let ours = as_list(ctx);
                 let theirs = document.get("@context").map(as_list).unwrap_or_default();
@@ -100,7 +114,7 @@ pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) 
                     return Err("proof @context does not lead the document @context".into());
                 }
             }
-            let mut out = Sha256::digest(canonicalize(&Value::Object(proof.clone()))?).to_vec();
+            let mut out = Sha256::digest(canonicalize_map(proof)?).to_vec();
             out.extend_from_slice(&Sha256::digest(&doc));
             Ok(out)
         }
@@ -110,7 +124,9 @@ pub fn signing_input(document: &Map<String, Value>, proof: &Map<String, Value>) 
 pub fn encode_proof_value(suite: Suite, signature: &[u8]) -> String {
     match suite {
         Suite::Ed25519Signature2020 => URL_SAFE_NO_PAD.encode(signature),
-        Suite::EddsaJcs2022 => format!("z{}", bs58::encode(signature).into_string()),
+        Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => {
+            format!("z{}", bs58::encode(signature).into_string())
+        }
     }
 }
 
@@ -120,7 +136,7 @@ fn decode_proof_value(suite: Suite, value: &str) -> Result<[u8; 64]> {
         Suite::Ed25519Signature2020 => URL_SAFE_NO_PAD
             .decode(value.strip_suffix("==").unwrap_or(value))
             .map_err(|_| "proofValue is not base64url".to_string())?,
-        Suite::EddsaJcs2022 => {
+        Suite::EddsaJcs2022 | Suite::EcdsaJcs2019 => {
             let digits = value
                 .strip_prefix('z')
                 .ok_or("proofValue is not multibase base58btc")?;
@@ -140,10 +156,9 @@ pub fn unsecure(document: &Value) -> Result<(Map<String, Value>, Map<String, Val
         .ok_or("document is not an object")?
         .clone();
     let proof = doc.remove("proof").ok_or("document has no proof")?;
-    let mut proof = proof
-        .as_object()
-        .ok_or("proof is not a single object")?
-        .clone();
+    let Value::Object(mut proof) = proof else {
+        return Err("proof is not a single object".into());
+    };
     let value = proof
         .remove("proofValue")
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -151,17 +166,60 @@ pub fn unsecure(document: &Value) -> Result<(Map<String, Value>, Map<String, Val
     Ok((doc, proof, value))
 }
 
-/// Verify the one `assertionMethod` proof on `document` with `public_key`.
-pub fn verify_proof(document: &Value, public_key: &[u8; 32]) -> Result<()> {
+/// Decompressed keys by their encoded bytes: decompression is a pure function of
+/// them, only keys that decompressed are kept, and `verify_strict` still checks
+/// weak keys and the signature on every call. Cleared when full.
+static KEYS: Mutex<Option<HashMap<[u8; 32], VerifyingKey>>> = Mutex::new(None);
+const KEY_CACHE_MAX: usize = 1024;
+
+fn verifying_key(public_key: &[u8; 32]) -> Result<VerifyingKey> {
+    if let Some(vk) = KEYS
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(public_key).copied()))
+    {
+        return Ok(vk);
+    }
+    let vk = VerifyingKey::from_bytes(public_key)
+        .map_err(|_| "not an Ed25519 public key".to_string())?;
+    if let Ok(mut guard) = KEYS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= KEY_CACHE_MAX {
+            map.clear();
+        }
+        map.insert(*public_key, vk);
+    }
+    Ok(vk)
+}
+
+/// Verify the one `assertionMethod` proof on `document` with `public_key`:
+/// 32 bytes (Ed25519) for the EdDSA suites, SEC1 P-256 for ecdsa-jcs-2019. A
+/// suite never verifies under the other algorithm's key.
+pub fn verify_proof(document: &Value, public_key: &[u8]) -> Result<()> {
     let (doc, proof, value) = unsecure(document)?;
     if proof.get("proofPurpose").and_then(Value::as_str) != Some("assertionMethod") {
         return Err("proofPurpose is not assertionMethod".into());
     }
     let suite = suite(&proof)?;
-    let signature = Signature::from_bytes(&decode_proof_value(suite, &value)?);
-    let key = VerifyingKey::from_bytes(public_key)
+    let raw = decode_proof_value(suite, &value)?;
+    let data = signing_input(&doc, &proof)?;
+    if suite == Suite::EcdsaJcs2019 {
+        use p256::ecdsa::signature::Verifier;
+        let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
+            .map_err(|_| "ecdsa-jcs-2019 needs a P-256 public key".to_string())?;
+        let sig = p256::ecdsa::Signature::from_slice(&raw)
+            .map_err(|_| "bad ECDSA signature".to_string())?;
+        // vc-di-ecdsa does not require low-S, so both encodings of a signature verify here.
+        return key
+            .verify(&data, &sig)
+            .map_err(|_| "signature does not verify".to_string());
+    }
+    let public_key: &[u8; 32] = public_key
+        .try_into()
         .map_err(|_| "not an Ed25519 public key".to_string())?;
-    key.verify_strict(&signing_input(&doc, &proof)?, &signature)
+    let signature = Signature::from_bytes(&raw);
+    let key = verifying_key(public_key)?;
+    key.verify_strict(&data, &signature)
         .map_err(|_| "signature does not verify".to_string())
 }
 
@@ -201,6 +259,36 @@ pub fn did_key_public_key(did: &str) -> Result<[u8; 32]> {
     multibase_ed25519(did.strip_prefix("did:key:").ok_or("not a did:key")?)
 }
 
+/// An Ed25519 (32 bytes) or P-256 (33 bytes, compressed) multikey.
+fn multibase_key(value: &str) -> Result<Vec<u8>> {
+    if let Ok(k) = multibase_ed25519(value) {
+        return Ok(k.to_vec());
+    }
+    let raw = bs58::decode(
+        value
+            .strip_prefix('z')
+            .ok_or("key is not multibase base58btc")?,
+    )
+    .into_vec()
+    .map_err(|_| "key is not base58btc".to_string())?;
+    let key = raw
+        .strip_prefix(&P256_MULTICODEC)
+        .ok_or("key is neither an Ed25519 nor a P-256 multikey")?;
+    p256::ecdsa::VerifyingKey::from_sec1_bytes(key).map_err(|_| "not a P-256 key".to_string())?;
+    Ok(key.to_vec())
+}
+
+fn did_key_any(did: &str) -> Result<Vec<u8>> {
+    multibase_key(did.strip_prefix("did:key:").ok_or("not a did:key")?)
+}
+
+/// [`assertion_key_any`] for Ed25519 only (the 0.6 API).
+pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> Result<[u8; 32]> {
+    assertion_key_any(did, method, did_document)?
+        .try_into()
+        .map_err(|_| "key is not an Ed25519 key".to_string())
+}
+
 fn issuer_id(value: Option<&Value>) -> Option<&str> {
     match value? {
         Value::String(s) => Some(s),
@@ -214,12 +302,12 @@ fn issuer_id(value: Option<&Value>) -> Option<&str> {
 /// With no DID document only a did:key resolves, and `method` must be its own key id.
 /// With one, the document must be `did`'s, define `method` exactly once under
 /// `did`'s control, and list it under `assertionMethod`.
-pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> Result<[u8; 32]> {
+pub fn assertion_key_any(did: &str, method: &str, did_document: Option<&Value>) -> Result<Vec<u8>> {
     if method.split('#').next() != Some(did) {
         return Err("verificationMethod is not the issuer's".into());
     }
     let Some(document) = did_document else {
-        let key = did_key_public_key(did)?;
+        let key = did_key_any(did)?;
         let fragment = did.strip_prefix("did:key:").unwrap_or_default();
         if method != format!("{did}#{fragment}") {
             return Err("verificationMethod is not the did:key's own key".into());
@@ -252,31 +340,49 @@ pub fn assertion_key(did: &str, method: &str, did_document: Option<&Value>) -> R
         return Err("verificationMethod is not an assertionMethod".into());
     }
     let key = if let Some(jwk) = vm.get("publicKeyJwk") {
-        if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
-            || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
+        let b64 = |name: &str| -> Result<Vec<u8>> {
+            URL_SAFE_NO_PAD
+                .decode(
+                    jwk.get(name)
+                        .and_then(Value::as_str)
+                        .ok_or(format!("publicKeyJwk has no {name}"))?,
+                )
+                .map_err(|_| format!("publicKeyJwk {name} is not base64url"))
+        };
+        if jwk.get("kty").and_then(Value::as_str) == Some("EC")
+            && jwk.get("crv").and_then(Value::as_str) == Some("P-256")
         {
-            return Err("publicKeyJwk is not Ed25519".into());
+            let point = [vec![4u8], b64("x")?, b64("y")?].concat();
+            let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&point)
+                .map_err(|_| "publicKeyJwk is not a P-256 point".to_string())?;
+            vk.to_sec1_point(true).as_bytes().to_vec()
+        } else {
+            if jwk.get("kty").and_then(Value::as_str) != Some("OKP")
+                || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
+            {
+                return Err("publicKeyJwk is neither Ed25519 nor P-256".into());
+            }
+            let x = jwk
+                .get("x")
+                .and_then(Value::as_str)
+                .ok_or("publicKeyJwk has no x")?;
+            let raw = URL_SAFE_NO_PAD
+                .decode(x)
+                .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
+            let raw: [u8; 32] = raw
+                .try_into()
+                .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?;
+            ed25519_public_key(raw)?.to_vec()
         }
-        let x = jwk
-            .get("x")
-            .and_then(Value::as_str)
-            .ok_or("publicKeyJwk has no x")?;
-        let raw = URL_SAFE_NO_PAD
-            .decode(x)
-            .map_err(|_| "publicKeyJwk x is not base64url".to_string())?;
-        ed25519_public_key(
-            raw.try_into()
-                .map_err(|_| "publicKeyJwk x is not 32 bytes".to_string())?,
-        )?
     } else {
-        multibase_ed25519(
+        multibase_key(
             vm.get("publicKeyMultibase")
                 .and_then(Value::as_str)
                 .ok_or("no public key")?,
         )?
     };
     // A document cannot give a did:key another key than the one its name encodes.
-    if did.starts_with("did:key:") && did_key_public_key(did)? != key {
+    if did.starts_with("did:key:") && did_key_any(did)? != key {
         return Err("DID document key differs from the did:key".into());
     }
     Ok(key)
@@ -555,7 +661,7 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
         .ok_or("status list has no verificationMethod")?;
     verify_proof(
         list_value,
-        &assertion_key(signer, method, documents.get(signer))?,
+        &assertion_key_any(signer, method, documents.get(signer))?,
     )
     .map_err(|e| format!("status list proof: {e}"))?;
     within_window(list, now)?;
@@ -575,7 +681,10 @@ pub fn check_status(input: &Value, now: DateTime<Utc>) -> Result<bool> {
 
 #[cfg(feature = "python")]
 pub mod python {
-    use super::{parse, DateTime, Suite, ED25519_SIGNATURE_2020, EDDSA_JCS_2022, MIN_LIST_BITS};
+    use super::{
+        parse, DateTime, Suite, ECDSA_JCS_2019, ED25519_SIGNATURE_2020, EDDSA_JCS_2022,
+        MIN_LIST_BITS,
+    };
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
@@ -588,14 +697,9 @@ pub mod python {
         match name {
             ED25519_SIGNATURE_2020 => Ok(Suite::Ed25519Signature2020),
             EDDSA_JCS_2022 => Ok(Suite::EddsaJcs2022),
+            ECDSA_JCS_2019 => Ok(Suite::EcdsaJcs2019),
             _ => Err(err(format!("unknown proof suite {name}"))),
         }
-    }
-
-    fn key32(public_key: &[u8]) -> PyResult<[u8; 32]> {
-        public_key
-            .try_into()
-            .map_err(|_| err("public key is not 32 bytes".into()))
     }
 
     /// RFC 8785 canonical bytes of a JSON text.
@@ -634,13 +738,19 @@ pub mod python {
     /// True when the document's proof verifies with `public_key`; never raises on a bad proof.
     #[pyfunction]
     fn verify_proof(document_json: &str, public_key: &[u8]) -> PyResult<bool> {
-        let key = key32(public_key)?;
+        if public_key.len() != 32 && p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).is_err()
+        {
+            return Err(err(
+                "public key is neither 32 bytes (Ed25519) nor P-256".into()
+            ));
+        }
         Ok(parse(document_json)
-            .and_then(|d| super::verify_proof(&d, &key))
+            .and_then(|d| super::verify_proof(&d, public_key))
             .is_ok())
     }
 
-    /// The 32-byte key `did` uses for `method` under assertionMethod; ValueError if none.
+    /// The key `did` uses for `method` under assertionMethod (32-byte Ed25519 or
+    /// 33-byte P-256); ValueError if none.
     #[pyfunction]
     #[pyo3(signature = (did, method, did_document_json=None))]
     fn assertion_key<'py>(
@@ -652,7 +762,7 @@ pub mod python {
         let doc = did_document_json.map(parse).transpose().map_err(err)?;
         Ok(PyBytes::new(
             py,
-            &super::assertion_key(did, method, doc.as_ref()).map_err(err)?,
+            &super::assertion_key_any(did, method, doc.as_ref()).map_err(err)?,
         ))
     }
 

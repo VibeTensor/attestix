@@ -234,10 +234,12 @@ class TestArticle43AnnexIIIDifferentiation:
         assert "error" in result
         assert "biometric_identification_law_enforcement" in result["error"]
 
-    def test_exception_financial_fraud_blocks_self_assessment(
+    def test_financial_fraud_flag_warns_instead_of_forcing_a_notified_body(
         self, compliance_service, sample_agent_id
     ):
-        """Exception: financial fraud detection still requires third-party."""
+        """Corrected in 0.7.0: Annex III 5(b) excludes fraud detection, and points
+        2 to 8 use internal control (Art 43(2)), so the flag no longer forces a
+        notified body; the profile carries a warning instead."""
         compliance_service.create_compliance_profile(
             sample_agent_id, "high", "BankCorp",
             intended_purpose="Detection of financial fraud affecting account access",
@@ -251,28 +253,27 @@ class TestArticle43AnnexIIIDifferentiation:
             assessor_name="Internal QA",
             result="pass",
         )
-        assert "error" in result
-        assert "financial_fraud_detection" in result["error"]
+        assert "error" not in result
 
-    def test_exception_political_campaign_blocks_self_assessment(
+    def test_political_campaign_flag_warns_instead_of_forcing_a_notified_body(
         self, compliance_service, sample_agent_id
     ):
-        """Exception: political campaign organization still requires third-party."""
-        compliance_service.create_compliance_profile(
+        """Corrected in 0.7.0: Annex III 8(b) excludes campaign-organising tools."""
+        profile = compliance_service.create_compliance_profile(
             sample_agent_id, "high", "PolitechCorp",
             intended_purpose="Voter outreach and campaign message personalization",
             human_oversight_measures="Campaign manager review",
             annex_iii_category=8,
             annex_iii_exception="political_campaign_organization",
         )
+        assert "8(b) excludes" in profile["warnings"][0]
         result = compliance_service.record_conformity_assessment(
             agent_id=sample_agent_id,
             assessment_type="self",
             assessor_name="Internal QA",
             result="pass",
         )
-        assert "error" in result
-        assert "political_campaign_organization" in result["error"]
+        assert "error" not in result
 
     def test_invalid_annex_iii_category_rejected(
         self, compliance_service, sample_agent_id

@@ -10,10 +10,11 @@ agent cards, and blockchain anchoring.
 
 import hmac
 import ipaddress
+import hashlib
 import os
 import time
 import logging
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -23,7 +24,7 @@ try:
     from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
-    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.datastructures import Headers, MutableHeaders
 except ImportError as _api_extra_missing:  # pragma: no cover - exercised in fresh venvs
     raise ImportError(
         "attestix.api requires the FastAPI stack. Install the [api] extra:\n"
@@ -42,6 +43,7 @@ from attestix.api.routers import (
     did,
     agent_cards,
     blockchain,
+    policy,
 )
 
 logger = logging.getLogger("attestix.api")
@@ -72,35 +74,41 @@ class RateLimitState:
         self.window_seconds = window_seconds
         self.max_tracked_ips = max_tracked_ips
         # OrderedDict + move_to_end gives O(1) LRU semantics.
-        self._hits: "OrderedDict[str, list[float]]" = OrderedDict()
+        # Timestamps per IP, oldest first: pruning pops only expired ones, so a
+        # request costs O(1) amortised however many hits the window holds (a
+        # list rebuilt per request cost O(hits) on the event loop).
+        self._hits: "OrderedDict[str, deque[float]]" = OrderedDict()
 
-    def _touch(self, client_ip: str) -> list[float]:
-        """Get or create the timestamp list for ``client_ip`` with LRU bookkeeping."""
+    def _touch(self, client_ip: str) -> "deque[float]":
+        """Get or create the timestamp deque for ``client_ip`` with LRU bookkeeping."""
         if client_ip in self._hits:
             self._hits.move_to_end(client_ip)
             return self._hits[client_ip]
         # Evict least-recently-seen buckets until we have room.
         while len(self._hits) >= self.max_tracked_ips:
             self._hits.popitem(last=False)
-        self._hits[client_ip] = []
+        self._hits[client_ip] = deque()
         return self._hits[client_ip]
+
+    def _prune(self, timestamps: "deque[float]", now: float) -> None:
+        cutoff = now - self.window_seconds
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
 
     def is_allowed(self, client_ip: str) -> bool:
         now = time.time()
-        cutoff = now - self.window_seconds
         timestamps = self._touch(client_ip)
-        # Prune expired timestamps.
-        pruned = [t for t in timestamps if t > cutoff]
-        self._hits[client_ip] = pruned
-        if len(pruned) >= self.max_requests:
+        self._prune(timestamps, now)
+        if len(timestamps) >= self.max_requests:
             return False
-        pruned.append(now)
+        timestamps.append(now)
         return True
 
     def remaining(self, client_ip: str) -> int:
-        now = time.time()
-        cutoff = now - self.window_seconds
-        timestamps = [t for t in self._hits.get(client_ip, []) if t > cutoff]
+        timestamps = self._hits.get(client_ip)
+        if timestamps is None:
+            return self.max_requests
+        self._prune(timestamps, time.time())
         return max(0, self.max_requests - len(timestamps))
 
 
@@ -209,7 +217,29 @@ def _resolve_client_ip(request: Request) -> str:
 # API key authentication middleware
 # ---------------------------------------------------------------------------
 
-class APIKeyMiddleware(BaseHTTPMiddleware):
+class _ASGIMiddleware:
+    """Pure ASGI middleware: ``check`` returns a response to send or None to go on.
+
+    BaseHTTPMiddleware builds a memory stream, task groups and a wrapped
+    response body per request and per layer; these checks only need headers.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    def check(self, request: Request):  # pragma: no cover - overridden
+        return None
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        response = self.check(Request(scope))
+        if response is None:
+            return await self.app(scope, receive, send)
+        return await response(scope, receive, send)
+
+
+class APIKeyMiddleware(_ASGIMiddleware):
     """Validate X-API-Key header against ATTESTIX_API_KEY env var.
 
     Auth is REQUIRED by default. If ATTESTIX_API_KEY is unset the server
@@ -243,14 +273,14 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
             )
         return None
 
-    async def dispatch(self, request: Request, call_next):
+    def check(self, request: Request):
         api_key = os.environ.get("ATTESTIX_API_KEY")
 
         # No key configured. Open paths are always served; everything else
         # fails closed unless the operator explicitly opted into no-auth mode.
         if not api_key:
             if request.url.path in self.OPEN_PATHS or self._allow_no_auth():
-                return self._tenant_rejection(request) or await call_next(request)
+                return self._tenant_rejection(request)
             return JSONResponse(
                 status_code=503,
                 content={
@@ -265,7 +295,7 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
 
         # Allow open paths without auth
         if request.url.path in self.OPEN_PATHS:
-            return await call_next(request)
+            return None
 
         # Check X-API-Key header first (preferred)
         provided_key = request.headers.get("X-API-Key", "")
@@ -290,27 +320,30 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                 content={"error": "Invalid API key"},
             )
 
-        return self._tenant_rejection(request) or await call_next(request)
+        return self._tenant_rejection(request)
 
 
 # ---------------------------------------------------------------------------
 # Rate limiting middleware
 # ---------------------------------------------------------------------------
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
+class RateLimitMiddleware(_ASGIMiddleware):
     """Enforce per-IP rate limits using a sliding window counter."""
 
     OPEN_PATHS = {"/health"}
 
-    async def dispatch(self, request: Request, call_next):
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope)
         # Skip rate limiting for health checks
         if request.url.path in self.OPEN_PATHS:
-            return await call_next(request)
+            return await self.app(scope, receive, send)
 
         client_ip = _resolve_client_ip(request)
         if not _rate_limiter.is_allowed(client_ip):
             remaining = _rate_limiter.remaining(client_ip)
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=429,
                 content={"error": "Rate limit exceeded. Try again later."},
                 headers={
@@ -319,12 +352,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     "Retry-After": str(_rate_limiter.window_seconds),
                 },
             )
+            return await response(scope, receive, send)
 
-        response = await call_next(request)
-        remaining = _rate_limiter.remaining(client_ip)
-        response.headers["X-RateLimit-Limit"] = str(_rate_limiter.max_requests)
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
-        return response
+        async def send_with_limits(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-RateLimit-Limit"] = str(_rate_limiter.max_requests)
+                headers["X-RateLimit-Remaining"] = str(_rate_limiter.remaining(client_ip))
+            await send(message)
+
+        return await self.app(scope, receive, send_with_limits)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +408,74 @@ async def _reject_duplicate_json_keys(request: Request):
             raise HTTPException(status_code=400, detail="Invalid JSON or duplicate key")
 
 
+_UNGATED_PREFIXES = ("/access/v1/", "/v1/policy/", "/v1/delegation-chains/")
+
+
+async def _policy_guard(request: Request):
+    """Runtime enforcement for REST: each route call passes the pre-action check.
+
+    Off unless enforcement, a policy file or ATTESTIX_POLICY_GUARD=1 is set.
+    The agent is the X-Attestix-Agent header (self-asserted unless a
+    delegation in X-Attestix-Delegation binds it), else ATTESTIX_GUARD_SUBJECT.
+    """
+    from attestix.services.policy_service import guard_from_env, guarded_call
+    path = request.url.path
+    if path in APIKeyMiddleware.OPEN_PATHS or path.startswith(_UNGATED_PREFIXES):
+        return
+    guard = guard_from_env()
+    if guard is None:
+        return
+    route = request.scope.get("route")
+    body = await request.body()
+    try:
+        parsed = strict_json_loads(body) if body else {}
+    except ValueError:
+        parsed = None
+    args = {"path": dict(request.path_params), "query": dict(request.query_params),
+            "body": parsed if parsed is not None else {"raw_sha256": hashlib.sha256(body).hexdigest()}}
+    decision = guarded_call(guard, request.headers.get("X-Attestix-Agent")
+                            or os.environ.get("ATTESTIX_GUARD_SUBJECT", "rest-client"),
+                            getattr(route, "name", path), args, resource_type="rest",
+                            delegation=request.headers.get("X-Attestix-Delegation"))
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.response)
+    request.state.attestix_decision = decision
+
+
+class PolicyEffectMiddleware:
+    """Records the effect of a gated REST call once the route has answered.
+
+    Pure ASGI like the other layers: the status comes from the response start,
+    and the decision from the request state the route's ``_policy_guard`` wrote
+    (``request.state`` is ``scope["state"]``). As before, a route that raises
+    records no effect here.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        state = scope.setdefault("state", {})
+        status = []
+
+        async def send_and_note(message):
+            if message["type"] == "http.response.start":
+                status.append(message["status"])
+            await send(message)
+
+        await self.app(scope, receive, send_and_note)
+        decision = state.get("attestix_decision")
+        if decision is not None and status:
+            from attestix.services.policy_service import guard_from_env
+            guard = guard_from_env()
+            if guard is not None:
+                code = status[0]
+                outcome = "committed" if code < 400 else ("not_run" if code < 500 else "unknown")
+                guard.after_action(decision, outcome)
+
+
 app = FastAPI(
     title="Attestix API",
     description=(
@@ -381,10 +486,13 @@ app = FastAPI(
     ),
     version=__version__,
     lifespan=lifespan,
-    dependencies=[Depends(_reject_duplicate_json_keys)],
+    dependencies=[Depends(_reject_duplicate_json_keys), Depends(_policy_guard)],
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+# Innermost: records the effect of a call the pre-action check let through.
+app.add_middleware(PolicyEffectMiddleware)
 
 # CORS - allow all origins in dev, restrict via env in production
 allowed_origins = os.environ.get("CORS_ORIGINS", "*").split(",")
@@ -415,10 +523,30 @@ app.add_middleware(
 #
 # Guarded so a default install lacking the Starlette stack (in which case
 # `IdempotencyMiddleware is None`) still imports/serves unchanged.
+from attestix.idempotency.middleware import IDEMPOTENCY_HEADER as _IDEMPOTENCY_HEADER
 from attestix.idempotency.middleware import IdempotencyMiddleware as _IdempotencyMiddleware
+from attestix.idempotency.middleware import WRITE_METHODS as _IDEMPOTENT_METHODS
+
+
+class _IdempotencyGate:
+    """Send only write requests that carry an Idempotency-Key through the
+    (BaseHTTPMiddleware) idempotency middleware; every other request skips
+    its per-request stream and task-group cost. Its dispatch passes such
+    requests straight to the app anyway."""
+
+    def __init__(self, app):
+        self.app = app
+        self.idempotent = _IdempotencyMiddleware(app)
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope.get("method", "").upper() in _IDEMPOTENT_METHODS
+                and Headers(scope=scope).get(_IDEMPOTENCY_HEADER)):
+            return await self.idempotent(scope, receive, send)
+        return await self.app(scope, receive, send)
+
 
 if _IdempotencyMiddleware is not None:
-    app.add_middleware(_IdempotencyMiddleware)
+    app.add_middleware(_IdempotencyGate)
 
 # Starlette executes the last registered middleware first. Authentication and
 # rate limiting must run before a cached response can be read or reserved.
@@ -469,6 +597,7 @@ app.include_router(delegation.router)
 app.include_router(did.router)
 app.include_router(agent_cards.router)
 app.include_router(blockchain.router)
+app.include_router(policy.router)
 
 
 if __name__ == "__main__":

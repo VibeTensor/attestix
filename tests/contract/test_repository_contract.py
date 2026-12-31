@@ -1,18 +1,18 @@
 """Shared Repository contract suite (v0.4.0, FR-004 / SC-003).
 
-This suite is parametrized over EVERY concrete ``Repository`` implementation so
-the default ``FileRepository`` and the alternative ``MemoryRepository`` (and any
-future Postgres adapter) must pass identical assertions. This enforces Liskov
-substitution at the persistence boundary (constitution principle III).
-
-The ``tmp_attestix`` autouse fixture in ``tests/conftest.py`` redirects the file
-repository's paths to a temp dir, so the file adapter is exercised against
-isolated storage.
+This suite is parametrized over EVERY adapter (memory, file, sqlite, postgres,
+s3, azure, gcs; see ``backends.py``) so all of them pass identical assertions,
+enforcing Liskov substitution at the persistence boundary (constitution
+principle III). Process-level properties (concurrent writers, crashes,
+erasure in the backend's own files, migration) are in test_storage_backends.py.
 """
+
+import threading
 
 import pytest
 
-from attestix.storage import FileRepository, MemoryRepository, Repository
+from attestix.storage import ConflictError, FileRepository, Repository
+from tests.contract import backends
 
 # A representative collection from the seven entity families. The contract is
 # uniform across collections, so one is sufficient to exercise the invariants.
@@ -20,25 +20,17 @@ COLLECTION = "identities"
 ID_FIELD = "agent_id"
 
 
-def _file_repo():
-    return FileRepository()
+@pytest.fixture(params=backends.ALL)
+def built(request, tmp_path):
+    """``(repository, reopen)`` for each adapter (infrastructure ones skip
+    with the missing variable's name)."""
+    return backends.build(request.param, tmp_path)
 
 
-def _memory_repo():
-    return MemoryRepository()
-
-
-# Each entry is a zero-arg factory so every test gets a fresh instance.
-REPOSITORY_FACTORIES = {
-    "file": _file_repo,
-    "memory": _memory_repo,
-}
-
-
-@pytest.fixture(params=list(REPOSITORY_FACTORIES), ids=list(REPOSITORY_FACTORIES))
-def repo(request) -> Repository:
+@pytest.fixture
+def repo(built) -> Repository:
     """A fresh Repository implementation per parametrized run."""
-    return REPOSITORY_FACTORIES[request.param]()
+    return built[0]
 
 
 def _record(agent_id: str, **extra) -> dict:
@@ -198,3 +190,161 @@ def test_legacy_record_without_tenant_reads_as_default():
     # And it is visible in the default-tenant listing.
     listed = repo.list(COLLECTION, tenant_id="default", id_field=ID_FIELD)
     assert any(r[ID_FIELD] == "legacy:1" for r in listed)
+
+
+# --- 0.7.0 contract: compare-and-set, last, scan, erase, documents ------------
+
+
+def test_append_compare_and_set(repo):
+    record, head = repo.last("audit", tenant_id="acme")
+    assert (record, head) == (None, 0)
+    head = repo.append("audit", {"event_id": "e1"}, tenant_id="acme", expected_head=head, id_field="event_id")
+    with pytest.raises(ConflictError):
+        repo.append("audit", {"event_id": "fork"}, tenant_id="acme", expected_head=0, id_field="event_id")
+    last, now = repo.last("audit", tenant_id="acme")
+    assert last["event_id"] == "e1" and last["tenant_id"] == "acme" and now == head
+    repo.append("audit", {"event_id": "e2"}, tenant_id="acme", expected_head=head, id_field="event_id")
+    assert [r["event_id"] for r in repo.list("audit", tenant_id="acme")] == ["e1", "e2"]
+    # Another tenant's chain has its own head.
+    assert repo.last("audit", tenant_id="globex") == (None, 0)
+
+
+def test_scan_pages_through_in_order(repo):
+    for i in range(7):
+        repo.create("audit", {"event_id": f"e{i}"}, tenant_id="acme", id_field="event_id")
+    repo.create("audit", {"event_id": "other"}, tenant_id="globex", id_field="event_id")
+    seen, cursor = [], None
+    while True:
+        page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
+        seen += [r["event_id"] for r in page]
+        if cursor is None:
+            break
+    assert seen == [f"e{i}" for i in range(7)]
+    assert repo.scan("audit", tenant_id="nobody") == ([], None)
+
+
+def test_erase_removes_every_copy(repo):
+    repo.create(COLLECTION, _record("a:1", secret="pii-1"), tenant_id="acme", id_field=ID_FIELD)
+    repo.create(COLLECTION, _record("a:2"), tenant_id="acme", id_field=ID_FIELD)
+    repo.update(COLLECTION, "a:1", _record("a:1", secret="pii-2"), tenant_id="acme", id_field=ID_FIELD)
+    assert repo.erase(COLLECTION, "a:1", tenant_id="acme", id_field=ID_FIELD) is True
+    assert repo.get(COLLECTION, "a:1", tenant_id="acme", id_field=ID_FIELD) is None
+    assert [r[ID_FIELD] for r in repo.list(COLLECTION, tenant_id="acme")] == ["a:2"]
+    assert repo.erase(COLLECTION, "a:1", tenant_id="acme", id_field=ID_FIELD) is False
+
+
+def test_document_api_is_record_level(repo):
+    repo.apply_ops("reputation", [["append", "interactions", {"agent_id": "x", "n": 1}],
+                                  ["put_key", "scores", "x", {"trust_score": 0.5}]])
+    repo.apply_ops("reputation", [["append", "interactions", {"agent_id": "y", "n": 2}],
+                                  ["put_key", "scores", "x", {"trust_score": 0.7}],
+                                  ["put_by", "interactions", {"agent_id": "x"}, {"agent_id": "x", "n": 9}]])
+    doc = repo.load_document("reputation")
+    assert doc["interactions"] == [{"agent_id": "x", "n": 9}, {"agent_id": "y", "n": 2}]
+    assert doc["scores"] == {"x": {"trust_score": 0.7}}
+    repo.apply_ops("reputation", [["del_by", "interactions", {"agent_id": "x"}]])
+    assert repo.load_document("reputation")["interactions"] == [{"agent_id": "y", "n": 2}]
+    # A guarded batch is all or nothing.
+    with pytest.raises(ConflictError):
+        repo.apply_ops("reputation", [["append", "interactions", {"agent_id": "z"}]], guard=("interactions", 0))
+    assert len(repo.load_document("reputation")["interactions"]) == 1
+    # A mutated read result never reaches storage.
+    repo.load_document("reputation")["interactions"].clear()
+    assert len(repo.load_document("reputation")["interactions"]) == 1
+
+
+def test_document_api_sees_only_the_default_tenant(repo):
+    repo.create(COLLECTION, _record("a:1"), tenant_id="acme", id_field=ID_FIELD)
+    repo.apply_ops(COLLECTION, [["append", "agents", _record("d:1")]])
+    rows = repo.load_document(COLLECTION)["agents"]
+    if isinstance(repo, FileRepository):
+        assert {r[ID_FIELD] for r in rows} == {"a:1", "d:1"}  # one file, rows tagged
+    else:
+        assert [r[ID_FIELD] for r in rows] == ["d:1"]
+    assert [r[ID_FIELD] for r in repo.list(COLLECTION, tenant_id="default")] == ["d:1"]
+
+
+def test_partitions_round_trip_unchanged(repo):
+    repo.create(COLLECTION, _record("a:1", n=1.5, uni="\u00e9\u4e2d"), tenant_id="acme", id_field=ID_FIELD)
+    repo.apply_ops("reputation", [["put_key", "scores", "x", {"s": [1, None, True]}]])
+    parts = set(repo.partitions())
+    assert {("acme", "identities"), ("default", "reputation")} <= parts
+    acme = repo.load_partition("acme", "identities")
+    assert acme["agents"] == [{**_record("a:1", n=1.5, uni="\u00e9\u4e2d"), "tenant_id": "acme"}]
+
+
+def test_second_instance_cannot_fork_the_chain(built):
+    repo, reopen = built
+    backends.skip_single_writer(repo)
+    other = reopen()
+    _, head = repo.last("audit", tenant_id="t")
+    repo.append("audit", {"event_id": "a"}, tenant_id="t", expected_head=head, id_field="event_id")
+    with pytest.raises(ConflictError):
+        other.append("audit", {"event_id": "b"}, tenant_id="t", expected_head=head, id_field="event_id")
+    _, head2 = other.last("audit", tenant_id="t")
+    other.append("audit", {"event_id": "b"}, tenant_id="t", expected_head=head2, id_field="event_id")
+    assert [r["event_id"] for r in repo.list("audit", tenant_id="t")] == ["a", "b"]
+
+
+def test_transaction_excludes_a_second_instance(built):
+    repo, reopen = built
+    backends.skip_single_writer(repo)
+    other = reopen()
+    if other is repo:
+        pytest.skip("memory: one process, threads share the instance lock")
+    entered = threading.Event()
+    done = []
+
+    def contender():
+        with other.transaction("job:a"):
+            done.append("other")
+
+    with repo.transaction("job:a"):
+        with repo.transaction("job:a"):  # re-entrant
+            t = threading.Thread(target=contender)
+            t.start()
+            entered.wait(0.5)
+            assert done == []
+            done.append("repo")
+    t.join(30)
+    assert done == ["repo", "other"]
+
+
+def test_scan_cursor_survives_deletes_and_updates(repo):
+    """Cursors name a record, not a position: deleting or updating records
+    between pages returns every surviving record exactly once."""
+    for i in range(10):
+        repo.create("audit", {"event_id": f"e{i}"}, tenant_id="acme", id_field="event_id")
+    page, cursor = repo.scan("audit", tenant_id="acme", limit=3)
+    seen = [r["event_id"] for r in page]
+    for gone in ("e1", "e2", "e5"):  # includes the last record returned
+        repo.delete("audit", gone, tenant_id="acme", id_field="event_id")
+    repo.update("audit", "e0", {"event_id": "e0", "v": 1}, tenant_id="acme", id_field="event_id")
+    page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
+    seen += [r["event_id"] for r in page]
+    repo.update("audit", "e6", {"event_id": "e6", "v": 1}, tenant_id="acme", id_field="event_id")
+    repo.delete("audit", "e3", tenant_id="acme", id_field="event_id")
+    while cursor is not None:
+        page, cursor = repo.scan("audit", tenant_id="acme", cursor=cursor, limit=3)
+        seen += [r["event_id"] for r in page]
+    assert seen == ["e0", "e1", "e2", "e3", "e4", "e6", "e7", "e8", "e9"]
+
+
+def test_erasure_does_not_overwrite_a_concurrent_write(built):
+    repo, reopen = built
+    if isinstance(repo, FileRepository):
+        pytest.skip("file: erasure holds the cross-process lock for its whole run, so writers wait")
+    backends.skip_single_writer(repo)
+    other = reopen()
+    repo.apply_ops("provenance", [["append", "entries", {"note": "secret"}], ["append", "entries", {"note": "keep"}]])
+    raced = []
+
+    def scrub(doc):
+        if not raced:  # another writer lands between the erasure's read and write
+            raced.append(1)
+            other.apply_ops("provenance", [["append", "entries", {"note": "concurrent"}]])
+        doc["entries"] = [e for e in doc["entries"] if e.get("note") != "secret"]
+        return doc, {"erased": 1}
+
+    assert repo.erase_from_document("provenance", scrub) == {"erased": 1}
+    assert [e["note"] for e in repo.load_document("provenance")["entries"]] == ["keep", "concurrent"]

@@ -4,8 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "attestix-core"
-version = "0.1.3"
-description = "Native core for Attestix: Merkle proofs, signed log checkpoints, DSSE, portable anchoring, VC 2.0 Data Integrity and OSCAL/CycloneDX export."
+version = "0.2.0"
+description = "Native core for Attestix: Merkle proofs, signed log checkpoints, DSSE, portable anchoring, VC 2.0 Data Integrity, OSCAL/CycloneDX export and regulation-pack validation and signatures."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"

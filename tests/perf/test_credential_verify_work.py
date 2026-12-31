@@ -60,7 +60,8 @@ def test_legacy_verify_reads_the_store_once_without_copying(monkeypatch, legacy,
     copies = _count(monkeypatch, file_repository, "deepcopy")
     result = credential_service.verify_credential_external(legacy)
     assert result["valid"] and result["checks"]["not_revoked"] is True
-    assert len(reads) == 1 and _no_store_copy(copies)
+    # 0.7.0: at most one read, none while the store is unchanged (stat-validated cache).
+    assert len(reads) <= 1 and _no_store_copy(copies)
 
 
 def test_vc2_verify_reads_the_store_once_without_copying(monkeypatch, identity_service, credential_service):
@@ -70,7 +71,8 @@ def test_vc2_verify_reads_the_store_once_without_copying(monkeypatch, identity_s
     reads = _count(monkeypatch, FileRepository, "_cached_document")
     copies = _count(monkeypatch, file_repository, "deepcopy")
     assert credential_service.verify_credential_external(credential, status_lists=lists)["valid"]
-    assert len(reads) == 1 and _no_store_copy(copies)
+    # 0.7.0: at most one read, none while the store is unchanged (stat-validated cache).
+    assert len(reads) <= 1 and _no_store_copy(copies)
 
 
 def test_the_issuer_did_key_is_decoded_once(monkeypatch, legacy, credential_service):

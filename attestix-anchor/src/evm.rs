@@ -46,7 +46,7 @@ const PRESETS: &[(&str, u64, Option<&str>, Option<&str>)] = &[
 
 // --- encoding helpers ----------------------------------------------------------
 
-fn qty(v: &Value) -> Result<u128, String> {
+pub(crate) fn qty(v: &Value) -> Result<u128, String> {
     let s = v
         .as_str()
         .and_then(|s| s.strip_prefix("0x"))
@@ -55,11 +55,11 @@ fn qty(v: &Value) -> Result<u128, String> {
         .map_err(|_| "bad hex quantity".into())
 }
 
-fn hexq(n: u128) -> String {
+pub(crate) fn hexq(n: u128) -> String {
     format!("0x{n:x}")
 }
 
-fn unhex(s: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn unhex(s: &str) -> Result<Vec<u8>, String> {
     hex::decode(s.strip_prefix("0x").ok_or("hex value needs 0x")?).map_err(|_| "bad hex".into())
 }
 
@@ -69,13 +69,13 @@ pub fn addr(s: &str) -> Result<[u8; 20], String> {
         .map_err(|_| "address must be 20 bytes".into())
 }
 
-fn h32(s: &str) -> Result<[u8; 32], String> {
+pub(crate) fn h32(s: &str) -> Result<[u8; 32], String> {
     unhex(s)?
         .try_into()
         .map_err(|_| "value must be 32 bytes".into())
 }
 
-fn ahex(a: &[u8]) -> String {
+pub(crate) fn ahex(a: &[u8]) -> String {
     format!("0x{}", hex::encode(a))
 }
 
@@ -164,17 +164,17 @@ pub fn selector(sig: &str) -> [u8; 4] {
     keccak(sig.as_bytes())[..4].try_into().unwrap()
 }
 
-fn word(n: usize) -> Vec<u8> {
+pub(crate) fn word(n: usize) -> Vec<u8> {
     let mut w = vec![0u8; 32];
     w[24..].copy_from_slice(&(n as u64).to_be_bytes());
     w
 }
 
-fn word_addr(a: &[u8; 20]) -> Vec<u8> {
+pub(crate) fn word_addr(a: &[u8; 20]) -> Vec<u8> {
     [vec![0u8; 12], a.to_vec()].concat()
 }
 
-fn tail(b: &[u8]) -> Vec<u8> {
+pub(crate) fn tail(b: &[u8]) -> Vec<u8> {
     let mut p = b.to_vec();
     p.resize(b.len().div_ceil(32) * 32, 0);
     [word(b.len()), p].concat()
@@ -267,8 +267,13 @@ pub fn attested_topic() -> String {
     ahex(&keccak(b"Attested(address,address,bytes32,bytes32)"))
 }
 
-fn lc(v: &Value) -> String {
+pub(crate) fn lc(v: &Value) -> String {
     v.as_str().unwrap_or("").to_ascii_lowercase()
+}
+
+/// An address as a 32-byte log topic.
+pub(crate) fn pad(a: &[u8; 20]) -> String {
+    format!("0x{:0>64}", hex::encode(a))
 }
 
 // --- publisher -------------------------------------------------------------------
@@ -309,10 +314,10 @@ pub struct EvmConfig {
 fn calldata() -> String {
     "calldata".into()
 }
-fn per_day() -> u64 {
+pub(crate) fn per_day() -> u64 {
     48
 }
-fn sixty() -> u64 {
+pub(crate) fn sixty() -> u64 {
     60
 }
 
@@ -324,18 +329,20 @@ enum EvmMode {
 }
 
 pub struct EvmPublisher {
-    name: String,
-    chain_id: u64,
+    pub(crate) name: String,
+    pub(crate) chain_id: u64,
     mode: EvmMode,
     contract: Option<[u8; 20]>,
     schema_uid: Option<[u8; 32]>,
-    max_per_day: u64,
-    max_fee_day: Option<u128>,
+    pub(crate) max_per_day: u64,
+    pub(crate) max_fee_day: Option<u128>,
     max_fee_per_gas: Option<u128>,
     confirmations: Option<u64>,
-    receipt_wait: Duration,
+    pub(crate) receipt_wait: Duration,
     rpc: Rpc,
-    signer: Box<dyn ExternalSigner>,
+    pub(crate) signer: Box<dyn ExternalSigner>,
+    /// The sender AnchorLog sees, when it is not the signer (a smart account).
+    pub(crate) account: std::sync::OnceLock<[u8; 20]>,
 }
 
 fn read(e: RpcError) -> AnchorError {
@@ -412,14 +419,22 @@ impl EvmPublisher {
             receipt_wait: Duration::from_secs(cfg.receipt_wait_secs),
             rpc: Rpc::new(rpc_url, cfg.allow_private, timeout)?,
             signer: from_reference(&cfg.signer, chain_id, timeout)?,
+            account: std::sync::OnceLock::new(),
         })
     }
 
-    fn call(&self, method: &str, params: Value) -> Result<Value, AnchorError> {
+    pub(crate) fn attester(&self) -> [u8; 20] {
+        self.account
+            .get()
+            .copied()
+            .unwrap_or_else(|| self.signer.address())
+    }
+
+    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value, AnchorError> {
         self.rpc.call(method, params).map_err(read)
     }
 
-    fn check_chain(&self) -> Result<(), AnchorError> {
+    pub(crate) fn check_chain(&self) -> Result<(), AnchorError> {
         let id = qty(&self.call("eth_chainId", json!([]))?).map_err(AnchorError::Retryable)?;
         if id != u128::from(self.chain_id) {
             return Err(AnchorError::Permanent(format!(
@@ -461,7 +476,7 @@ impl EvmPublisher {
         }
     }
 
-    fn entry(&self, root: &str, state: State, data: &Map<String, Value>) -> Entry {
+    pub(crate) fn entry(&self, root: &str, state: State, data: &Map<String, Value>) -> Entry {
         Entry {
             instance: self.name.clone(),
             root: root.into(),
@@ -471,7 +486,7 @@ impl EvmPublisher {
         }
     }
 
-    fn receipt(
+    pub(crate) fn receipt(
         &self,
         base: &Receipt,
         d: &Map<String, Value>,
@@ -485,7 +500,7 @@ impl EvmPublisher {
             "tx_hash".into(),
             d.get("tx_hash").cloned().unwrap_or(Value::Null),
         );
-        p.insert("attester".into(), json!(ahex(&self.signer.address())));
+        p.insert("attester".into(), json!(ahex(&self.attester())));
         if let Some(c) = self.contract {
             p.insert("contract".into(), json!(ahex(&c)));
         }
@@ -513,7 +528,7 @@ impl EvmPublisher {
         }
     }
 
-    fn finish(
+    pub(crate) fn finish(
         &self,
         base: &Receipt,
         key: &str,
@@ -535,11 +550,11 @@ impl EvmPublisher {
             } else {
                 anchored_topic()
             };
-            let log = rcpt["logs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|l| lc(&l["address"]) == ahex(&c) && lc(&l["topics"][0]) == topic);
+            let log = rcpt["logs"].as_array().into_iter().flatten().find(|l| {
+                lc(&l["address"]) == ahex(&c)
+                    && lc(&l["topics"][0]) == topic
+                    && (self.mode == EvmMode::Eas || lc(&l["topics"][1]) == pad(&self.attester()))
+            });
             let log = log.ok_or_else(|| {
                 AnchorError::Permanent("anchor event not found in the receipt".into())
             })?;
@@ -563,6 +578,22 @@ impl EvmPublisher {
         } else {
             Outcome::Pending(receipt)
         })
+    }
+
+    /// (tip, max fee) per gas: twice the base fee plus the tip, within max_fee_per_gas_wei.
+    pub(crate) fn fees(&self) -> Result<(u128, u128), AnchorError> {
+        let base =
+            qty(&self.call("eth_getBlockByNumber", json!(["latest", false]))?["baseFeePerGas"])
+                .map_err(AnchorError::Retryable)?;
+        let tip = qty(&self.call("eth_maxPriorityFeePerGas", json!([]))?)
+            .map_err(AnchorError::Retryable)?;
+        let max_fee = base.saturating_mul(2).saturating_add(tip);
+        if self.max_fee_per_gas.is_some_and(|cap| max_fee > cap) {
+            return Err(AnchorError::Retryable(format!(
+                "fee {max_fee} wei/gas is above max_fee_per_gas_wei; skipped this tick"
+            )));
+        }
+        Ok((tip, max_fee))
     }
 
     /// Send the journalled bytes. Safe to repeat: same bytes, same nonce, same hash.
@@ -627,7 +658,7 @@ impl EvmPublisher {
     }
 }
 
-fn journal_receipt(e: &Entry) -> Result<Receipt, AnchorError> {
+pub(crate) fn journal_receipt(e: &Entry) -> Result<Receipt, AnchorError> {
     serde_json::from_value(e.data.get("receipt").cloned().unwrap_or(Value::Null))
         .map_err(|_| AnchorError::Permanent("journal receipt is corrupt".into()))
 }
@@ -689,17 +720,7 @@ impl AnchorPublisher for EvmPublisher {
         let (to, data) = self.call_data(&root);
         let nonce = qty(&self.call("eth_getTransactionCount", json!([ahex(&from), "pending"]))?)
             .map_err(AnchorError::Retryable)? as u64;
-        let base =
-            qty(&self.call("eth_getBlockByNumber", json!(["latest", false]))?["baseFeePerGas"])
-                .map_err(AnchorError::Retryable)?;
-        let tip = qty(&self.call("eth_maxPriorityFeePerGas", json!([]))?)
-            .map_err(AnchorError::Retryable)?;
-        let max_fee = base.saturating_mul(2).saturating_add(tip);
-        if self.max_fee_per_gas.is_some_and(|cap| max_fee > cap) {
-            return Err(AnchorError::Retryable(format!(
-                "fee {max_fee} wei/gas is above max_fee_per_gas_wei; skipped this tick"
-            )));
-        }
+        let (tip, max_fee) = self.fees()?;
         let call = json!({"from": ahex(&from), "to": ahex(&to), "data": ahex(&data)});
         let est =
             qty(&self.call("eth_estimateGas", json!([call]))?).map_err(AnchorError::Retryable)?;
@@ -939,9 +960,12 @@ fn tx_facts(r: &Receipt, rpc: &Rpc) -> Result<Option<TxFacts>, VErr> {
         return Err(fail(Status::Invalid, "block is no longer canonical"));
     }
     let from = lc(&tx["from"]);
-    if r.proof
-        .get("attester")
-        .is_some_and(|a| a.as_str() != Some(from.as_str()))
+    // Contract mode: the attester is the Anchored event's sender (an EOA or a smart
+    // account sent through a bundler), checked against the log, not tx.from.
+    if r.proof.get("mode").and_then(Value::as_str) != Some("contract")
+        && r.proof
+            .get("attester")
+            .is_some_and(|a| a.as_str() != Some(from.as_str()))
     {
         return Err(fail(
             Status::Invalid,
@@ -1009,8 +1033,21 @@ fn verify_online(
     if mode == "eas" {
         return verify_eas(r, chain, rpc, &root, fb, facts.as_ref()).map(|(t, b)| ok(t, b));
     }
-    let f = facts.ok_or_else(|| fail(Status::Invalid, "proof.tx_hash missing"))?;
-    if !trusted_attester(chain, &f.from, f.ts) {
+    let Some(f) = facts else {
+        return Err(if r.status == "pending" {
+            fail(Status::Pending, "not yet included in a transaction")
+        } else {
+            fail(Status::Invalid, "proof.tx_hash missing")
+        });
+    };
+    let who = if mode == "contract" {
+        r.proof_str("attester")
+            .map_err(|e| fail(Status::Invalid, &e))?
+            .to_ascii_lowercase()
+    } else {
+        f.from.clone()
+    };
+    if !trusted_attester(chain, &who, f.ts) {
         return Err(fail(
             Status::Untrusted,
             "sender is not a trusted attester at that block time",
@@ -1033,7 +1070,7 @@ fn verify_online(
         }
         let want = [
             anchored_topic(),
-            format!("0x{:0>64}", f.from.trim_start_matches("0x")),
+            format!("0x{:0>64}", who.trim_start_matches("0x")),
             ahex(&root.0),
         ];
         let idx = r.proof.get("log_index").and_then(Value::as_u64);
@@ -1048,7 +1085,7 @@ fn verify_online(
                 && topics == want
                 && qty(&l["logIndex"]).ok().map(|i| i as u64) == idx
         });
-        if f.to != c || !found {
+        if !found {
             return Err(fail(
                 Status::Invalid,
                 "no Anchored event for this root from the contract",

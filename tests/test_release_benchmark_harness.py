@@ -120,6 +120,32 @@ class BenchmarkContractTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(RuntimeError):
                 verify_publisher.source_record(archive(name, body))
 
+    def test_expired_pinned_artifact_skips_only_on_pull_request(self):
+        run = {'workflow_id': 7, 'repository': {'full_name': verify_publisher.REPO},
+               'head_repository': {'full_name': verify_publisher.REPO}, 'status': 'completed',
+               'conclusion': 'success', 'event': 'release'}
+        replies = {'runs/1': run, 'workflows/publish.yml': {'id': 7, 'path': '.github/workflows/publish.yml'},
+                   'runs/1/jobs': {'jobs': [{'name': 'verify-published', 'conclusion': 'success'}]},
+                   'runs/1/artifacts': {'artifacts': [{'name': 'python-release-source', 'expired': True}]}}
+        def api(path, binary=False):
+            return next(v for k, v in replies.items() if path.endswith(k))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'out'
+            base = {'GITHUB_REPOSITORY': verify_publisher.REPO, 'SOURCE_RUN_ID': '1',
+                    'GITHUB_OUTPUT': str(out), 'EVIDENCE_DIRECTORY': str(Path(tmp) / 'ev'),
+                    'GITHUB_REF': 'refs/heads/main'}
+            with patch.object(verify_publisher, 'api', api):
+                with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'pull_request'}):
+                    verify_publisher.main()
+                self.assertEqual(out.read_text(), 'skip=true\n')
+                replies['runs/1/artifacts'] = {'artifacts': []}  # GitHub deletes expired artifacts too
+                with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'pull_request'}):
+                    verify_publisher.main()
+                self.assertEqual(out.read_text(), 'skip=true\nskip=true\n')
+                with patch.dict(os.environ, {**base, 'GITHUB_EVENT_NAME': 'workflow_run'}), \
+                        self.assertRaises(RuntimeError):
+                    verify_publisher.main()
+
     def test_registry_urls_reject_ambiguous_authorities_and_paths(self):
         urls = ['https://user@pypi.org/pypi/attestix/0.5.0/json',
                 'https://pypi.org:443/pypi/attestix/0.5.0/json',

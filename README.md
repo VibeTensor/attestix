@@ -327,7 +327,7 @@ attestix/                  # Canonical Python package
 The pre-v0.4.0 flat layout (`services/`, `auth/`, `storage/`, ...) is
 preserved as deprecation shims at the same paths. They re-export from the
 canonical `attestix.*` namespace and emit a `DeprecationWarning` on first
-import. The shims are deprecated, retained in 0.6.0 and removed in 0.7.0.
+import. The shims are deprecated, retained in 0.7.0 and will be removed in 0.8.0.
 
 ---
 

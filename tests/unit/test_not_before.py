@@ -64,7 +64,10 @@ def test_null_valid_from_fails_closed(credential_service):
 def _token(svc, nbf_offset):
     from attestix.auth.crypto import load_or_create_signing_key
 
-    key, did = load_or_create_signing_key()
+    from attestix import config
+
+    # The services' key file (0.7.0 reads the patched path, not the import-time default).
+    key, did = load_or_create_signing_key(config.SIGNING_KEY_FILE)
     now = int(datetime.now(timezone.utc).timestamp())
     claims = {"iss": did, "aud": "x:b", "sub": "x:b", "iat": now, "exp": now + 3600,
               "nbf": now + nbf_offset, "jti": f"j{nbf_offset}", "att": ["read"],
@@ -73,6 +76,8 @@ def _token(svc, nbf_offset):
 
 
 def test_delegation_nbf_uses_the_same_tolerance(delegation_service):
-    assert delegation_service.verify_delegation(_token(delegation_service, 30))["valid"] is True
-    late = delegation_service.verify_delegation(_token(delegation_service, 120))
+    # Minted outside the store: revocation unknown, accepted explicitly (nbf is under test).
+    assert delegation_service.verify_delegation(_token(delegation_service, 30),
+                                                on_unknown_revocation="accept")["valid"] is True
+    late = delegation_service.verify_delegation(_token(delegation_service, 120), on_unknown_revocation="accept")
     assert late["valid"] is False and late["reason"] == "Token is not yet valid"

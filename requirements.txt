@@ -24,7 +24,7 @@ httpx>=0.28.0
 # pip install web3>=7.0.0  # or: pip install attestix[blockchain]
 
 # Utilities
-python-dotenv>=1.1.0
+python-dotenv>=1.2.2
 nest-asyncio>=1.6.0
 python-json-logger>=3.3.0
 filelock>=4.3.0,<5.0.0

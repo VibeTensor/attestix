@@ -1,0 +1,889 @@
+{
+  "schema": "attestix-regpack/v1",
+  "id": "nist-ai-rmf",
+  "version": "1.0.0",
+  "title": "NIST AI Risk Management Framework 1.0 (NIST AI 100-1) and Generative AI Profile (NIST AI 600-1)",
+  "kind": "framework",
+  "binding": "voluntary",
+  "jurisdiction": "US (voluntary, used internationally)",
+  "last_reviewed": "2026-12-29",
+  "notice": "Summaries are in our own words; the NIST texts govern. Attestix records support evidence for these subcategories and actions. Using the framework is voluntary and these records do not show that a framework outcome is achieved.",
+  "scope_note": "Version 1.0.0 lists the AI RMF subcategories and GenAI profile actions where Attestix records can support evidence. Other subcategories are organisational and are not listed. The draft SI RMF 2.0 (December 2026) is not covered.",
+  "roles": {
+    "organization": "Any organisation or AI actor using the framework"
+  },
+  "conditions": {
+    "uses-generative-ai": "The system uses generative AI"
+  },
+  "groups": [
+    {
+      "id": "govern",
+      "title": "GOVERN"
+    },
+    {
+      "id": "map",
+      "title": "MAP"
+    },
+    {
+      "id": "measure",
+      "title": "MEASURE"
+    },
+    {
+      "id": "manage",
+      "title": "MANAGE"
+    },
+    {
+      "id": "genai",
+      "title": "Generative AI Profile suggested actions"
+    }
+  ],
+  "sources": [
+    {
+      "id": "nist-ai-100-1",
+      "title": "NIST AI 100-1, Artificial Intelligence Risk Management Framework (AI RMF 1.0), January 2023",
+      "publisher": "National Institute of Standards and Technology",
+      "url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf",
+      "version_date": "2023-01-26",
+      "retrieved": "2026-12-29",
+      "sha256": "7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1",
+      "verification": "verified",
+      "verification_method": "Subcategory ids and titles checked by scripts/regpacks/verify_sources.py against the PDF text and against the official OSCAL catalog (usnistgov/oscal-content commit 5006f18, sha256 09de09ecd15f861c4ec05aa192872dc2faafc3bef41c4bc57e19247e84f92545)"
+    },
+    {
+      "id": "nist-ai-600-1",
+      "title": "NIST AI 600-1, Artificial Intelligence Risk Management Framework: Generative Artificial Intelligence Profile, July 2024",
+      "publisher": "National Institute of Standards and Technology",
+      "url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf",
+      "version_date": "2024-07-26",
+      "retrieved": "2026-12-29",
+      "sha256": "6e73620ab6b64e90ef2c04bf0e0d6246185a2f4b1b13cab0df494496cff89b6a",
+      "verification": "verified",
+      "verification_method": "Action ids checked by scripts/regpacks/verify_sources.py against the PDF text"
+    }
+  ],
+  "tables": {
+    "oscal_catalog": "https://raw.githubusercontent.com/usnistgov/oscal-content/5006f18c8047643eaa70e35dd0d20a58bcc41856/nist.gov/AI100-1/ver1/json/NIST_AI-RMF_v1_catalog.json"
+  },
+  "items": [
+    {
+      "id": "nist-rmf-govern-1.1",
+      "title": "GOVERN 1.1: Legal and regulatory requirements involving AI are understood, managed, and documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 1.1",
+        "verified": true,
+        "title": "Legal and regulatory requirements involving AI are understood, managed, and documented"
+      },
+      "obligation": "Know and document the laws and rules that apply to each AI system.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "risk_category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix regulation packs list items per regulation; knowing which apply is the organisation's work.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern"
+    },
+    {
+      "id": "nist-rmf-govern-1.4",
+      "title": "GOVERN 1.4: The risk management process and its outcomes are established through transparent policies, procedures, and other controls",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 1.4",
+        "verified": true,
+        "title": "The risk management process and its outcomes are established through transparent policies, procedures, and other controls"
+      },
+      "obligation": "Run AI risk management through written, transparent policies and procedures.",
+      "evidence": [
+        {
+          "record": "risk_management",
+          "fields": [
+            "risk_measures",
+            "next_review"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records risk-management outcomes per system, not the organisation's policies.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern",
+      "checks": [
+        {
+          "record": "risk_management"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-govern-1.6",
+      "title": "GOVERN 1.6: Mechanisms are in place to inventory AI systems and are resourced according to organizational risk priorities",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 1.6",
+        "verified": true,
+        "title": "Mechanisms are in place to inventory AI systems and are resourced according to organizational risk priorities"
+      },
+      "obligation": "Keep an inventory of AI systems.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id",
+            "display_name",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix identities form an inventory of agents it knows; systems not registered are missing.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern",
+      "checks": [
+        {
+          "record": "identity"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-govern-2.1",
+      "title": "GOVERN 2.1: Roles and responsibilities and lines of communication related to mapping, measuring, and managing AI risks are documented and clear",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 2.1",
+        "verified": true,
+        "title": "Roles and responsibilities and lines of communication related to mapping, measuring, and managing AI risks are documented and clear"
+      },
+      "obligation": "Document who is responsible for mapping, measuring and managing AI risk.",
+      "evidence": [
+        {
+          "record": "delegations",
+          "fields": [
+            "issuer",
+            "audience",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records which agent or person was delegated which capability; organisational roles are outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern"
+    },
+    {
+      "id": "nist-rmf-govern-4.3",
+      "title": "GOVERN 4.3: Organizational practices are in place to enable AI testing, identification of incidents, and information sharing",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 4.3",
+        "verified": true,
+        "title": "Organizational practices are in place to enable AI testing, identification of incidents, and information sharing"
+      },
+      "obligation": "Make testing, incident identification and information sharing possible.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category",
+            "aware_at"
+          ]
+        },
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records incidents and test metrics; practices are organisational.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern"
+    },
+    {
+      "id": "nist-rmf-govern-6.1",
+      "title": "GOVERN 6.1: Policies and procedures are in place that address AI risks associated with third-party entities, including risks of infringement of a third-party's intellectual property or other rights",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "GOVERN 6.1",
+        "verified": true,
+        "title": "Policies and procedures are in place that address AI risks associated with third-party entities, including risks of infringement of a third-party's intellectual property or other rights"
+      },
+      "obligation": "Address risks from third-party data, models and services.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "base_model_provider",
+            "base_model",
+            "license"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the third-party models and datasets used (lineage and data records); policies are outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "govern"
+    },
+    {
+      "id": "nist-rmf-map-1.1",
+      "title": "MAP 1.1: Intended purposes, potentially beneficial uses, context-specific laws, norms and expectations, and prospective settings in which the AI system will be deployed are understood and documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MAP 1.1",
+        "verified": true,
+        "title": "Intended purposes, potentially beneficial uses, context-specific laws, norms and expectations, and prospective settings in which the AI system will be deployed are understood and documented"
+      },
+      "obligation": "Document the intended purpose, context and setting of the system.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "ai_system.intended_purpose"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the stated purpose; context analysis is the team's work.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "map",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "ai_system.intended_purpose"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-map-2.2",
+      "title": "MAP 2.2: Information about the AI system's knowledge limits and how system output may be utilized and overseen by humans is documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MAP 2.2",
+        "verified": true,
+        "title": "Information about the AI system's knowledge limits and how system output may be utilized and overseen by humans is documented"
+      },
+      "obligation": "Document the system's limits and how people use and oversee its output.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures",
+            "transparency.obligations"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores oversight measures and transparency text; limits are provider content.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "map"
+    },
+    {
+      "id": "nist-rmf-map-3.5",
+      "title": "MAP 3.5: Processes for human oversight are defined, assessed, and documented in accordance with organizational policies from the GOVERN function",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MAP 3.5",
+        "verified": true,
+        "title": "Processes for human oversight are defined, assessed, and documented in accordance with organizational policies from the GOVERN function"
+      },
+      "obligation": "Define and document human oversight processes.",
+      "evidence": [
+        {
+          "record": "profile",
+          "fields": [
+            "transparency.human_oversight_measures"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records oversight measures and each override; assessing the process is the team's work.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "map",
+      "checks": [
+        {
+          "record": "profile",
+          "field": "transparency.human_oversight_measures"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-map-4.1",
+      "title": "MAP 4.1: Approaches for mapping AI technology and legal risks of its components - including the use of third-party data or software - are in place, followed, and documented, as are risks of infringement of a third party's intellectual property or other rights",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MAP 4.1",
+        "verified": true,
+        "title": "Approaches for mapping AI technology and legal risks of its components - including the use of third-party data or software - are in place, followed, and documented, as are risks of infringement of a third party's intellectual property or other rights"
+      },
+      "obligation": "Map the technical and legal risks of components, including third-party data and software.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "source_url",
+            "license",
+            "base_model"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records data sources, licences and base models; mapping their risks is the team's work.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "map",
+      "checks": [
+        {
+          "record": "provenance",
+          "where": {
+            "entry_type": "training_data"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-measure-2.1",
+      "title": "MEASURE 2.1: Test sets, metrics, and details about the tools used during TEVV are documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MEASURE 2.1",
+        "verified": true,
+        "title": "Test sets, metrics, and details about the tools used during TEVV are documented"
+      },
+      "obligation": "Document test sets, metrics and test tools.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores reported metrics on the lineage record; it holds no test sets.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "measure",
+      "checks": [
+        {
+          "record": "provenance",
+          "field": "evaluation_metrics",
+          "where": {
+            "entry_type": "model_lineage"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-measure-2.7",
+      "title": "MEASURE 2.7: AI system security and resilience - as identified in the MAP function - are evaluated and documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MEASURE 2.7",
+        "verified": true,
+        "title": "AI system security and resilience - as identified in the MAP function - are evaluated and documented"
+      },
+      "obligation": "Evaluate and document security and resilience.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "signature",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix signs and chains its records; it does not test the AI system's security.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "measure"
+    },
+    {
+      "id": "nist-rmf-measure-2.8",
+      "title": "MEASURE 2.8: Risks associated with transparency and accountability - as identified in the MAP function - are examined and documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MEASURE 2.8",
+        "verified": true,
+        "title": "Risks associated with transparency and accountability - as identified in the MAP function - are examined and documented"
+      },
+      "obligation": "Examine transparency and accountability risks, for example by keeping histories and audit logs.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "input_summary",
+            "output_summary",
+            "decision_rationale",
+            "chain_hash"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix keeps a signed, hash-chained action log for the events it is sent.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "measure",
+      "checks": [
+        {
+          "record": "audit_log"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-measure-2.9",
+      "title": "MEASURE 2.9: The AI model is explained, validated, and documented, and AI system output is interpreted within its context",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MEASURE 2.9",
+        "verified": true,
+        "title": "The AI model is explained, validated, and documented, and AI system output is interpreted within its context"
+      },
+      "obligation": "Explain, validate and document the model, and interpret output in context.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "decision_rationale"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores the rationale logged for each decision; explanation methods are outside it.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "measure",
+      "checks": [
+        {
+          "record": "audit_log",
+          "field": "decision_rationale"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-measure-2.11",
+      "title": "MEASURE 2.11: Fairness and bias - as identified in the MAP function - are evaluated and results are documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MEASURE 2.11",
+        "verified": true,
+        "title": "Fairness and bias - as identified in the MAP function - are evaluated and results are documented"
+      },
+      "obligation": "Evaluate fairness and bias and keep the results.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "evaluation_metrics"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix stores reported metrics, which may include fairness metrics; it runs no bias tests.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "measure"
+    },
+    {
+      "id": "nist-rmf-manage-2.4",
+      "title": "MANAGE 2.4: Mechanisms are in place and applied, and responsibilities are assigned and understood, to supersede, disengage, or deactivate AI systems that demonstrate performance or outcomes inconsistent with intended use",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MANAGE 2.4",
+        "verified": true,
+        "title": "Mechanisms are in place and applied, and responsibilities are assigned and understood, to supersede, disengage, or deactivate AI systems that demonstrate performance or outcomes inconsistent with intended use"
+      },
+      "obligation": "Be able to supersede, disengage or deactivate a system, with assigned responsibility.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "revoked"
+          ]
+        },
+        {
+          "record": "delegations",
+          "fields": [
+            "revoked"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix can revoke an agent identity and its delegations and logs overrides; stopping the system itself is the operator's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "manage"
+    },
+    {
+      "id": "nist-rmf-manage-4.1",
+      "title": "MANAGE 4.1: Post-deployment AI system monitoring plans are implemented, including mechanisms for capturing and evaluating input from users and other relevant AI actors, appeal and override, decommissioning, incident response, recovery, and change management",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MANAGE 4.1",
+        "verified": true,
+        "title": "Post-deployment AI system monitoring plans are implemented, including mechanisms for capturing and evaluating input from users and other relevant AI actors, appeal and override, decommissioning, incident response, recovery, and change management"
+      },
+      "obligation": "Implement a post-deployment monitoring plan, including feedback, appeal and override, incident response and change handling.",
+      "evidence": [
+        {
+          "record": "post_market_monitoring_plan",
+          "fields": [
+            "data_sources",
+            "metrics",
+            "deployer_feedback_channel"
+          ]
+        },
+        {
+          "record": "audit_log",
+          "fields": [
+            "human_override"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the monitoring plan and overrides; it does not run the monitoring.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "manage",
+      "checks": [
+        {
+          "record": "post_market_monitoring_plan"
+        }
+      ]
+    },
+    {
+      "id": "nist-rmf-manage-4.3",
+      "title": "MANAGE 4.3: Incidents and errors are communicated to relevant AI actors, including affected communities. Processes for tracking, responding to, and recovering from incidents and errors are followed and documented",
+      "citation": {
+        "source": "nist-ai-100-1",
+        "ref": "MANAGE 4.3",
+        "verified": true,
+        "title": "Incidents and errors are communicated to relevant AI actors, including affected communities. Processes for tracking, responding to, and recovering from incidents and errors are followed and documented"
+      },
+      "obligation": "Track incidents and errors, communicate them, and document the response.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        },
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category",
+            "aware_at",
+            "corrective_action"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records the incident procedure and each incident with dates; communicating is the organisation's act.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2023-01-26",
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "manage",
+      "checks": [
+        {
+          "record": "incident_procedure"
+        }
+      ]
+    },
+    {
+      "id": "nist-gai-gv-1.6-001",
+      "title": "GV-1.6-001: Inventory of generative AI systems",
+      "citation": {
+        "source": "nist-ai-600-1",
+        "ref": "Action GV-1.6-001",
+        "verified": true
+      },
+      "obligation": "Add the organisation's generative AI systems to the AI system inventory, adjusting inventory requirements for generative AI risks.",
+      "evidence": [
+        {
+          "record": "identity",
+          "fields": [
+            "agent_id",
+            "capabilities"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix identities cover the agents registered with it only.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2024-07-26",
+        "conditions": [
+          "uses-generative-ai"
+        ],
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "genai",
+      "checks": [
+        {
+          "record": "identity"
+        }
+      ]
+    },
+    {
+      "id": "nist-gai-gv-6.1-008",
+      "title": "GV-6.1-008: Records of third-party changes to content",
+      "citation": {
+        "source": "nist-ai-600-1",
+        "ref": "Action GV-6.1-008",
+        "verified": true
+      },
+      "obligation": "Keep records of changes third parties make to content, with sources, timestamps and metadata, to support content provenance.",
+      "evidence": [
+        {
+          "record": "audit_log",
+          "fields": [
+            "timestamp",
+            "input_summary",
+            "output_summary"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix logs the events it is sent with timestamps; it does not track content edits on its own.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2024-07-26",
+        "conditions": [
+          "uses-generative-ai"
+        ],
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "genai"
+    },
+    {
+      "id": "nist-gai-mp-2.1-001",
+      "title": "MP-2.1-001: Data origin and content lineage",
+      "citation": {
+        "source": "nist-ai-600-1",
+        "ref": "Action MP-2.1-001",
+        "verified": true
+      },
+      "obligation": "Set assumptions and practices for determining data origin and content lineage.",
+      "evidence": [
+        {
+          "record": "provenance",
+          "fields": [
+            "source_url",
+            "base_model"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records data sources and model lineage; the practices are the organisation's.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2024-07-26",
+        "conditions": [
+          "uses-generative-ai"
+        ],
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "genai",
+      "checks": [
+        {
+          "record": "provenance"
+        }
+      ]
+    },
+    {
+      "id": "nist-gai-mg-4.3-002",
+      "title": "MG-4.3-002: Tracking reported errors, near-misses and negative impacts",
+      "citation": {
+        "source": "nist-ai-600-1",
+        "ref": "Action MG-4.3-002",
+        "verified": true
+      },
+      "obligation": "Keep policies and procedures to record and track reported errors, near-misses and negative impacts of generative AI.",
+      "evidence": [
+        {
+          "record": "incident_procedure",
+          "fields": [
+            "procedure"
+          ]
+        },
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "category"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix records serious incidents and the reporting procedure; minor errors are only in the action log if sent.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2024-07-26",
+        "conditions": [
+          "uses-generative-ai"
+        ],
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "genai",
+      "checks": [
+        {
+          "record": "incident_procedure"
+        }
+      ]
+    },
+    {
+      "id": "nist-gai-mg-4.3-003",
+      "title": "MG-4.3-003: Reporting incidents under legal and regulatory requirements",
+      "citation": {
+        "source": "nist-ai-600-1",
+        "ref": "Action MG-4.3-003",
+        "verified": true
+      },
+      "obligation": "Report generative AI incidents as laws and regulations require.",
+      "evidence": [
+        {
+          "record": "serious_incidents",
+          "fields": [
+            "report_due_by",
+            "initial_report_at",
+            "complete_report_at"
+          ]
+        }
+      ],
+      "attestix_cannot": "Attestix tracks reporting deadlines per incident; filing reports is the organisation's act.",
+      "applicability": {
+        "roles": [
+          "organization"
+        ],
+        "in_force": "2024-07-26",
+        "conditions": [
+          "uses-generative-ai"
+        ],
+        "in_force_note": "Voluntary framework; the date is publication, not a legal start date."
+      },
+      "lawyer_review": false,
+      "group": "genai"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+W3C vc-di-ecdsa test vectors, ecdsa-jcs-2019 with P-256, copied unchanged.
+Source: https://github.com/w3c/vc-di-ecdsa/tree/ffa5f74f88f3ba50fcbd11f7bbd358ba5c804ae6/TestVectors/ecdsa-jcs-2019-p256
+Key pair: https://github.com/w3c/vc-di-ecdsa/blob/ffa5f74f88f3ba50fcbd11f7bbd358ba5c804ae6/TestVectors/p256KeyPair.json (a published test key)
+Commit: ffa5f74f88f3ba50fcbd11f7bbd358ba5c804ae6 (2026-12-14)

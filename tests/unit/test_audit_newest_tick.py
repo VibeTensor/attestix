@@ -10,7 +10,8 @@ from tests.unit.test_anchoring import AGENT, _config, _log, _run, _trust, witnes
 
 def _files():
     f = Path(config.PROVENANCE_FILE)
-    return [f, Path(str(f) + ".journal")]
+    # 0.7.0: appends live in the shared WAL until it is folded.
+    return [f, Path(str(f) + ".journal"), Path(config.DATA_DIR) / "attestix.journal"]
 
 
 def _setup(tmp_path, witness):

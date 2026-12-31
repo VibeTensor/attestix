@@ -1,6 +1,6 @@
 """Legacy shim for :mod:`attestix.api.main`.
 
-This module is deprecated and may be removed in Attestix 0.7.0. Update to::
+This module is deprecated and will be removed in Attestix 0.8.0. Update to::
 
     uvicorn attestix.api.main:app
     from attestix.api.main import app

@@ -22,17 +22,14 @@ the Repository write commits.
 """
 
 import logging
-import threading
 import uuid
 from typing import Callable, List, Optional, Union
 
-import attestix_core
 
 from attestix.audit import checkpoint as cp
 from attestix.audit.events import ERASURE_ACTION, GENESIS_HASH, AuditEvent, compute_change_digest, verify_chain
-from attestix.config import storage_transaction
 from attestix.storage import Repository, default_repository
-from attestix.storage.repository import DEFAULT_TENANT
+from attestix.storage.repository import DEFAULT_TENANT, ConflictError
 
 #: The collection AuditEvents are persisted to by the default local sink.
 AUDIT_COLLECTION = "audit"
@@ -40,6 +37,8 @@ AUDIT_COLLECTION = "audit"
 #: range (frontier) that lets the next emit sign a new one in O(log n).
 CHECKPOINT_COLLECTION = "audit_checkpoints"
 _INSTANCE_KEY = object()
+#: Attempts at extending a chain when another writer extends it first.
+from attestix.storage.repository import CAS_RETRIES as CHAIN_RETRIES, backoff  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
@@ -65,35 +64,6 @@ class AuditEventEmitter:
         # (loaded on first use). An injected repository checkpoints only when a
         # signer is given, as it may not have the checkpoint collection.
         self._signer = signer if signer is not None else (_INSTANCE_KEY if repository is None else None)
-        # Serialize chain computation within this process so two threads reading
-        # the same tenant's last hash cannot both append off the same prev_hash.
-        # (The file Repository's own filelock guards cross-process atomicity; this
-        # guards in-process emitters sharing one Repository instance.)
-        self._lock = threading.Lock()
-
-    def _last_chain_hash(self, tenant_id: str) -> str:
-        """Return the chain_hash of the most recent event in ``tenant_id``'s chain.
-
-        Falls back to :data:`GENESIS_HASH` when the tenant has no events yet. The
-        Repository scopes ``list`` by tenant, so cross-tenant events never enter
-        this chain (each tenant has its own chain, data-model §4).
-        """
-        # Performance (issue #108): use the backend's ``last_record`` fast-path
-        # when available (the default FileRepository exposes it) so finding the
-        # chain head is O(1)-from-tail instead of copying the entire, ever-growing
-        # event list on every emit. Fall back to a full ``list`` otherwise.
-        last_record = getattr(self._repo, "last_record", None)
-        if callable(last_record):
-            last = last_record(AUDIT_COLLECTION, tenant_id=tenant_id)
-        else:
-            events = self._repo.list(
-                AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id"
-            )
-            last = events[-1] if events else None
-        if not last:
-            return GENESIS_HASH
-        # Events are appended in order; the last persisted is the chain head.
-        return last.get("chain_hash", GENESIS_HASH)
 
     def emit(
         self,
@@ -112,39 +82,61 @@ class AuditEventEmitter:
         underlying state change has committed (FR-018): a caller that catches a
         write failure must not call ``emit``.
         """
-        # Only the chain-head read and append hold the storage lock; a slow
-        # external sink must not block every other storage operation.
-        with storage_transaction(), self._lock:
-            prev_hash = self._last_chain_hash(tenant_id)
+        # No lock: the event and its checkpoint are one write, conditional on
+        # the tenant's chain head and checkpoint row being as read, so writers
+        # on other tenants never wait and two writers can never fork the chain.
+        for attempt in range(CHAIN_RETRIES):
+            event, ops, guards = self.prepare(action=action, target_id=target_id, target_collection=target_collection,
+                                              actor=actor, tenant_id=tenant_id, before=before, after=after)
+            try:
+                self._repo.apply_ops(AUDIT_COLLECTION, ops, guard=guards, tenant_id=tenant_id)
+            except ConflictError:
+                if attempt + 1 == CHAIN_RETRIES:
+                    raise
+                backoff(attempt)
+                continue  # another writer extended the chain: re-read the head
+            break
+        if self._sink is not None:
+            self._sink(event)
+        return event
+
+    def prepare(self, *, action: str, target_id: str, target_collection: str, actor: str,
+                tenant_id: str = DEFAULT_TENANT, before: Optional[dict] = None, after: Optional[dict] = None):
+        """``(event, ops, guards)`` for one event and its checkpoint, not yet
+        written: for a caller that writes them in the same atomic record as its
+        own change (``Repository.apply_many``), then calls :meth:`forward`."""
+        for attempt in range(CHAIN_RETRIES):
+            last, head = self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)
+            prev_hash = (last or {}).get("chain_hash", GENESIS_HASH)
             row = None
             if self._signer is not None:
                 row = self._repo.get(CHECKPOINT_COLLECTION, tenant_id, tenant_id=tenant_id, id_field="tenant_id")
+                # A writer that committed between the two reads leaves the row
+                # ahead of the head read: read again rather than rebuild (O(n)).
+                if row is not None and row.get("head") != prev_hash and attempt + 1 < CHAIN_RETRIES \
+                        and self._repo.last(AUDIT_COLLECTION, tenant_id=tenant_id)[1] != head:
+                    backoff(attempt)
+                    continue
             event = AuditEvent.create(
-                action=action,
-                target_id=target_id,
-                target_collection=target_collection,
-                actor=actor,
-                tenant_id=tenant_id,
-                before=before,
-                after=after,
-                prev_hash=prev_hash,
+                action=action, target_id=target_id, target_collection=target_collection, actor=actor,
+                tenant_id=tenant_id, before=before, after=after, prev_hash=prev_hash,
                 # An event that extends a checkpointed chain says so inside its
                 # hashed body, so deleting the checkpoint reads as MISSING.
                 event_id=f"{cp.EVENT_ID_PREFIX}{uuid.uuid4().hex[:12]}" if row is not None else None,
             )
-            # Persist to the local sink (the audit collection) first so the
-            # chain is durable, then forward to any external sink.
-            self._repo.create(
-                AUDIT_COLLECTION,
-                event.to_dict(),
-                tenant_id=tenant_id,
-                id_field="event_id",
-            )
+            ops = [["append", "events", {**event.to_dict(), "tenant_id": tenant_id}, event.event_id]]
             if self._signer is not None:
-                self._checkpoint(tenant_id, event, row)
+                new_row = self._next_checkpoint(tenant_id, event, row)
+                if new_row is not None:
+                    ops.append(["put_by", "checkpoints", {"tenant_id": tenant_id}, new_row])
+            guards = [("events", head), {"row": "checkpoints", "match": {"tenant_id": tenant_id}, "expected": row}]
+            return event, ops, guards
+        raise ConflictError("the audit chain kept moving while an event was prepared")
+
+    def forward(self, event: AuditEvent) -> None:
+        """Send a written event to the external sink, if any."""
         if self._sink is not None:
             self._sink(event)
-        return event
 
     def read_chain(self, tenant_id: str = DEFAULT_TENANT) -> List[AuditEvent]:
         """Return this tenant's persisted events in chain order (verification).
@@ -176,49 +168,50 @@ class AuditEventEmitter:
 
     def _get_signer(self):
         if self._signer is _INSTANCE_KEY:
-            from attestix.signing import InProcessSigner
-            self._signer = InProcessSigner()
+            from attestix.signing import select_signer
+            self._signer = select_signer(purpose="log")
         return self._signer
 
-    def _checkpoint(self, tenant_id: str, event: AuditEvent, row: Optional[dict]) -> None:
-        """Extend the tenant's compact range by ``event`` and sign a new head.
+    def _next_checkpoint(self, tenant_id: str, event: AuditEvent, row: Optional[dict]) -> Optional[dict]:
+        """The tenant's checkpoint row after ``event``: its compact range
+        extended by one leaf and a new signed head (O(log n)).
 
-        The event and its checkpoint are two writes. If the checkpoint write was
-        lost (a crash, a full disk), the stored head is not the new event's
-        parent: the range is rebuilt from the chain, but only when the stored
-        checkpoint still verifies against it, so a cut or edited chain is never
-        signed into validity (its checkpoint is then left as it is).
+        Before extending, the stored range must match the stored signed
+        checkpoint (size, root, log) and end at ``event``'s parent. Otherwise
+        (first checkpoint, a lost or edited row) the range is rebuilt from the
+        chain, but only when the stored checkpoint still verifies against it,
+        so a cut or edited chain is never signed into validity: the event is
+        then written without a new checkpoint (and the error logged).
         """
-        # ponytail: a second write of audit.json per emit; fold into one write if
-        # emit throughput matters more than the checkpoint.
-        create = row is None
-        if row is not None and row.get("head") == event.prev_hash:
-            frontier = attestix_core.merkle_append(
-                [bytes.fromhex(h) for h in row["frontier"]], row["size"], cp.leaves([event.to_dict()])[0])
-            row = {**row, "size": row["size"] + 1}
-        else:
-            # First checkpoint (cover events written before too), or recovery.
-            events = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
-            prior = events[:-1]
-            report = cp.verify_checkpoint(row.get("checkpoint") if row else None, self._get_signer().did,
-                                          cp.event_log_id_for(prior), prior)
-            if report["status"] in cp.FAILED:
-                logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
-                             "the checkpoint is not re-signed", tenant_id, report["status"], report["detail"])
-                return
-            frontier = []
-            for size, leaf in enumerate(cp.leaves(events)):
-                frontier = attestix_core.merkle_append(frontier, size, leaf)
-            row = {**(row or {}), "tenant_id": tenant_id, "log_id": cp.event_log_id_for(events),
-                   "size": len(events)}
-        root = attestix_core.merkle_frontier_root(frontier).hex()
-        row["frontier"] = [h.hex() for h in frontier]
-        row["head"] = event.chain_hash
-        row["checkpoint"] = cp.sign_head(self._get_signer(), row["log_id"], row["size"], root)
-        if create:
-            self._repo.create(CHECKPOINT_COLLECTION, row, tenant_id=tenant_id, id_field="tenant_id")
-        else:
-            self._repo.update(CHECKPOINT_COLLECTION, tenant_id, row, tenant_id=tenant_id, id_field="tenant_id")
+        me = self._get_signer()
+        if row is not None and row.get("head") == event.prev_hash and "frontier" in row:
+            old = row.get("checkpoint")
+            check = cp.verify_head(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
+                                   row.get("log_id"), row.get("size"), row["frontier"], current_key=me.public_key())
+            if check["status"] == cp.VERIFIED:
+                frontier = cp.extend(row["frontier"], row["size"], event.to_dict())
+                new = {**row, "size": row["size"] + 1, "frontier": frontier, "head": event.chain_hash}
+                new["checkpoint"] = cp.sign_head(me, new["log_id"], new["size"], cp.frontier_root(frontier))
+                return new
+            logger.error("audit checkpoint row of tenant %s does not match its signed checkpoint (%s: %s); "
+                         "rebuilding from the chain", tenant_id, check["status"], check["detail"])
+        # First checkpoint (cover events written before too), or recovery: O(n).
+        prior = self._repo.list(AUDIT_COLLECTION, tenant_id=tenant_id, id_field="event_id")
+        old = row.get("checkpoint") if row else None
+        report = cp.verify_checkpoint(old, cp.trusted_signer(old, me.did, current_key=me.public_key()),
+                                      cp.event_log_id_for(prior), prior, current_key=me.public_key())
+        if report["status"] in cp.FAILED:
+            logger.error("audit event chain of tenant %s fails its checkpoint (%s: %s); "
+                         "the checkpoint is not re-signed", tenant_id, report["status"], report["detail"])
+            return None
+        events = [*prior, event.to_dict()]
+        frontier: list = []
+        for size, entry in enumerate(events):
+            frontier = cp.extend(frontier, size, entry)
+        new = {**(row or {}), "tenant_id": tenant_id, "log_id": cp.event_log_id_for(events),
+               "size": len(events), "frontier": frontier, "head": event.chain_hash}
+        new["checkpoint"] = cp.sign_head(me, new["log_id"], new["size"], cp.frontier_root(frontier))
+        return new
 
     def latest_checkpoint(self, tenant_id: str = DEFAULT_TENANT) -> Optional[dict]:
         """The stored signed checkpoint of ``tenant_id``'s event chain, if any."""
@@ -251,9 +244,14 @@ class AuditEventEmitter:
         problems = [] if chain.valid else [f"Chain BROKEN: {chain.failure_reason}"]
         did = signer_did or self._get_signer().did
         log_id = cp.event_log_id_for(records)
-        result = {"checkpoint": cp.verify_checkpoint(self.latest_checkpoint(tenant_id), did, log_id, records)}
+        latest = self.latest_checkpoint(tenant_id)
+        # Without an explicit signer_did, an older key is accepted per the key history.
+        mine = None if signer_did else self._get_signer().public_key()
+        pick = (lambda c: did) if signer_did else (lambda c: cp.trusted_signer(c, did, current_key=mine))
+        result = {"checkpoint": cp.verify_checkpoint(latest, pick(latest), log_id, records, current_key=mine)}
         if external_checkpoint is not None:
-            result["external_checkpoint"] = cp.verify_checkpoint(external_checkpoint, did, log_id, records)
+            result["external_checkpoint"] = cp.verify_checkpoint(
+                external_checkpoint, pick(external_checkpoint), log_id, records, current_key=mine)
         for name, report in result.items():
             if report["status"] in cp.FAILED:
                 label = "Checkpoint" if name == "checkpoint" else "External checkpoint"

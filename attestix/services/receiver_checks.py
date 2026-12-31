@@ -58,18 +58,21 @@ def check_chain(
     *,
     expected_audience: Optional[str] = None,
     expected_root: Optional[str] = None,
-    on_unknown_revocation: str = ACCEPT,
+    on_unknown_revocation: Optional[str] = None,
 ) -> dict:
     """Verify a delegation chain and apply the receiver's own requirements.
 
     Returns the ``verify_delegation`` result extended with ``root_principal``,
     ``lineage`` (jtis, root first) and ``chain_revocation_status``. A refusal adds
     ``reason_code``: ``root_principal_mismatch`` or ``revocation_status_indeterminate``.
+    ``on_unknown_revocation`` defaults to ``"refuse"`` (fail closed; see
+    ``unknown_revocation_mode``); ``"accept"`` is the explicit opt-out.
     """
-    if on_unknown_revocation not in (ACCEPT, REFUSE):
-        raise ValueError("on_unknown_revocation must be 'accept' or 'refuse'")
+    from attestix.services.delegation_service import unknown_revocation_mode
+    on_unknown_revocation = unknown_revocation_mode(on_unknown_revocation)
     kwargs = {"expected_audience": expected_audience} if expected_audience is not None else {}
-    result = service.verify_delegation(token, **kwargs)
+    # The unknown-status decision is made here, with the list of unknown tokens.
+    result = service.verify_delegation(token, on_unknown_revocation=ACCEPT, **kwargs)
     if not result.get("valid"):
         return result
     try:

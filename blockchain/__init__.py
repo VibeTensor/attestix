@@ -18,7 +18,7 @@ import warnings as _warnings
 
 _warnings.warn(
     "Importing from the top-level `blockchain` package is deprecated and will be "
-    "removed in Attestix 0.7.0. Update your imports to "
+    "removed in Attestix 0.8.0. Update your imports to "
     "`from attestix.blockchain...` (canonical namespace).",
     DeprecationWarning,
     stacklevel=2,

@@ -82,3 +82,17 @@ class TestHybridAntiStripping:
         ed_sig = pqc.hybrid_sign(ed_priv, pq_sec, PAYLOAD).split("~", 1)[0]
         forged = f"{ed_sig}~{pqc.mldsa_sign(other_sec, PAYLOAD)}"
         assert pqc.hybrid_verify(ed_pub, pq_pub, PAYLOAD, forged) is False
+
+
+def test_first_use_warns_that_the_extra_is_experimental(monkeypatch):
+    """0.7.0: dilithium-py is not for real cryptography; the module says so at runtime."""
+    import warnings
+
+    from attestix.auth import pqc
+    monkeypatch.setattr(pqc, "_WARNED", False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pqc._ml_dsa()
+        pqc._ml_dsa()
+    hits = [w for w in caught if issubclass(w.category, pqc.ExperimentalCryptoWarning)]
+    assert len(hits) == 1 and "must not" in str(hits[0].message)

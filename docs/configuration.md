@@ -17,7 +17,8 @@ Attestix is configured via environment variables. No config file is needed for b
 | `ATTESTIX_LOG_REDACT` | No | on | `0` turns off redaction of secrets and personal data in action-log summaries |
 | `ATTESTIX_LOG_REDACT_PATTERNS` | No | `[]` | JSON list of extra redaction regular expressions |
 | `ATTESTIX_ALLOW_UNKNOWN_DELEGATORS` | No | off | `1` signs root delegations for agent ids that are not registered identities |
-| `ATTESTIX_STORAGE` | No | `file` | Only `file` is supported; any other value stops startup with an error |
+| `ATTESTIX_STORAGE` | No | `file` | Storage backend: `file`, `memory`, `sqlite`, `postgres`, `s3`, `azure`, `gcs` ([Storage](storage.md)); an unknown value is an error |
+| `ATTESTIX_STORAGE_URL` | No | none | Storage URL for the backend (overrides `[storage] url`); may hold a Postgres password, unlike the config file |
 | `ATTESTIX_SIGNER` | No | `inprocess` | Only `inprocess` is supported; any other value stops startup with an error |
 | `DEFAULT_EXPIRY_DAYS` | No | `365` | Default lifetime of an identity |
 | `UNIVERSAL_RESOLVER_URL` | No | `https://dev.uniresolver.io/1.0/identifiers/` | Resolver for DID methods other than `did:key` and `did:web` |

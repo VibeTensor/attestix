@@ -1,6 +1,7 @@
-"""Compliance MCP tools for Attestix (8 tools).
+"""Compliance MCP tools for Attestix (10 tools).
 
-EU AI Act compliance profiles, conformity assessments, and declarations.
+EU AI Act compliance profiles, conformity assessments, declarations, Article
+9/72/73 evidence records, and regulation-pack gap reports.
 """
 
 import json
@@ -262,3 +263,100 @@ def register(mcp):
             {"format": format.lower(), "files": {k: json.loads(v) for k, v in docs.items()}},
             indent=2,
         )
+
+    @mcp.tool()
+    async def regulation_packs(
+        action: str = "list",
+        pack_id: str = "",
+        agent_id: str = "",
+        roles: str = "",
+        risk_class: str = "",
+        conditions: str = "",
+    ) -> str:
+        """List, show, or report against Attestix regulation packs.
+
+        Packs map regulations and standards (EU AI Act, NIST AI RMF, ISO/IEC
+        42001 and 27001 titles, CBUAE AI guidance, DIFC Regulation 10, UAE PDPL,
+        India DPDP) to the Attestix records that support evidence for each item,
+        and say what Attestix cannot do. Every pack is signed and checked on load.
+        A report lists recorded evidence only; it is not a legal assessment.
+
+        Args:
+            action: list, show, or report.
+            pack_id: Pack id for show and report (e.g. eu-ai-act).
+            agent_id: Agent for report.
+            roles: Comma-separated roles under the pack (e.g. provider,deployer); empty means all.
+            risk_class: Risk class for report; empty uses the agent's compliance profile.
+            conditions: JSON object of pack conditions, e.g. {"processes-personal-data": true}.
+        """
+        from attestix.packs import PackError, builtin_ids, gap_report, load_pack
+
+        try:
+            if action == "list":
+                return json.dumps([load_pack(i).summary() for i in builtin_ids()], indent=2)
+            err = _validate_required({"pack_id": pack_id})
+            if err:
+                return err
+            pack = load_pack(pack_id)
+            if action == "show":
+                return json.dumps(pack.data, indent=2)
+            if action != "report":
+                return json.dumps({"error": "action must be list, show or report"})
+            err = _validate_required({"agent_id": agent_id})
+            if err:
+                return err
+            cond = json.loads(conditions) if conditions.strip() else {}
+            if not isinstance(cond, dict) or not all(isinstance(v, bool) for v in cond.values()):
+                return json.dumps({"error": "conditions must be a JSON object of booleans"})
+            report = gap_report(pack, agent_id=agent_id,
+                                roles=[r.strip() for r in roles.split(",") if r.strip()] or None,
+                                risk_class=risk_class or None, conditions=cond)
+            return json.dumps(report, indent=2, default=str)
+        except (PackError, ValueError) as e:
+            return json.dumps({"error": str(e)})
+
+    @mcp.tool()
+    async def record_eu_ai_act_evidence(agent_id: str, record_type: str, details: str) -> str:
+        """Record EU AI Act Article 9, 72 or 73 evidence for an agent (signed, append-only).
+
+        Records what the provider states; Attestix does not judge adequacy.
+
+        Args:
+            agent_id: The Attestix agent ID (needs a compliance profile).
+            record_type: risk_management (Art 9: known_risks, risk_measures, ...),
+                post_market_monitoring_plan (Art 72: data_sources, metrics, review_frequency, ...),
+                incident_procedure (Art 73: procedure, authorities, ...),
+                serious_incident (Art 73: description, category, aware_at, ...; sets the report deadline),
+                or serious_incident_update (incident_id plus initial_report_at, complete_report_at,
+                corrective_action, authority_reference).
+            details: JSON object with the fields for that record type.
+        """
+        err = _validate_required({"agent_id": agent_id, "record_type": record_type, "details": details})
+        if err:
+            return err
+        from attestix.services.cache import get_service
+        from attestix.services.compliance_service import ComplianceService
+
+        try:
+            fields = json.loads(details)
+        except ValueError:
+            return json.dumps({"error": "details must be a JSON object"})
+        if not isinstance(fields, dict):
+            return json.dumps({"error": "details must be a JSON object"})
+        svc = get_service(ComplianceService)
+        methods = {
+            "risk_management": svc.record_risk_management,
+            "post_market_monitoring_plan": svc.record_post_market_monitoring_plan,
+            "incident_procedure": svc.record_incident_procedure,
+            "serious_incident": svc.record_serious_incident,
+        }
+        try:
+            if record_type == "serious_incident_update":
+                result = svc.update_serious_incident(**fields)
+            elif record_type in methods:
+                result = methods[record_type](agent_id=agent_id, **fields)
+            else:
+                return json.dumps({"error": f"unknown record_type {record_type!r}"})
+        except TypeError as e:
+            return json.dumps({"error": f"bad fields for {record_type}: {e}"})
+        return json.dumps(result, indent=2, default=str)

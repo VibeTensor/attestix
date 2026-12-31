@@ -18,7 +18,7 @@ import warnings as _warnings
 
 _warnings.warn(
     "Importing from the top-level `tenancy` package is deprecated and will be "
-    "removed in Attestix 0.7.0. Update your imports to "
+    "removed in Attestix 0.8.0. Update your imports to "
     "`from attestix.tenancy...` (canonical namespace).",
     DeprecationWarning,
     stacklevel=2,

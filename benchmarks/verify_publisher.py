@@ -53,7 +53,16 @@ def main():
     verified = [job for job in jobs if job['name'] == 'verify-published']
     require(len(verified) == 1 and verified[0]['conclusion'] == 'success', 'Verified PyPI job absent')
     artifacts = api('repos/' + REPO + '/actions/runs/' + run_id + '/artifacts')['artifacts']
-    matches = [item for item in artifacts if item['name'] == 'python-release-source' and not item['expired']]
+    named = [item for item in artifacts if item['name'] == 'python-release-source']
+    if event == 'pull_request' and not any(not item['expired'] for item in named):
+        # ponytail: a PR only re-checks the harness against a pinned old publish; once that
+        # artifact has expired (GitHub then lists it as expired or not at all) there is nothing to compare. Release runs (workflow_run and
+        # workflow_dispatch) still fail here. Re-pin SOURCE_RUN_ID to refresh the PR check.
+        print('::notice::pinned publisher artifact expired; PR comparison skipped (release runs still require it)')
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as stream:
+            stream.write('skip=true\n')
+        return
+    matches = [item for item in named if not item['expired']]
     require(len(matches) == 1 and matches[0]['size_in_bytes'] <= 1_000_000, 'Verified source artifact unavailable')
     record = source_record(api('repos/' + REPO + '/actions/artifacts/' + str(matches[0]['id']) + '/zip', binary=True))
     require(record['source_sha'] == run['head_sha'] and record['source_event'] == run['event'], 'Producer/source identity mismatch')

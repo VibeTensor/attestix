@@ -58,7 +58,6 @@ def _signer():
 
 @pytest.mark.parametrize("damage,status", [
     (lambda d: d.update(audit_log=d["audit_log"][:-2]), "truncated"),
-    (lambda d: d["audit_log"][1].update(chain_hash="00" * 32), "mismatch"),
     (lambda d: (d["audit_log"].pop(), d.update(checkpoints=[])), "missing"),
 ])
 def test_damaged_log_refuses_the_next_write(damage, status):
@@ -73,6 +72,20 @@ def test_damaged_log_refuses_the_next_write(damage, status):
     report = svc.verify_audit_trail(AGENT)
     assert not report["valid"] and report["checkpoint"]["status"] == status
     assert report["entries_checked"] == entries
+
+
+def test_mid_log_edit_is_never_signed_into_validity():
+    """0.7.0 appends in O(log n): an edit in the middle of the log is not seen
+    at write time (only the tail and the compact range are), but the new
+    checkpoint is built from the stored range, never from the edited entries,
+    so full verification still reports the edit as a mismatch."""
+    svc = ProvenanceService()
+    for i in range(5):
+        assert "error" not in svc.log_action(AGENT, "inference", input_summary=f"e{i}")
+    _edit("provenance", lambda d: d["audit_log"][1].update(chain_hash="00" * 32))
+    assert "error" not in svc.log_action(AGENT, "inference", input_summary="next")
+    report = svc.verify_audit_trail(AGENT)
+    assert not report["valid"] and report["checkpoint"]["status"] == "mismatch"
 
 
 def test_intact_and_legacy_logs_still_accept_writes():
@@ -119,34 +132,37 @@ def test_cut_event_chain_is_not_resigned():
 # --- B3: a crash between an event and its checkpoint is not a tamper report ---
 
 def test_lost_checkpoint_line_recovers_on_the_next_emit():
+    # 0.7.0: an event and its checkpoint are one journal line, so a lost line
+    # takes both: the chain and its checkpoint stay consistent.
     _events(4)
-    journal = Path(str(config.AUDIT_FILE) + ".journal")
+    journal = config.DATA_DIR / "attestix.journal"  # 0.7.0: the shared write-ahead log
     lines = journal.read_bytes().splitlines(keepends=True)
-    assert b"checkpoints" in lines[-1]
-    journal.write_bytes(b"".join(lines[:-1]))  # the checkpoint write never landed
+    assert b"checkpoints" in lines[-1] and b"events" in lines[-1]
+    journal.write_bytes(b"".join(lines[:-1]))  # the last write never landed
     report = AuditEventEmitter().verify()
-    assert report["valid"] and report["checkpoint"]["uncovered_entries"] == 1
+    assert report["valid"] and report["checkpoint"]["uncovered_entries"] == 0
     _events(2)
     report = AuditEventEmitter().verify()
     assert report["valid"], report["problems"]
-    assert report["checkpoint"]["status"] == "verified" and report["checkpoint"]["tree_size"] == 6
+    assert report["checkpoint"]["status"] == "verified" and report["checkpoint"]["tree_size"] == 5
 
 
 def test_kill_between_event_and_checkpoint(tmp_path):
     data = tmp_path / "crash"
     emit = ("AuditEventEmitter().emit(action='identity.create', target_id='attestix:x', "
             "target_collection='identities', actor='did:key:zServer')\n")
+    # Killed inside the one write that holds the event and its checkpoint.
     crash = (emit * 3 + "from attestix.storage.file_repository import FileRepository\n"
-             "update = FileRepository.update\n"
-             "def die(self, collection, *a, **k):\n"
-             "    if collection == 'audit_checkpoints':\n"
+             "commit = FileRepository._commit_wal\n"
+             "def die(self, items):\n"
+             "    if any(op[1] == 'checkpoints' for _, _, ops in items for op in ops):\n"
              "        os._exit(9)\n"
-             "    return update(self, collection, *a, **k)\n"
-             "FileRepository.update = die\n" + emit)
+             "    return commit(self, items)\n"
+             "FileRepository._commit_wal = die\n" + emit)
     assert _py(crash, data).returncode == 9
     report = _out(_py(emit * 2 + "r = AuditEventEmitter().verify()\n"
                       "print(json.dumps({'valid': r['valid'], 'cp': r['checkpoint']}))", data))
-    assert report["valid"] and report["cp"]["status"] == "verified" and report["cp"]["tree_size"] == 6
+    assert report["valid"] and report["cp"]["status"] == "verified" and report["cp"]["tree_size"] == 5
 
 
 # --- B4: purge keeps imported VC 2.0 revocations ------------------------------
@@ -189,9 +205,8 @@ def test_fast_mode_applies_each_journal_line_once(tmp_path):
     data = tmp_path / "fast"
     log = "p = ProvenanceService()\nfor i in range({n}): p.log_action('a', 'inference', input_summary='{text}')\n"
     _out(_py(log.format(n=5, text="safe") + "print(1)", data))
-    assert (data / "provenance.json.journal").exists()
+    assert (data / "attestix.journal").exists()
     _out(_py(log.format(n=1, text="fast") + "config._repo().flush()\nprint(1)", data, ATTESTIX_DURABILITY="fast"))
-    assert not (data / "provenance.json.journal").exists()
     report = _out(_py("r = ProvenanceService().verify_audit_trail('a')\n"
                       "print(json.dumps([r['valid'], r['entries_checked']]))", data))
     assert report == [True, 6]
@@ -240,7 +255,7 @@ def test_verify_sees_a_same_size_edit_with_mtime_restored():
     for i in range(5):
         svc.log_action(AGENT, "inference", input_summary=f"in {i}")
     assert svc.verify_audit_trail(AGENT)["valid"]
-    journal = Path(str(config.PROVENANCE_FILE) + ".journal")
+    journal = config.DATA_DIR / "attestix.journal"  # 0.7.0: the shared write-ahead log
     st = os.stat(journal)
     raw = journal.read_bytes()
     assert b'"in 4"' in raw

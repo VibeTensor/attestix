@@ -76,9 +76,10 @@ def test_vc2_without_status_keeps_date_and_integer_checks(svc):
 
 def test_locally_revoked_id_is_reported(svc):
     cred = signed(svc, id="urn:uuid:0b6f5a3e-1111-4222-8333-944455556666")
-    data = cs.load_credentials()
-    data["revoked_ids"] = [cred["id"]]
-    cs.save_credentials(data)
+    # 0.7.0 storage contract: revoked ids are record-level rows (the write
+    # revoke_credential makes), not a rewrite of the whole document.
+    from attestix import config
+    config.apply_ops("credentials", [["add_unique", "revoked_ids", {"": cred["id"]}, cred["id"], True]])
     result = svc.verify_credential_external(cred)
     assert result["valid"] is False and result["revocation_status"] == "revoked"
 

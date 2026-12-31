@@ -41,10 +41,10 @@ jobs:
       # Hash-pin every dependency to satisfy OpenSSF Scorecard's Pinned-
       # Dependencies check (PinnedDependenciesID: pipCommand not pinned by
       # hash). `requirements-ci.txt` is generated from pyproject.toml's
-      # [dev,blockchain,security] extras + requirements-api.txt via:
+      # [dev,blockchain,security,pqc] extras + requirements-api.txt via:
       #
       #   uv pip compile --universal --python-version 3.11 --generate-hashes \
-      #     --extra dev --extra blockchain --extra security \
+      #     --extra dev --extra blockchain --extra security --extra pqc \
       #     --output-file requirements-ci.txt pyproject.toml requirements-api.txt
       #
       # Dependabot's pip ecosystem (configured in .github/dependabot.yml)
