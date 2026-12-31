@@ -171,4 +171,13 @@ def test_cache_directories_are_not_scanned(tmp_path):
 
 
 def test_real_checkout_passes():
-    guard.require_dated_changelog(ROOT, guard.project_metadata(ROOT, 'v0.6.1')['version'])
+    # attestix 0.6.1 keeps its dated heading. A core-only release (attestix-core
+    # 0.1.3) carries the release-date token in its own heading until the release
+    # PR dates it; nowhere else.
+    text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    assert '## [0.6.1] - 2026-12-29' in text
+    if guard.PLACEHOLDER in text:
+        assert text.count(guard.PLACEHOLDER) == 1
+        assert f'## attestix-core 0.1.3 - {guard.PLACEHOLDER}' in text
+    else:
+        guard.require_dated_changelog(ROOT, guard.project_metadata(ROOT, 'v0.6.1')['version'])
