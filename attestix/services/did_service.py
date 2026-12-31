@@ -248,7 +248,10 @@ class DIDService:
             ).decode("ascii")
         except ValueError as e:
             logger.warning("did:key %s does not decode: %s", did, e)
-            return {"error": "not a valid did:key", "did": did}
+            # A fixed reason for the caller: the small-order refusal is named, the rest is generic.
+            reason = ("refused: small-order Ed25519 public key" if "small-order" in str(e)
+                      else "not a valid did:key")
+            return {"error": reason, "did": did}
         if len(pub_bytes) != 32:  # P-256: a Multikey (W3C Controlled Identifiers)
             key_id = f"{did}{did_key_fragment(did)}"
             return {
