@@ -69,6 +69,41 @@ def require_dated_changelog(root: Path, version: str) -> None:
             raise ReleaseError(f'{path.relative_to(root)}: release-date placeholder left in the tree')
 
 
+CORE_LOCKS = ('requirements-ci.txt', 'requirements-runtime.txt', '.github/requirements/langchain-current.txt',
+              '.github/requirements/langchain-minimum.txt')
+_OPS = {'>=': lambda a, b: a >= b, '>': lambda a, b: a > b, '<=': lambda a, b: a <= b,
+        '<': lambda a, b: a < b, '==': lambda a, b: a == b, '!=': lambda a, b: a != b}
+
+
+def _release(text: str) -> tuple[int, ...]:
+    if not re.fullmatch(r'\d+(\.\d+)*', text):
+        raise ReleaseError(f'Not a plain release version: {text!r}')
+    return tuple(int(part) for part in text.split('.'))
+
+
+def require_locked_core(root: Path, project: dict) -> None:
+    """Every CI lock must pin an attestix-core inside the range the release needs,
+    or verification installs a core the release refuses (0.7.0 shipped with 0.1.1 locked)."""
+    specs = [dep[len('attestix-core'):].strip() for dep in project.get('dependencies', [])
+             if re.match(r'attestix-core\s*[<>=!~]', dep)]
+    if len(specs) != 1:
+        raise ReleaseError('Expected exactly one attestix-core requirement in pyproject.toml')
+    clauses = []
+    for clause in specs[0].split(','):
+        match = re.fullmatch(r'\s*(>=|<=|==|!=|<|>)\s*([0-9.]+)\s*', clause)
+        if not match:
+            raise ReleaseError(f'Unsupported attestix-core specifier: {clause.strip()!r}')
+        clauses.append((match.group(1), _release(match.group(2))))
+    for name in CORE_LOCKS:
+        pins = re.findall(r'^attestix-core==(\S+)', (root / name).read_text(encoding='utf-8'), re.MULTILINE)
+        if len(pins) != 1:
+            raise ReleaseError(f'{name}: expected one attestix-core pin')
+        pinned = _release(pins[0])
+        if not all(_OPS[op](pinned, bound) for op, bound in clauses):
+            raise ReleaseError(f'{name}: pins attestix-core=={pins[0]}, outside attestix-core{specs[0]}; '
+                               'publish the core first, then re-lock with its hashes')
+
+
 def _source_files(root: Path):
     """Tracked files in a git checkout (build and test caches are not source); else a plain walk."""
     try:
@@ -209,6 +244,7 @@ def main() -> None:
     project = project_metadata(args.root, args.tag)
     if args.phase == 'source':
         require_dated_changelog(args.root, project['version'])
+        require_locked_core(args.root, project)
     if args.unpublished:
         require_unpublished(project['version'])
     artifacts = artifact_metadata(args.dist, project) if args.dist is not None else None

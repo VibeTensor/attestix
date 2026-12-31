@@ -9,8 +9,11 @@ Due: Before publishing
    documentation builds and package installation check pass. Confirm the intended
    version in `pyproject.toml`, `attestix/__init__.py` and `server.json` agrees.
 2. Check that the version is absent on PyPI. Never reuse a published version for
-   different bytes. Python 0.6.1 is already published; this source prepares 0.7.0, which needs
-   attestix-core 0.2.0 on PyPI first (`core-v0.2.0`, below).
+   different bytes. Python 0.7.0 is already published. A release that needs a new attestix-core
+   needs that core on PyPI first (`core-vX.Y.Z`, below), then a PR that re-locks
+   `attestix-core` with its hashes in `requirements-ci.txt`, `requirements-runtime.txt`
+   and `.github/requirements/langchain-*.txt`; `release_guard.py source` refuses a
+   tag whose locks pin a core outside the release's range.
 3. Create the matching stable tag, such as `v0.5.0`, on the reviewed main commit
    and publish its GitHub release. Before tagging, replace the release-date
    token (the placeholder `release_guard.py` names) in the changelog headings (`CHANGELOG.md`, `docs/changelog.md`,

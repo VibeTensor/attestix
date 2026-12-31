@@ -188,3 +188,35 @@ def test_real_checkout_passes():
             guard.require_dated_changelog(ROOT, VERSION)
     else:
         guard.require_dated_changelog(ROOT, VERSION)
+
+
+def _locks(tmp_path, pin):
+    for name in guard.CORE_LOCKS:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(f'x==1 \\\n    --hash=sha256:{"0" * 64}\nattestix-core=={pin} \\\n'
+                                     f'    --hash=sha256:{"1" * 64}\n', encoding='utf-8')
+    return tmp_path
+
+
+@pytest.mark.parametrize('pin', ['0.2.0', '0.2.7'])
+def test_lock_pinning_a_core_in_range_is_accepted(tmp_path, pin):
+    guard.require_locked_core(_locks(tmp_path, pin), {'dependencies': ['attestix-core>=0.2.0,<0.3.0']})
+
+
+@pytest.mark.parametrize('pin', ['0.1.1', '0.3.0'])
+def test_lock_pinning_a_core_out_of_range_is_refused(tmp_path, pin):
+    with pytest.raises(guard.ReleaseError, match='outside'):
+        guard.require_locked_core(_locks(tmp_path, pin), {'dependencies': ['attestix-core>=0.2.0,<0.3.0']})
+
+
+def test_missing_core_pin_or_requirement_is_refused(tmp_path):
+    root = _locks(tmp_path, '0.2.0')
+    with pytest.raises(guard.ReleaseError, match='one attestix-core requirement'):
+        guard.require_locked_core(root, {'dependencies': ['click>=8']})
+    (root / guard.CORE_LOCKS[0]).write_text('x==1\n', encoding='utf-8')
+    with pytest.raises(guard.ReleaseError, match='one attestix-core pin'):
+        guard.require_locked_core(root, {'dependencies': ['attestix-core>=0.2.0,<0.3.0']})
+
+
+def test_real_locks_pin_the_core_this_release_needs():
+    guard.require_locked_core(ROOT, tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project'])
