@@ -228,6 +228,20 @@ def _issuer_problem(agent_id: str, capabilities: List[str], root: bool) -> Optio
     return None
 
 
+#: Overrides the default of ``on_unknown_revocation`` for callers that pass none.
+UNKNOWN_REVOCATION_ENV = "ATTESTIX_ON_UNKNOWN_REVOCATION"
+
+
+def unknown_revocation_mode(value: Optional[str] = None) -> str:
+    """``value``, else ``ATTESTIX_ON_UNKNOWN_REVOCATION``, else ``"refuse"`` (fail
+    closed). Anything but ``"accept"`` or ``"refuse"`` is an error."""
+    mode = value if value is not None else (os.environ.get(UNKNOWN_REVOCATION_ENV) or "refuse")
+    if mode not in ("accept", "refuse"):
+        raise ValueError(f"on_unknown_revocation must be 'accept' or 'refuse' (got {mode!r}; "
+                         f"set by argument or {UNKNOWN_REVOCATION_ENV})")
+    return mode
+
+
 class DelegationService:
     """Manages UCAN-style delegation tokens between agents."""
 
@@ -392,7 +406,7 @@ class DelegationService:
         expected_audience: Optional[str] = None,
         _store: Optional[dict] = None,
         expected_root: Optional[str] = None,
-        on_unknown_revocation: str = "accept",
+        on_unknown_revocation: Optional[str] = None,
     ) -> dict:
         """Verify a UCAN delegation token.
 
@@ -417,13 +431,19 @@ class DelegationService:
                 the chain. The root principal is taken from the signed chain,
                 never from what an agent wrote; a different root is refused.
                 The result always reports ``root_principal`` and ``lineage``.
-            on_unknown_revocation: ``"accept"`` (default, as before) or
-                ``"refuse"``. A token this store has no record of has revocation
-                status ``unknown``; with ``"refuse"`` such a chain is invalid
-                with reason code ``revocation_status_indeterminate``.
+            on_unknown_revocation: ``"refuse"`` (default since 0.7.0, fail
+                closed) or ``"accept"``. A token this store has no record of
+                has revocation status ``unknown``; with ``"refuse"`` such a
+                chain is invalid with reason code
+                ``revocation_status_indeterminate``. ``"accept"`` is the opt-out
+                for offline or legacy deployments whose tokens were issued from
+                another store; ``ATTESTIX_ON_UNKNOWN_REVOCATION`` sets it for
+                callers that pass nothing (the MCP tool and REST route).
         """
-        if on_unknown_revocation not in ("accept", "refuse"):
-            return {"valid": False, "reason": "on_unknown_revocation must be 'accept' or 'refuse'"}
+        try:
+            on_unknown_revocation = unknown_revocation_mode(on_unknown_revocation)
+        except ValueError as exc:
+            return {"valid": False, "reason": str(exc)}
         # Track jtis seen in this verification run to prevent cycles.
         if _seen is None:
             _seen = set()
@@ -501,7 +521,9 @@ class DelegationService:
             lineage = []
             chain_status = "not_revoked" if record else "unknown"
             for parent_token in claims.get("prf", []):
-                parent_result = self.verify_delegation(parent_token, _seen=_seen, _store=_store)
+                # The decision on unknown status is made once, for the whole chain, below.
+                parent_result = self.verify_delegation(parent_token, _seen=_seen, _store=_store,
+                                                       on_unknown_revocation="accept")
                 if not parent_result.get("valid"):
                     return {
                         "valid": False,

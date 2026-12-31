@@ -162,11 +162,18 @@ def test_object_store_ledger_rolls_into_sealed_segments(repo):
     assert len(fresh.records()) == 1400
     # The object written on every call holds the tail only.
     assert active < 1_200_000, active
-    # A missing sealed segment is an error, never a shorter valid chain.
+    # A changed or missing sealed segment is reported, never a shorter valid chain.
+    seg = sealed["decisions/t"][0]["path"]
+    body = json.loads(bytes(repo._blobs.get(seg)[0]))
     repo._segments.clear()
-    repo._blobs.delete(sealed["decisions/t"][0]["path"])
-    with pytest.raises(Exception):
-        _svc().verify_log()
+    repo._blobs.put(seg, json.dumps({"rows": body["rows"][:-1], "seqs": body["seqs"][:-1]}).encode(), "always")
+    out = _svc().verify_log()
+    assert not out["valid"] and out["problem"]["code"] == "segment_invalid", out
+    assert "digest" in out["problem"]["reason"]
+    repo._segments.clear()
+    repo._blobs.delete(seg)
+    out = _svc().verify_log()
+    assert not out["valid"] and out["problem"]["code"] == "segment_invalid", out
 
 
 # --- N6: single_writer keeps one writer --------------------------------------------------

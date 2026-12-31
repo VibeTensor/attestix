@@ -69,6 +69,7 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - File backend: a lost `attestix.journal.base` no longer hides new writes; the directory is fsynced between the base rename and the WAL unlink.
 
 ### Changed
+- Delegation verification fails closed on unknown revocation status, as the 0.6.1 notes announced: `verify_delegation` and `receiver_checks.check_chain` default to `on_unknown_revocation="refuse"`, so a chain with a token this store has no record of is invalid (`revocation_status_indeterminate`), on the MCP tool and the REST route too, and creating a child of such a token is refused. Opt-out for offline or legacy deployments: `on_unknown_revocation="accept"`, or `ATTESTIX_ON_UNKNOWN_REVOCATION=accept` where no argument can be passed. An unrecognised value fails closed. The SDK verifiers have no revocation store and are unchanged.
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
 - `crewai` extra: `>=1.15,<2` (the gate needs `crewai.hooks`); `hypothesis` and `jsonschema` in the dev extra and the CI lock.
 - EU AI Act gap checks, obligation lists, Article 43 routes and Annex III labels are read from the signed `eu-ai-act` pack instead of code.

@@ -541,6 +541,10 @@ def _fresh_seqs(doc: dict, old: Optional[dict] = None) -> dict:
     return {"rows": rows, "next": nxt}
 
 
+class SealedSegmentError(ConflictError):
+    """A sealed ledger segment is missing or no longer matches its digest."""
+
+
 class ObjectRepository(PartitionRepository):
     """One JSON object per partition, every write conditional on its version.
     The object holds the document and a sequence number per list row (the
@@ -645,8 +649,15 @@ class ObjectRepository(PartitionRepository):
         if got is None:
             blob = self._blobs.get(path)
             if blob is None:
-                raise ConflictError(f"{self._name}: sealed segment {path} is missing")
-            obj = json.loads(bytes(blob[0]))
+                raise SealedSegmentError(f"{self._name}: sealed segment {path} is missing")
+            body = bytes(blob[0])
+            # The path names the digest of what was sealed: a changed segment is
+            # refused here, with its name, before any chain check runs.
+            named = path.rsplit("-", 1)[-1].removesuffix(".json")
+            if hashlib.sha256(body).hexdigest()[:16] != named:
+                raise SealedSegmentError(f"{self._name}: sealed segment {path} does not match the digest "
+                                         "in its name (changed after it was sealed)")
+            obj = json.loads(body)
             got = (obj["rows"], obj["seqs"])
             if len(self._segments) >= 1024:  # ponytail: bounded cache, re-read on a miss
                 self._segments.clear()

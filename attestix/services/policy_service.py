@@ -983,7 +983,12 @@ class PolicyService:
         expected newest checkpoints (argument, witness file, anchor tick)."""
         from attestix.auth.crypto import did_key_to_public_key, verify_raw
         ledger = self._ledger()
-        doc = ledger.snapshot()  # one read: verify cost is linear in the ledger, whatever the chain count
+        from attestix.storage.partitioned import SealedSegmentError
+        try:
+            doc = ledger.snapshot()  # one read: verify cost is linear in the ledger, whatever the chain count
+        except SealedSegmentError as exc:
+            return {"valid": False, "chains": 0, "count": 0, "decisions": 0, "effects": 0, "pending": [],
+                    "checkpoints": 0, "problem": {"code": "segment_invalid", "reason": str(exc)}}
         out = {"valid": True, "chains": 0, "count": 0, "decisions": 0, "effects": 0, "pending": [],
                "problem": None, "checkpoints": 0}
         hashes, approvals, named = {}, set(), {}
