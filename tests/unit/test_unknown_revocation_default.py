@@ -1,6 +1,6 @@
 """0.7.0: a delegation chain with a token this store has no record of fails closed
 by default (as the 0.6.1 notes announced). ``on_unknown_revocation="accept"``, or
-``ATTESTIX_ON_UNKNOWN_REVOCATION=accept`` for the MCP, REST and CLI surfaces, is
+``ATTESTIX_ON_UNKNOWN_REVOCATION=accept`` for the MCP tool and the REST route, is
 the explicit opt-out for offline or legacy deployments."""
 
 import time

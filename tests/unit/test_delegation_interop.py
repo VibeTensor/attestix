@@ -75,9 +75,10 @@ class TestTimeBounds:
 
 
 class TestUnknownRevocationStatus:
-    def test_default_still_accepts_and_reports_unknown(self, delegation_service):
+    def test_default_refuses_and_accept_reports_unknown(self, delegation_service):
         token = _mint(delegation_service, {"aud": "pay", "delegator": "user"})
-        result = delegation_service.verify_delegation(token)
+        assert delegation_service.verify_delegation(token)["reason_code"] == "revocation_status_indeterminate"
+        result = delegation_service.verify_delegation(token, on_unknown_revocation="accept")
         assert result["valid"] is True
         assert result["chain_revocation_status"] == "unknown"
 
@@ -87,8 +88,9 @@ class TestUnknownRevocationStatus:
         assert result["valid"] is False
         assert result["reason_code"] == "revocation_status_indeterminate"
 
-    def test_refuse_mode_sees_an_unknown_parent(self, delegation_service):
+    def test_refuse_mode_sees_an_unknown_parent(self, delegation_service, monkeypatch):
         parent = _mint(delegation_service, {"aud": "orch", "delegator": "user"})
+        monkeypatch.setenv("ATTESTIX_ON_UNKNOWN_REVOCATION", "accept")  # extending it needs the opt-out
         child = delegation_service.create_delegation("orch", "pay", CAP, parent_token=parent)["token"]
         assert delegation_service.verify_delegation(child)["chain_revocation_status"] == "unknown"
         assert delegation_service.verify_delegation(child, on_unknown_revocation="refuse")["valid"] is False

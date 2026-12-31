@@ -70,8 +70,8 @@ def test_invalid_chain_is_returned_unchanged(delegation_service):
     assert result["valid"] is False and "reason_code" not in result
 
 
-def test_unknown_status_accepted_by_default_and_reported(delegation_service):
-    result = check_chain(delegation_service, _unrecorded(delegation_service))
+def test_unknown_status_accepted_on_opt_out_and_reported(delegation_service):
+    result = check_chain(delegation_service, _unrecorded(delegation_service), on_unknown_revocation="accept")
     assert result["valid"] is True
     assert result["chain_revocation_status"] == "unknown"
 
@@ -82,10 +82,12 @@ def test_unknown_status_refused_on_request(delegation_service):
     assert result["unknown"] == ["unrecorded-1"]
 
 
-def test_unknown_parent_is_seen(delegation_service):
+def test_unknown_parent_is_seen(delegation_service, monkeypatch):
     parent = _unrecorded(delegation_service, aud="orch", sub="orch", jti="unrecorded-parent")
+    monkeypatch.setenv("ATTESTIX_ON_UNKNOWN_REVOCATION", "accept")  # extending it needs the opt-out
     child = delegation_service.create_delegation("orch", "pay", CAP, parent_token=parent)["token"]
     assert check_chain(delegation_service, child)["chain_revocation_status"] == "unknown"
+    monkeypatch.delenv("ATTESTIX_ON_UNKNOWN_REVOCATION")
     assert check_chain(delegation_service, child, on_unknown_revocation="refuse")["valid"] is False
 
 

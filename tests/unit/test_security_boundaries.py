@@ -279,7 +279,10 @@ def test_unknown_revocation_state_is_reported_as_unknown(credential_service, del
     result = credential_service.verify_credential_external(credential)
     assert result["revocation_status"] == "unknown" and result["checks"]["not_revoked"] is None
     assert result["issuer"] == credential["issuer"]["id"]
-    assert delegation_service.verify_delegation(token)["revocation_status"] == "unknown"
+    # 0.7.0: fails closed by default; with the opt-out it is reported as unknown.
+    refused = delegation_service.verify_delegation(token)
+    assert refused["valid"] is False and refused["reason_code"] == "revocation_status_indeterminate"
+    assert delegation_service.verify_delegation(token, on_unknown_revocation="accept")["revocation_status"] == "unknown"
 
 
 @pytest.mark.parametrize("vc_version", ["2.0", "1.1"])
@@ -400,7 +403,10 @@ CHAINS = json.loads(
 ])
 def test_shared_chain_vectors(delegation_service, name, chain, valid):
     delegation_service._server_did = CHAINS["issuer"]
-    result = delegation_service.verify_delegation(chain[-1])
+    # Shared offline vectors: no store has their tokens, so revocation is
+    # unknown by construction and accepted explicitly (signature, time and
+    # attenuation verdicts are what the vectors pin).
+    result = delegation_service.verify_delegation(chain[-1], on_unknown_revocation="accept")
     assert result["valid"] is valid, result
 
 

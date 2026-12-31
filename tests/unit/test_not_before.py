@@ -76,6 +76,8 @@ def _token(svc, nbf_offset):
 
 
 def test_delegation_nbf_uses_the_same_tolerance(delegation_service):
-    assert delegation_service.verify_delegation(_token(delegation_service, 30))["valid"] is True
-    late = delegation_service.verify_delegation(_token(delegation_service, 120))
+    # Minted outside the store: revocation unknown, accepted explicitly (nbf is under test).
+    assert delegation_service.verify_delegation(_token(delegation_service, 30),
+                                                on_unknown_revocation="accept")["valid"] is True
+    late = delegation_service.verify_delegation(_token(delegation_service, 120), on_unknown_revocation="accept")
     assert late["valid"] is False and late["reason"] == "Token is not yet valid"
