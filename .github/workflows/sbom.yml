@@ -7,6 +7,12 @@ on:
     workflows: [Publish to PyPI]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published stable tag (vX.Y.Z) to build and attach a release SBOM for; empty for a main SBOM
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -60,10 +66,31 @@ jobs:
                   print(f'{key}={value}', file=output)
           PY
 
+      - name: Select a dispatched release tag
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        id: dispatch-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          { echo "release_tag=$RELEASE_TAG"; echo "source_sha=$sha"; echo "source_event=workflow_dispatch"; } >> "$GITHUB_OUTPUT"
+
+      - name: Selected release
+        id: release
+        env:
+          TAG: ${{ steps.release-source.outputs.release_tag || steps.dispatch-source.outputs.release_tag }}
+          SHA: ${{ steps.release-source.outputs.source_sha || steps.dispatch-source.outputs.source_sha }}
+        run: |
+          { echo "release_tag=$TAG"; echo "source_sha=$SHA"; } >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.release-source.outputs.source_sha || github.sha }}
+          ref: ${{ steps.release.outputs.source_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -75,10 +102,10 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Verify registry metadata before attaching release evidence
-        if: github.event_name == 'workflow_run'
+        if: steps.release.outputs.release_tag != ''
         env:
-          RELEASE_TAG: ${{ steps.release-source.outputs.release_tag }}
-          SOURCE_SHA: ${{ steps.release-source.outputs.source_sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
+          SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
         run: |
           git merge-base --is-ancestor HEAD origin/main
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -90,9 +117,23 @@ jobs:
           python -m pip install --require-hashes -r requirements-runtime.txt
           python -m pip install -e . --no-deps
 
-      - name: Generate CycloneDX SBOM (JSON)
+      # A release SBOM lists what a user installs: the published release from
+      # PyPI in an empty virtual environment (the tag's own locks may lag, as
+      # 0.7.0's did). A main SBOM lists the locked development environment.
+      - name: Install the published release in a clean virtual environment
+        if: steps.release.outputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
         run: |
-          cyclonedx-py environment --output-format json --output-file attestix-sbom.cyclonedx.json
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/python" -m pip install --no-cache-dir --index-url https://pypi.org/simple "attestix==${RELEASE_TAG#v}"
+          "$RUNNER_TEMP/clean/bin/python" -m pip check
+
+      - name: Generate CycloneDX SBOM (JSON)
+        env:
+          TARGET: ${{ steps.release.outputs.release_tag != '' && format('{0}/clean/bin/python', runner.temp) || '' }}
+        run: |
+          cyclonedx-py environment --output-format json --output-file attestix-sbom.cyclonedx.json $TARGET
           echo "SBOM size: $(wc -c < attestix-sbom.cyclonedx.json) bytes"
 
       - name: Validate SBOM is well-formed JSON
@@ -113,10 +154,10 @@ jobs:
           retention-days: 30
 
       - name: Attach SBOM to the GitHub release
-        if: github.event_name == 'workflow_run' && steps.release-source.outputs.source_event == 'release'
+        if: (github.event_name == 'workflow_run' && steps.release-source.outputs.source_event == 'release') || steps.dispatch-source.outputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.release-source.outputs.release_tag }}
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
         run: |
           gh release upload "$RELEASE_TAG" \
             attestix-sbom.cyclonedx.json \

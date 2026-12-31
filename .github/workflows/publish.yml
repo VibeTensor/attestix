@@ -128,15 +128,26 @@ jobs:
           path: dist/
       - name: Verify actual published files and compatibility metadata
         run: python release_guard.py published --tag "$RELEASE_TAG" --dist dist
-      - name: Install locked dependencies and the verified wheel
+      # What a user gets: the published release from PyPI in an empty virtual
+      # environment, with its own dependency resolution. The repository's CI
+      # locks are not used here (0.7.0's verify failed on a stale lock pin, not
+      # on the package). The step above already proved the PyPI files equal
+      # the reviewed artifacts.
+      - name: Install the published release in a clean virtual environment
         run: |
-          python -m pip install --require-hashes -r requirements-ci.txt
-          python -m pip install --no-deps dist/*.whl
-          python -m pip check
+          python -m venv "$RUNNER_TEMP/clean"
+          for attempt in 1 2 3 4 5; do
+            if "$RUNNER_TEMP/clean/bin/python" -m pip install --no-cache-dir --index-url https://pypi.org/simple "attestix==${RELEASE_TAG#v}"; then
+              break
+            fi
+            test "$attempt" -lt 5
+            sleep 30
+          done
+          "$RUNNER_TEMP/clean/bin/python" -m pip check
       - name: Smoke installed package outside the source tree
         run: |
           cd "$RUNNER_TEMP"
-          python -I -c "import attestix; from importlib.metadata import version; from attestix.auth.crypto import generate_ed25519_keypair, sign_message, verify_signature; assert attestix.__version__ == version('attestix'); k,p=generate_ed25519_keypair(); s=sign_message(k,b'release-smoke'); assert verify_signature(p,s,b'release-smoke'); print('Installed registry-matched wheel passed')"
+          "$RUNNER_TEMP/clean/bin/python" -I -c "import attestix; from importlib.metadata import version; from attestix.auth.crypto import generate_ed25519_keypair, sign_message, verify_signature; assert attestix.__version__ == version('attestix'); k,p=generate_ed25519_keypair(); s=sign_message(k,b'release-smoke'); assert verify_signature(p,s,b'release-smoke'); print('Installed registry-matched wheel passed')"
 
       - name: Record verified release source for downstream evidence
         env:
