@@ -8,7 +8,7 @@
 # Stage 1: the attestix-core wheel (Rust) from this checkout, so the image does
 # not wait for PyPI and matches the source it ships. Official maturin image
 # (manylinux2014, Rust 1.100.1), pinned by digest like the base image below.
-FROM ghcr.io/pyo3/maturin:v1.17.1@sha256:0187f355defe5eefc512a3ec3db3bad912244a666738a5d95bc49143839a3b6d AS core
+FROM ghcr.io/pyo3/maturin:v1.17.3@sha256:dad778e86dbe868abc7664845049f20f1be6f1e4517ed6f104222b5dcd0ac4c5 AS core
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY attestix-core attestix-core
