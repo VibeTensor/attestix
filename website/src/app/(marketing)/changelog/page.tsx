@@ -24,7 +24,7 @@ const RELEASES: Release[] = [
       "Signed checkpoints for the action log and the audit event chain; private action log and redaction",
       "Optional anchoring of a C2SP checkpoint to a witness, an RFC 3161 timestamp authority or an EVM chain; off by default",
       "OSCAL 1.2 and CycloneDX 1.7 evidence export and in-toto attestations",
-      "Native attestix-core wheel; the flat compatibility modules are deprecated (removal in 0.8.0)",
+      "Native attestix-core wheel; the flat compatibility modules are removed in 0.7.0 (since moved to 0.8.0)",
       "Release notes and upgrade guide on GitHub",
     ],
   },
