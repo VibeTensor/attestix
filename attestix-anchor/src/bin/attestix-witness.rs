@@ -5,7 +5,10 @@
 //!       --state FILE --log FILE [--listen 127.0.0.1:8088]
 //!
 //! Serves POST <prefix>/add-checkpoint (any prefix) and GET /health. Put TLS
-//! in front of it. Prints the witness verifier key, never the private key.
+//! in front of it. Behind a proxy, use attestix-core 0.1.3 or later (tiny_http
+//! 0.12.2 reads Transfer-Encoding; earlier builds could be sent a smuggled
+//! request), or a proxy that refuses non-chunked Transfer-Encoding. Prints the
+//! witness verifier key, never the private key.
 
 use std::sync::Arc;
 
