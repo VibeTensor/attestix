@@ -89,10 +89,10 @@ dependencies = [
 # earlier advisories. The 3.14.4 floor also closes the subsequent HTTP parser fixes.
 blockchain = ["web3>=7.0.0,<8.0.0", "aiohttp>=3.14.4,<4.0.0", "multidict>=6.9.1,<7.0.0", "urllib3>=2.8.0,<3.0.0"]
 reports = ["weasyprint>=62.0"]
-# Post-quantum signing (FIPS 204 ML-DSA-65 + hybrid Ed25519+ML-DSA). Optional,
-# never required: the default install stays classical Ed25519. dilithium-py is
-# pure-Python (no native build) so the verifier stays portable. See
-# attestix.auth.pqc.
+# EXPERIMENTAL: the legacy attestix.auth.pqc module (ML-DSA-65 and its hybrid)
+# through dilithium-py, whose authors say not to use it for real cryptography;
+# the module warns on first use (ExperimentalCryptoWarning). ML-DSA-65 keys for
+# real use come from the Rust core (attestix.signing). See docs/keys.md.
 pqc = ["dilithium-py>=1.0.0,<2.0.0"]
 # v0.4.0 extensibility extras. The default install stays file-storage +
 # in-process Ed25519 signer with no external services (constitution: "Optional,

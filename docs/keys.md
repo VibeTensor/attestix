@@ -33,6 +33,26 @@ Rules:
 7. did:key multicodecs: `0xed` Ed25519, `0x1200` P-256, `0xe7` secp256k1, `0x1211` ML-DSA-65 (draft in the multicodec table). A hybrid key has no did:key of its own: it is named by its classical did:key, and the key history carries the whole key.
 8. Key ids are RFC 7638 JWK thumbprints (ML-DSA: the `AKP` form of draft-ietf-cose-dilithium; hybrids: SHA-256 of the whole key).
 
+## NIST status (dated)
+
+On 30 December 2026 NIST deprecated Ed25519 and ECDSA P-256 signatures. Under NIST guidance, new signatures with them are disallowed from 1 January 2028; verifying signatures made before then stays allowed as legacy use. This is NIST guidance for those who follow it, not a statement about the security of existing records.
+
+| `alg` | Status under the NIST transition (as of 1 January 2027) | Attestix plan |
+|---|---|---|
+| `EdDSA` (default) | deprecated; new signatures disallowed from 1 January 2028; verify allowed (legacy) | still the 0.7.0 default |
+| `ES256` | the same as `EdDSA` | unchanged in 0.7.0 |
+| `ES256K` | not a NIST-approved curve | anchoring only (EVM) |
+| `ML-DSA-65` | approved (FIPS 204), named by NIST as the default parameter set | opt-in in 0.7.0; planned as the default for new keys in 0.8.0 |
+| `attestix-hybrid-*-v1` | allowed as a dual signature while one half is approved; Attestix construction, not the IETF composite format | frozen; IETF-construction composites planned for 0.8.0 |
+
+Planned: 0.7.1 adds an opt-in `nist-2027` profile that warns when a new signature uses an algorithm disallowed after the cut-off; 0.8.0 makes ML-DSA-65 the default for new keys. The ML-DSA implementation in attestix-core is the RustCrypto `ml-dsa` crate 0.1.3, which has not been independently audited (below).
+
+Withdrawn: the 0.4.1 notes said hybrid attestations "stay verifiable after a quantum break". That overstated what ships: it would need an audited implementation and trusted time evidence that 0.4.1 did not produce. Attestix makes no such claim.
+
+## The `[pqc]` extra (experimental)
+
+`pip install attestix[pqc]` installs `dilithium-py` for the older module `attestix.auth.pqc` (since 0.4.1). The authors of dilithium-py state it must not be used for cryptographic applications. The extra is EXPERIMENTAL: `attestix.auth.pqc` emits an `ExperimentalCryptoWarning` on first use, and it must not protect real data. Its suite ids (`mldsa65-jcs-2026`, `hybrid-ed25519-mldsa65-jcs-2026`) and its base58btc ML-DSA did:key are Attestix-specific, not registered names, and become read-only (verify only) from 0.8.0. For ML-DSA-65 keys use the key providers on this page (`ML-DSA-65` through the Rust core). The test suite also uses dilithium-py as an independent cross-check of the Rust implementation.
+
 ## Choosing a provider
 
 A provider is named by a reference, per purpose. Purposes keep keys apart: `log` (audit events, action logs, checkpoints), `delegation`, `credentials` (identity tokens, compliance records, verifiable credentials), `anchoring`. With no configuration every purpose uses the one 0.6 key file, as before.

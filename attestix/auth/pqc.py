@@ -1,25 +1,28 @@
-"""Post-quantum and hybrid signing for Attestix (FIPS 204 ML-DSA-65).
+"""EXPERIMENTAL ML-DSA-65 (FIPS 204) and hybrid signing (the ``[pqc]`` extra).
 
-OPTIONAL module. It requires the ``[pqc]`` extra (``pip install attestix[pqc]``),
-which pulls in ``dilithium-py`` (a pure-Python ML-DSA implementation, so it adds
-no native-build burden and keeps the verifier portable). The classical Ed25519
-path in :mod:`attestix.auth.crypto` is unchanged and remains the default; nothing
-here touches it.
+OPTIONAL and EXPERIMENTAL. It requires the ``[pqc]`` extra (``pip install
+attestix[pqc]``), which pulls in ``dilithium-py``, a pure-Python ML-DSA
+implementation whose authors state it must not be used for cryptographic
+applications. Do not use this module to protect real data: its first use emits
+:class:`ExperimentalCryptoWarning`. For ML-DSA-65 keys use the 0.7.0 key
+providers (``attestix.signing``, ``ML-DSA-65`` through the Rust core; see
+``docs/keys.md``). The classical Ed25519 path in :mod:`attestix.auth.crypto` is
+unchanged and remains the default; nothing here touches it.
 
 What this adds, additively:
 
 - **ML-DSA-65** (FIPS 204) sign / verify over the same JCS canonical form the
   Ed25519 path uses, so the signed bytes are identical across suites.
-- A **hybrid composite** (Ed25519 + ML-DSA-65) where a verifier MUST validate
-  BOTH signatures. This "weak non-separability" defeats signature stripping: an
-  attacker who breaks one algorithm still cannot forge a valid composite, and a
-  downgrade to the classical-only half is rejected. It mirrors the IETF
-  composite-signature and W3C ``di-quantum-safe`` direction, letting Attestix
-  issue classical-today / quantum-safe-tomorrow credentials without re-issuing
-  identities ("harvest-now, decrypt-later" does not touch a hybrid attestation).
+- An Attestix-specific **hybrid** (Ed25519 + ML-DSA-65; not the IETF composite
+  format) where a verifier MUST validate BOTH signatures, so stripping one half
+  or downgrading to the classical half is rejected. It makes no claim about
+  verifiability after a quantum break (withdrawn in 0.7.0): that would depend on
+  an audited implementation and on trusted time evidence this module does not
+  produce.
 - ``did:key`` Multikey encoding for ML-DSA-65 (multicodec ``0x1211``).
 
-Cryptosuite identifiers (for Data Integrity proofs and conformance vectors):
+Cryptosuite identifiers (Attestix-specific, not registered names; read-only from
+0.8.0):
 
 - ``mldsa65-jcs-2026``                 : pure ML-DSA-65.
 - ``hybrid-ed25519-mldsa65-jcs-2026``  : Ed25519 + ML-DSA-65 composite.
@@ -53,17 +56,32 @@ MLDSA65_MULTICODEC_PREFIX = bytes([0x91, 0x24])
 _HYBRID_SEP = "~"
 
 
+class ExperimentalCryptoWarning(UserWarning):
+    """The [pqc] extra's ML-DSA implementation (dilithium-py) is not for real cryptography."""
+
+
+_WARNED = False
+
+
 def _ml_dsa():
     """Return the ML-DSA-65 implementation, or raise a clear install hint."""
+    global _WARNED
     try:
         from dilithium_py.ml_dsa import ML_DSA_65
-
-        return ML_DSA_65
     except ImportError as exc:  # pragma: no cover - exercised only without the extra
         raise ImportError(
             "Post-quantum signing requires the [pqc] extra: "
             "pip install attestix[pqc]"
         ) from exc
+    if not _WARNED:
+        _WARNED = True
+        import warnings
+        warnings.warn(
+            "attestix.auth.pqc is EXPERIMENTAL: it signs with dilithium-py, whose authors state it must not "
+            "be used for cryptographic applications. Do not use it to protect real data; use the ML-DSA-65 "
+            "key providers of attestix.signing (Rust core) instead.",
+            ExperimentalCryptoWarning, stacklevel=3)
+    return ML_DSA_65
 
 
 def _b64u(raw: bytes) -> str:
