@@ -78,6 +78,13 @@ The native wheel; `attestix` 0.7.0 needs `attestix-core>=0.2.0,<0.3.0`, so insta
 - The ERC-4337 anchoring provider is a cargo feature, off in the published wheel.
 - Dependencies: `tiny_http` 0.12.2 in the witness server (RUSTSEC-2026-0729 / CVE-2026-66753, RUSTSEC-2026-0730 / CVE-2026-66752; also shipped alone as attestix-core 0.1.3); `p256` and `k256` 0.14, so `crypto-bigint` 0.5.5 (RUSTSEC-2026-0387, timing variability) is no longer in the build; `cargo audit` passes with no ignored advisories.
 
+## attestix-core 0.1.3 - 2027-01-01
+
+Patch release of the native wheel only. `attestix` 0.6.x needs `attestix-core>=0.1.1,<0.2.0`, so `pip install -U attestix-core` picks it up; nothing else changes.
+
+### Security
+- `tiny_http` 0.12.0 to 0.12.2 in the witness server (`attestix_core.anchor.witness_serve`, `attestix-witness serve`): RUSTSEC-2026-0730 / CVE-2026-66752 (Transfer-Encoding ignored, so a request could be smuggled past a proxy that frames by Content-Length) and RUSTSEC-2026-0729 / CVE-2026-66753 (CR and LF accepted in header values; the witness copies no request header into a response). Only a witness that serves behind such a proxy was exposed; a smuggled request still cannot get a forged checkpoint cosigned (the log signature and the consistency proof are checked).
+
 ## [0.6.1] - 2026-12-29
 
 Patch release. Security fixes are described in the advisories published with the release.
