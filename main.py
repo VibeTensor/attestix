@@ -18,7 +18,7 @@ import warnings as _warnings
 
 _warnings.warn(
     "Importing or running the top-level `main` module is deprecated and will be "
-    "removed in Attestix 0.7.0. Use `python -m attestix.main` (or the "
+    "removed in Attestix 0.8.0. Use `python -m attestix.main` (or the "
     "`attestix` console script) instead.",
     DeprecationWarning,
     stacklevel=2,

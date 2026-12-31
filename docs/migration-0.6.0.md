@@ -28,9 +28,9 @@ Existing credentials are not changed and keep verifying. Legacy verification has
 
 Two limits in 0.6.0: a presentation is still signed in the legacy envelope (`Ed25519Signature2020` over the VC 1.1 context), also when it carries VC 2.0 credentials; and a bundle export does not carry the revocation of a VC 2.0 credential revoked on this instance (that bit lives in this instance's status list, which a verifier of the imported copy needs).
 
-## 2. Flat compatibility modules are removed in 0.7.0
+## 2. Flat compatibility modules are removed in 0.8.0
 
-`import services`, `from config import ...`, `uvicorn api.main:app` and the other 12 top-level names still work in 0.6.0 and warn that they are removed in 0.7.0. Move to `attestix.<name>` now (see the [namespace migration guide](https://attestix.io/docs/guides/migration-v0.4.0-namespace)). Run your tests with `-W error::DeprecationWarning` to find the imports.
+`import services`, `from config import ...`, `uvicorn api.main:app` and the other 12 top-level names still work in 0.6.0 and 0.7.0. 0.6.0 warned that they are removed in 0.7.0; the removal moved to 0.8.0. Move to `attestix.<name>` now (see the [namespace migration guide](https://attestix.io/docs/guides/migration-v0.4.0-namespace)). Run your tests with `-W error::DeprecationWarning` to find the imports.
 
 The wheel installs these 14 modules at the top level of site-packages, so they can shadow your own modules with the same name (`config`, `cli`, `main` and the rest): keep your own package names distinct, or import them by package path.
 

@@ -62,6 +62,7 @@ Needs attestix-core 0.2.0 (new Rust functions with Python bindings).
 - File backend: a lost `attestix.journal.base` no longer hides new writes; the directory is fsynced between the base rename and the WAL unlink.
 
 ### Changed
+- The 14 top-level compatibility modules (`api`, `audit`, `auth`, `blockchain`, `cli`, `config`, `errors`, `idempotency`, `main`, `services`, `signing`, `storage`, `tenancy`, `tools`) stay in 0.7.0 so existing users do not break. Their DeprecationWarning, README and the 0.6 upgrade notes now say they will be removed in 0.8.0 (0.6.0 announced 0.7.0). Import from `attestix.*`.
 - Delegation verification fails closed on unknown revocation status, as the 0.6.1 notes announced: `verify_delegation` and `receiver_checks.check_chain` default to `on_unknown_revocation="refuse"`, so a chain with a token this store has no record of is invalid (`revocation_status_indeterminate`), on the MCP tool and the REST route too, and creating a child of such a token is refused. Opt-out for offline or legacy deployments: `on_unknown_revocation="accept"`, or `ATTESTIX_ON_UNKNOWN_REVOCATION=accept` where no argument can be passed. An unrecognised value fails closed. The SDK verifiers have no revocation store and are unchanged.
 - `attestix-core` requirement raised to `>=0.2.0,<0.3.0`.
 - `python-dotenv>=1.2.2` (PYSEC-2026-2270 is in `set_key`/`unset_key`, which Attestix does not call; the floor keeps installs off the affected versions).

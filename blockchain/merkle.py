@@ -1,6 +1,6 @@
 """Legacy shim for :mod:`attestix.blockchain.merkle`.
 
-This module is deprecated and may be removed in Attestix 0.7.0. Update to::
+This module is deprecated and will be removed in Attestix 0.8.0. Update to::
 
     from attestix.blockchain.merkle import ...
 """
