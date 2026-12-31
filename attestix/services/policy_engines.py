@@ -22,7 +22,6 @@ that policy even when the instance runs record-only (the default).
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import tomllib
 import urllib.request
@@ -30,6 +29,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 from attestix.auth.crypto import strict_json_loads
+from attestix.auth.ssrf import https_or_loopback, open_operator_url
 
 OUTCOMES = ("allow", "deny", "ask")
 
@@ -228,8 +228,8 @@ class OPAEngine(PolicyEngine):
         if mode not in _MODES:
             raise ValueError("mode must be enforce or record_only")
         self.mode = mode
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("OPA url must be http or https")
+        if not https_or_loopback(url):
+            raise ValueError("OPA url must be https (http only to localhost, such as a sidecar)")
         self._url = f"{url.rstrip('/')}/v1/data/{path.strip('/')}?provenance"
         self._timeout = timeout
         self._info = {"name": "opa", "version": "unknown", "policy_digest": None}
@@ -240,7 +240,7 @@ class OPAEngine(PolicyEngine):
     def evaluate(self, request: dict) -> tuple:
         req = urllib.request.Request(self._url, data=json.dumps({"input": request}).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310 (operator URL)
+        with open_operator_url(req, self._timeout) as resp:
             body = strict_json_loads(resp.read(1024 * 1024).decode("utf-8"))
         prov = body.get("provenance") or {}
         bundles = prov.get("bundles") or {}

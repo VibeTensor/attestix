@@ -20,13 +20,18 @@ with ``attestix audit --checkpoint``.
 """
 
 import json
+import logging
 from datetime import datetime, timezone
 from typing import List, Optional, Union
 from urllib.parse import quote
 
 import attestix_core
 
-from attestix.auth.crypto import did_key_to_public_key, public_key_to_bytes
+from attestix.auth.crypto import public_key_to_bytes
+
+logger = logging.getLogger("attestix.checkpoint")
+_NO_KEY = "the signer's key could not be resolved at the checkpoint's time (details in the log)"
+_BAD_HEAD = "the checkpoint does not parse or its signature does not verify (details in the log)"
 
 CHECKPOINT_TYPE = attestix_core.CHECKPOINT_TYPE
 
@@ -168,7 +173,8 @@ def verify_checkpoint(
         at = json.loads(text).get("timestamp")
         key = resolve_did(signer_did, at=at, purpose=purpose, current_key=current_key)
     except (ValueError, AttributeError, KeyHistoryError) as e:
-        key, why = None, str(e)
+        logger.warning("checkpoint signer %s: %s", signer_did, e)
+        key, why = None, _NO_KEY
     else:
         why = "no key of the signer is valid for this purpose at the checkpoint's time"
     if key is None:
@@ -205,13 +211,15 @@ def verify_head(checkpoint, signer_did: str, log_id: str, tree_size: int, fronti
     try:
         key = resolve_did(signer_did, at=json.loads(text).get("timestamp"), purpose=purpose, current_key=current_key)
     except (ValueError, AttributeError, KeyHistoryError) as e:
-        return {"status": "bad_signature", "detail": str(e)}
+        logger.warning("checkpoint signer %s: %s", signer_did, e)
+        return {"status": "bad_signature", "detail": _NO_KEY}
     if key is None:
         return {"status": "bad_signature", "detail": "no key of the signer is valid for this purpose at the checkpoint's time"}
     try:
         size, root, signed_log = attestix_core.checkpoint_head(text, public_key_to_bytes(key))
     except ValueError as e:
-        return {"status": "bad_signature", "detail": str(e)}
+        logger.warning("checkpoint head for %s: %s", log_id, e)
+        return {"status": "bad_signature", "detail": _BAD_HEAD}
     if signed_log != log_id:
         return {"status": "wrong_log", "detail": f"checkpoint is for {signed_log}, not {log_id}"}
     if size != tree_size or root != frontier_root(frontier):

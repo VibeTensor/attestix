@@ -1182,7 +1182,10 @@ class CredentialService:
                     **(pin or {}),
                 }), int(time.time()))
             except ValueError as e:
-                reason = str(e)
+                # The detail goes to the server log; the caller gets a fixed reason.
+                logger.warning("status list check for %r failed: %s", url, e)
+                reason = ("the status list credential has expired" if "expired" in str(e)
+                          else "the status list could not be checked")
                 checks["status_list_valid"] = False
         if _store_status(cred_id)[1]:
             revoked = True

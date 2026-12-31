@@ -8,6 +8,7 @@ with capability attenuation.
 from attestix.config import storage_transactional
 
 import base64
+import logging
 import math
 import os
 import re
@@ -34,6 +35,8 @@ from attestix.config import (
 )
 from attestix.errors import ErrorCategory, log_and_format_error
 from attestix.storage.repository import DEFAULT_TENANT
+
+logger = logging.getLogger("attestix.delegation")
 
 
 # The nesting that every Attestix SDK reads in a token.
@@ -443,7 +446,8 @@ class DelegationService:
         try:
             on_unknown_revocation = unknown_revocation_mode(on_unknown_revocation)
         except ValueError as exc:
-            return {"valid": False, "reason": str(exc)}
+            logger.warning("verify_delegation: %s", exc)
+            return {"valid": False, "reason": "on_unknown_revocation must be 'accept' or 'refuse'"}
         # Track jtis seen in this verification run to prevent cycles.
         if _seen is None:
             _seen = set()

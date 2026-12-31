@@ -50,6 +50,7 @@ from attestix import config
 from attestix.storage.repository import ConflictError
 from attestix.services import chain_delegation as cd
 from attestix.services.policy_engines import OUTCOMES, PolicyEngine, engine_from_env
+from attestix.auth.ssrf import https_or_loopback as _https_or_loopback, open_operator_url
 
 logger = logging.getLogger("attestix.policy")
 # Process-wide counters (no metrics backend in the OSS package): read them with
@@ -987,8 +988,10 @@ class PolicyService:
         try:
             doc = ledger.snapshot()  # one read: verify cost is linear in the ledger, whatever the chain count
         except SealedSegmentError as exc:
+            logger.warning("sealed ledger segment invalid: %s", exc)
             return {"valid": False, "chains": 0, "count": 0, "decisions": 0, "effects": 0, "pending": [],
-                    "checkpoints": 0, "problem": {"code": "segment_invalid", "reason": str(exc)}}
+                    "checkpoints": 0, "problem": {"code": "segment_invalid",
+                                                   "reason": "a sealed ledger segment failed its digest check (details in the server log)"}}
         out = {"valid": True, "chains": 0, "count": 0, "decisions": 0, "effects": 0, "pending": [],
                "problem": None, "checkpoints": 0}
         hashes, approvals, named = {}, set(), {}
@@ -1667,7 +1670,7 @@ def webhook_sink(url: str, secret: bytes, timeout: float = 2.0) -> Callable[[dic
         sig = hmac.new(secret, body, hashlib.sha256).hexdigest()
         req = urllib.request.Request(url, data=body, method="POST", headers={
             "Content-Type": "application/json", "X-Attestix-Signature": f"sha256={sig}"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator URL)
+        with open_operator_url(req, timeout) as resp:
             resp.read(1024)
     sink.__name__ = "webhook"
     return sink
@@ -1713,25 +1716,16 @@ def alert_text(event: dict, title: str = "Attestix alert", slack: bool = False) 
             f"enforced: {f(event.get('enforced'))}")
 
 
-def _https_or_loopback(url: str) -> bool:
-    """https, or http only to this host (a local relay or a test receiver)."""
-    from urllib.parse import urlsplit
-    if url.startswith("https://"):
-        return True
-    if not url.startswith("http://"):
-        return False
-    host = (urlsplit(url).hostname or "").lower()
-    return host in ("localhost", "127.0.0.1", "::1")
-
-
 def _post_json(url: str, payload: dict, timeout: float, what: str) -> bytes:
     """POST JSON; on failure raise an error that never contains the URL (it may hold a token)."""
     import urllib.error
     import urllib.request
+    if not _https_or_loopback(url):
+        raise ValueError(f"{what} url must be https (http only to localhost)")
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator URL)
+        with open_operator_url(req, timeout) as resp:
             return resp.read(64 * 1024)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"{what} answered HTTP {e.code}") from None
@@ -1746,6 +1740,8 @@ def telegram_sink(token: str, chat_id: str, *, title: str = "Attestix alert", pe
     changing the decision). At most ``per_minute`` messages a minute."""
     if not token or not chat_id:
         raise ValueError("a Telegram sink needs a bot token and a chat id")
+    if not _https_or_loopback(api_base):
+        raise ValueError("the Telegram api_base must be https (http only to localhost)")
     limit = _RateLimit(per_minute, 60)
 
     def sink(event: dict) -> None:

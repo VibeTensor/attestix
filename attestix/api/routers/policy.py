@@ -3,6 +3,7 @@
 ``POST /access/v1/evaluation`` is the OpenID AuthZEN 1.0 evaluation path.
 """
 
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from attestix.services.cache import get_service
 from attestix.services.policy_service import PolicyService, _request_problem
 
+logger = logging.getLogger("attestix.api.policy")
 router = APIRouter(tags=["policy"])
 
 
@@ -45,7 +47,9 @@ def record_effect(body: EffectRequest, svc: PolicyService = Depends(get_policy_s
         return svc.after_action(body.evaluation_id, body.outcome, effect_token=body.effect_token,
                                 result={"digest": body.result_digest} if body.result_digest else None)
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        # The reason stays in the server log: the client learns only that it was refused.
+        logger.warning("record_effect %s refused: %s", body.evaluation_id, e)
+        raise HTTPException(status_code=409, detail="the effect could not be recorded for this evaluation")
 
 
 @router.get("/v1/policy/metrics")
