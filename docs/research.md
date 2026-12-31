@@ -1,6 +1,6 @@
 # Research Paper
 
-Attestix is described in a peer-reviewed research paper that covers the system architecture, cryptographic pipeline, EU AI Act evidence records, and evaluation results.
+Attestix is described in a research manuscript (not yet peer reviewed) that covers the system architecture, cryptographic pipeline, EU AI Act evidence records, and evaluation results.
 
 ## Paper
 

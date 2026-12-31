@@ -1,0 +1,21 @@
+# docs.attestix.io is retired in favour of the canonical docs at attestix.io/docs.
+# Cloudflare Pages reads this file from the MkDocs build output (site/).
+/getting-started/ https://attestix.io/docs/getting-started 301
+/examples/ https://attestix.io/docs/examples 301
+/architecture/ https://attestix.io/docs/guides/architecture 301
+/eu-ai-act-compliance/ https://attestix.io/docs/guides/eu-ai-act-compliance 301
+/integration-guide/ https://attestix.io/docs/guides/integration-guide 301
+/risk-classification/ https://attestix.io/docs/guides/risk-classification 301
+/migration-0.6.0/ https://attestix.io/docs/guides/migration-v0.6.0 301
+/api-reference/ https://attestix.io/docs/reference/api-reference 301
+/concepts/ https://attestix.io/docs/reference/concepts 301
+/configuration/ https://attestix.io/docs/reference/configuration 301
+/faq/ https://attestix.io/docs/reference/faq 301
+/changelog/ https://attestix.io/docs/project/changelog 301
+/contributing/ https://attestix.io/docs/project/contributing 301
+/roadmap/ https://attestix.io/docs/project/roadmap 301
+/research/ https://attestix.io/research 301
+/threat-model/ https://github.com/VibeTensor/attestix/blob/main/docs/threat-model.md 301
+/releasing/ https://github.com/VibeTensor/attestix/blob/main/docs/releasing.md 301
+/extensibility-v0.4.0/ https://github.com/VibeTensor/attestix/blob/main/docs/extensibility-v0.4.0.md 301
+/* https://attestix.io/docs 301
